@@ -1,0 +1,85 @@
+"""运行配置。全部来自 SHIYE_ 前缀的环境变量，密钥不写日志。"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="SHIYE_", env_file=None, extra="ignore")
+
+    database_url: SecretStr = SecretStr("postgresql://127.0.0.1:18742/shiye")
+    data_dir: Path = ROOT / ".run" / "data"
+    public_base_url: str = "http://127.0.0.1:18741"
+    host: str = "127.0.0.1"
+    port: int = 18741
+    admin_token: SecretStr | None = None
+    pairing_ttl_minutes: int = 10
+    trash_hours: float = 24
+    max_attachment_bytes: int = 200 * 1024 * 1024
+    log_level: str = "INFO"
+
+    # 智能体：none / grok_cli / pi_cli / openai_compatible
+    ai_provider: str = "none"
+    ai_model: str = ""
+    ai_base_url: str = ""
+    ai_api_key: SecretStr | None = None
+    ai_inference_location: str = ""
+    ai_timeout_seconds: int = 180
+    ai_reasoning_effort: str = "low"  # 仅 CLI 适配器使用，空值沿用模型默认
+    ai_max_input_chars: int = 60000
+    ai_max_calls_per_day: int = 300
+    grok_bin: str = "grok"
+    grok_home: Path | None = None  # 只含登录凭据的独立 GROK_HOME，避免加载个人钩子与记忆
+    pi_bin: str = "pi"
+    pi_agent_dir: Path | None = None
+    skills_dir: Path = ROOT / "skills"
+
+    # 转写：none / whisper_cpp / openai_compatible
+    stt_provider: str = "none"
+    stt_whisper_bin: str = "whisper-cli"
+    stt_whisper_model: Path | None = None
+    stt_ffmpeg_bin: str = "ffmpeg"
+    stt_base_url: str = ""
+    stt_api_key: SecretStr | None = None
+    stt_model: str = ""
+    stt_language: str = "zh"
+    stt_timeout_seconds: int = 600
+
+    # 向量：none / fastembed / openai_compatible
+    embed_provider: str = "none"
+    embed_model: str = ""
+    embed_base_url: str = ""
+    embed_api_key: SecretStr | None = None
+    embed_min_similarity: float = 0.5
+
+    # 抓取
+    fetch_timeout_seconds: float = 20
+    fetch_max_bytes: int = 8 * 1024 * 1024
+    fetch_proxy: str = ""  # 只对 fetch_proxy_hosts 中的主机使用，其余仍直连并校验 IP
+    fetch_proxy_hosts: str = "publish.x.com,publish.twitter.com,api.github.com"
+    fetch_allow_private_hosts: str = ""  # 逗号分隔的 host:port，仅用于本地测试夹具
+    github_api_base: str = "https://api.github.com"
+    github_token: SecretStr | None = None
+
+    # 知识库
+    obsidian_vault: Path | None = None
+    obsidian_folder: str = "拾页"
+    basic_memory_bin: str = "basic-memory"
+    basic_memory_project: str = ""
+    basic_memory_config_dir: Path | None = None
+    basic_memory_folder: str = "shiye"
+
+    worker_concurrency: int = 3
+    worker_poll_seconds: float = 0.5
+    job_lease_seconds: int = 60
+    retry_base_seconds: float = 15
+    reminder_grace_seconds: int = 300
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

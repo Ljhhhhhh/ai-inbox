@@ -1,0 +1,295 @@
+{
+  "name": "12_processed_article",
+  "title": "文章提取与提炼完成后的条目和原文快照",
+  "contract_version": "1.0",
+  "notes": [
+    "第 2 步为处理完成后的状态，客户端通常从同步流得到。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "d6ce5feb-fbd8-5b5a-a626-bddac567d1ea"
+        },
+        "body": {
+          "timezone": "Asia/Taipei",
+          "id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+          "url": "http://127.0.0.1:18775/article",
+          "captured_at": "2026-12-19T02:24:00Z"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+            "version": 1,
+            "type": "article",
+            "type_source": "auto",
+            "title": "127.0.0.1:18775/article",
+            "raw_text": "",
+            "body_text": "",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": "extract",
+              "state": "queued",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "pending",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": null,
+            "captured_at": "2026-12-19T02:24:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+            "created_at": "2026-12-19T19:32:55Z",
+            "updated_at": "2026-12-19T19:32:55Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "source": {
+              "kind": "web",
+              "url": "http://127.0.0.1:18775/article",
+              "canonical_url": "http://127.0.0.1:18775/article",
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items/de615ac1-fc5e-5a14-80e8-3e765390c60b",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+          "version": 1,
+          "type": "article",
+          "type_source": "auto",
+          "title": "让交接班少漏一件事",
+          "raw_text": "",
+          "body_text": "",
+          "note": "",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "source": {
+            "kind": "web",
+            "url": "http://127.0.0.1:18775/article",
+            "canonical_url": "http://127.0.0.1:18775/article",
+            "site_name": "一线手记",
+            "author": null,
+            "published_at": null
+          },
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null,
+            "error": null
+          },
+          "extraction": {
+            "state": "succeeded",
+            "coverage": "full",
+            "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+            "manual": false,
+            "message": null,
+            "error_code": null
+          },
+          "analysis": {
+            "id": "b10a148a-40e3-4864-ab93-cdcf1a5345a9",
+            "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+            "coverage": "full",
+            "verdict": "selective_read",
+            "verdict_label": "值得选读",
+            "one_line": "交接只留未闭环项，写清发生、负责人和复查时间，离岗前由接班人复述。",
+            "summary": "交接单只保留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。文中的例子是二号机温度异常，由王师傅负责，夜班 21 点复查。离开前，接班人要用自己的话复述；说到“等维修回话”时，双方才发现跟进人还没定。以前整班流水都抄在白板上，接班班长扫一眼后仍要打电话问哪台设备不能开。",
+            "reason": "适合要少漏交接事项的班组长。第2段可以直接照着写未闭环条目和三个字段，第3段说明离岗前复述能把没写清的跟进人暴露出来。第1段只交代旧的白板流水账，知道问题从哪来即可略过。",
+            "recommended_sections": [
+              {
+                "paragraph_id": "p4",
+                "section_index": 2,
+                "title": "未闭环的三件事",
+                "reason": "这里给出交接单留什么、每条必填的三件事，以及一条可对照的写法。",
+                "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。"
+              },
+              {
+                "paragraph_id": "p6",
+                "section_index": 3,
+                "title": "交班前复述",
+                "reason": "这里说明用接班人自己的话复述，能发现责任人还没说清楚。",
+                "quote": "离开前，接班人用自己的话复述要做的事。说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。"
+              }
+            ],
+            "evidence": [
+              {
+                "paragraph_id": "p4",
+                "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。"
+              },
+              {
+                "paragraph_id": "p4",
+                "quote": "比如二号机温度异常，王师傅负责，夜班 21 点复查。"
+              },
+              {
+                "paragraph_id": "p6",
+                "quote": "说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。"
+              },
+              {
+                "paragraph_id": "p2",
+                "quote": "接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。"
+              }
+            ],
+            "relations": [
+              {
+                "item_id": "782eb3bc-a2ce-55b5-bd5e-97c128f3a0de",
+                "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                "reason": "那条记录想让班长说一段话后整理出夜班交接清单，再由本人核对。正文规定清单只留未闭环事项，并写清事项、负责人和复查时间，复述则用来核对有没有漏掉跟进人。"
+              }
+            ],
+            "limitations": "只有一个班组的做法和一条设备例子，没有写明漏项是否减少、交接单放在哪里，以及复查没做或复述发现空白后如何补上。",
+            "repository": null,
+            "model": {
+              "provider": "grok_cli",
+              "model": "grok-4.7-build",
+              "prompt_version": "article-3",
+              "latency_ms": 35648,
+              "input_tokens": 27398,
+              "output_tokens": 2571
+            },
+            "created_at": "2026-12-19T19:33:31Z"
+          },
+          "transcription": null,
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": [],
+          "captured_at": "2026-12-19T02:24:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+          "created_at": "2026-12-19T19:32:55Z",
+          "updated_at": "2026-12-19T19:33:31Z",
+          "deleted_at": null,
+          "purge_at": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items/de615ac1-fc5e-5a14-80e8-3e765390c60b/snapshot",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+          "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+          "title": "让交接班少漏一件事",
+          "author": null,
+          "site_name": "一线手记",
+          "url": "http://127.0.0.1:18775/article",
+          "coverage": "full",
+          "coverage_note": null,
+          "manual": false,
+          "fetched_at": "2026-12-19T19:32:55Z",
+          "content_hash": "a552dcc14238cfada52bf49d0a5329e2437a09a592fcbbcf45aad164fe221c4c",
+          "paragraphs": [
+            {
+              "id": "p1",
+              "index": 1,
+              "section_index": 1,
+              "kind": "heading",
+              "text": "让交接班少漏一件事"
+            },
+            {
+              "id": "p2",
+              "index": 2,
+              "section_index": 1,
+              "kind": "text",
+              "text": "以前我们把一整班的流水账都抄在白板上。接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。"
+            },
+            {
+              "id": "p3",
+              "index": 3,
+              "section_index": 2,
+              "kind": "heading",
+              "text": "未闭环的三件事"
+            },
+            {
+              "id": "p4",
+              "index": 4,
+              "section_index": 2,
+              "kind": "text",
+              "text": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。比如二号机温度异常，王师傅负责，夜班 21 点复查。"
+            },
+            {
+              "id": "p5",
+              "index": 5,
+              "section_index": 3,
+              "kind": "heading",
+              "text": "交班前复述"
+            },
+            {
+              "id": "p6",
+              "index": 6,
+              "section_index": 3,
+              "kind": "text",
+              "text": "离开前，接班人用自己的话复述要做的事。说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

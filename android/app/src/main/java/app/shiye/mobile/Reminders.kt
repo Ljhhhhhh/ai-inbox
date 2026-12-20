@@ -1,0 +1,192 @@
+package app.shiye.mobile
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+object Reminders {
+    private const val CHANNEL = "confirmed_tasks"
+    const val ACTION = "app.shiye.mobile.REMIND"
+    const val OPEN = "app.shiye.mobile.OPEN"
+    private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
+    private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
+
+    fun canNotify(context: Context): Boolean =
+        (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED) && manager(context).areNotificationsEnabled() &&
+            manager(context).getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+
+    fun canExact(context: Context): Boolean = Build.VERSION.SDK_INT < 31 || alarms(context).canScheduleExactAlarms()
+
+    fun revision(record: JSONObject): String = record.str("remind_at")
+
+    private fun alarm(context: Context, id: String, revision: String): PendingIntent =
+        PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION
+            data = Uri.parse("shiye://reminder/$id")
+            putExtra("revision", revision)
+        }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    fun update(context: Context, record: JSONObject, action: String, date: String = "",
+               timezone: String = record.str("timezone")) {
+        val store = Store.of(context)
+        val id = record.str("id")
+        val updated = record.copy()
+        val history = updated.optJSONArray("reminder_history") ?: JSONArray()
+        val normalized = if (date.isBlank()) "" else java.time.Instant.parse(date)
+            .truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString()
+        val time = normalized.ifBlank { record.str("remind_at") }
+        history.put(json("action" to action, "remind_at" to time, "at" to now()))
+        updated.put("reminder_history", history)
+        updated.put("local_plan", uuid())
+        when (action) {
+            "confirmed", "rescheduled" -> {
+                require((epoch(date) ?: 0L) > System.currentTimeMillis()) { "请选择未来时间。" }
+                updated.put("reminder_state", "scheduled").put("remind_at", normalized).put("timezone", timezone)
+                    .put("review_after", "")
+                store.action("reminder", id, json("base_version" to record.optLong("reminder_version"),
+                    "remind_at" to normalized, "timezone" to timezone), updated)
+            }
+            "completed", "cancelled", "unscheduled" -> {
+                val status = when (action) {
+                    "completed" -> "done"
+                    "cancelled" -> "dropped"
+                    else -> "open"
+                }
+                updated.put("reminder_state", action).put("remind_at", "").put("proposed_at", "")
+                if (action == "unscheduled") updated.put("review_after", "no-date")
+                manager(context).cancel(id, 10)
+                if (action == "unscheduled" && (record.active() || record.optLong("reminder_version") > 0)) {
+                    store.action("reminder", id, json("base_version" to record.optLong("reminder_version")), updated)
+                } else {
+                    store.action("task", id, json("status" to status), updated)
+                }
+            }
+        }
+        refresh(context)
+        SyncWorker.enqueue(context)
+    }
+
+    fun refresh(context: Context) {
+        val store = Store.of(context)
+        store.atomicRead {
+            val network = Network(context)
+            val device = runCatching { JSONObject(store.get("device")) }.getOrDefault(JSONObject())
+            val primary = !network.paired || device.optBoolean("is_primary_reminder", true)
+            val oldIds = store.get("alarms").split(':').filter(String::isNotBlank).toSet()
+            val valid = mutableSetOf<String>()
+            for (record in store.records()) {
+                val id = record.str("id")
+                val at = epoch(record.str("remind_at")) ?: continue
+                if (!record.active() || !primary) continue
+                val locallyDelivered = store.delivered(id, revision(record))
+                val unchanged = !store.activePending().any { it.target == id && it.kind in listOf("task", "reminder") }
+                if (locallyDelivered) {
+                    if (network.paired && unchanged) report(network, record, "delivered")
+                    continue
+                }
+                if (at <= System.currentTimeMillis()) continue
+                val intent = alarm(context, id, revision(record))
+                val state = when {
+                    !canNotify(context) -> "permission_denied"
+                    else -> runCatching {
+                        if (canExact(context)) {
+                            alarms(context).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+                            "registered"
+                        } else {
+                            alarms(context).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+                            "inexact"
+                        }
+                    }.getOrDefault("failed")
+                }
+                if (state in listOf("registered", "inexact")) valid.add(id)
+                val registration = "${revision(record)}:$state"
+                if (registration != store.get("alarm:$id")) store.set("alarm:$id", registration)
+                if (network.paired && unchanged) {
+                    val wireState = if (state == "inexact") "failed" else state
+                    report(network, record, wireState, if (state == "inexact") "未获准准时提醒，已登记近似提醒。" else null)
+                }
+            }
+            for (id in oldIds - valid) {
+                val pendingIntent = alarm(context, id, "")
+                alarms(context).cancel(pendingIntent)
+                pendingIntent.cancel()
+                val current = store.record(id)
+                if (current?.active() != true || !primary) {
+                    manager(context).cancel(id, 10)
+                    store.set("alarm:$id", "")
+                }
+            }
+            val joined = valid.joinToString(":")
+            if (store.get("alarms") != joined) store.set("alarms", joined)
+        }
+    }
+
+    private fun report(network: Network, record: JSONObject, state: String, detail: String? = null) {
+        val id = record.str("reminder_id")
+        val plan = record.optLong("plan_version")
+        if (id.isBlank() || plan == 0L) return
+        val stamp = "$plan:$state"
+        if (network.store.get("delivery:$id") == stamp) return
+        network.queue("POST", "/reminders/$id/deliveries",
+            json("plan_version" to plan, "state" to state, "detail" to detail, "occurred_at" to now()),
+            record.str("id"), "delivery")
+        network.store.set("delivery:$id", stamp)
+    }
+
+    fun fire(context: Context, id: String, revision: String) {
+        val store = Store.of(context)
+        store.atomicRead {
+            val record = store.record(id) ?: return@atomicRead
+            if (!record.active() || revision(record) != revision || store.delivered(id, revision)) return@atomicRead
+            val at = epoch(record.str("remind_at")) ?: return@atomicRead
+            val delta = System.currentTimeMillis() - at
+            if (delta < 0 || delta > 60 * 60 * 1000 || !canNotify(context)) return@atomicRead
+            val manager = manager(context)
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "已确认的待办", NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).apply {
+                action = OPEN
+                data = Uri.parse("shiye://item/$id")
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            manager.notify(id, 10, NotificationCompat.Builder(context, CHANNEL)
+                .setSmallIcon(app.shiye.mobile.R.drawable.shiye_mark)
+                .setContentTitle("提醒时间到了")
+                .setContentText(record.str("title"))
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .build())
+            store.markDelivered(id, revision)
+            val network = Network(context)
+            if (network.paired && !store.activePending().any { it.target == id && it.kind in listOf("reminder", "task") }) {
+                report(network, record, "delivered")
+            }
+            SyncWorker.enqueue(context)
+        }
+    }
+}
+
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Reminders.ACTION) {
+            val id = intent.data?.lastPathSegment ?: return
+            Reminders.fire(context, id, intent.getStringExtra("revision").orEmpty())
+        } else {
+            Reminders.refresh(context)
+            SyncWorker.enqueue(context)
+        }
+    }
+}

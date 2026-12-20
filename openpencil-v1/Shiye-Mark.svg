@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="210" viewBox="0 0 210 210" role="img" aria-labelledby="title desc">
+  <title id="title">拾页品牌标记</title>
+  <desc id="desc">一张带折角的纸页落入收件槽，表达收集和整理。</desc>
+  <path fill="#143E35" d="M42 18h100l46 46v42c0 11-9 20-20 20h-17l-46 38-46-38H42c-11 0-20-9-20-20V38c0-11 9-20 20-20Z"/>
+  <path fill="#DA532B" d="M142 18v46h46z"/>
+  <path fill="#143E35" d="M22 141h30l53 46 53-46h30v33c0 12-7 19-19 19H41c-12 0-19-7-19-19z"/>
+</svg>

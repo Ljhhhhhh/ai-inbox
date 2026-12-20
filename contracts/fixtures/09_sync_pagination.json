@@ -1,0 +1,476 @@
+{
+  "name": "09_sync_pagination",
+  "title": "空游标全量翻页，拉平后无变更，失效游标返回 410",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "changes": [
+            {
+              "entity_type": "settings",
+              "entity_id": "00000000-0000-4000-8000-000000000001",
+              "op": "upsert",
+              "version": 1,
+              "data": {
+                "version": 1,
+                "timezone": "Asia/Taipei",
+                "review_enabled": true,
+                "review_max_cards": 3,
+                "relations_enabled": true,
+                "ai_enabled": true,
+                "personal_context": "",
+                "updated_at": "2026-12-19T19:32:53Z"
+              },
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:53Z"
+            },
+            {
+              "entity_type": "item",
+              "entity_id": "f63c730a-91e5-531d-baa7-71ca1e52d9f1",
+              "op": "delete",
+              "version": 0,
+              "data": null,
+              "merged_into": "781c81d4-0238-503b-a5bb-cf974cecfd97",
+              "changed_at": "2026-12-19T19:32:54Z"
+            }
+          ],
+          "next_cursor": "363bfec7.5",
+          "has_more": true,
+          "server_time": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=363bfec7.5&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "changes": [
+            {
+              "entity_type": "reminder",
+              "entity_id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+              "op": "upsert",
+              "version": 3,
+              "data": {
+                "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+                "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+                "title": "核对试产清单",
+                "version": 3,
+                "plan_version": 2,
+                "status": "completed",
+                "remind_at": "2035-12-20T08:00:00Z",
+                "timezone": "Asia/Taipei",
+                "confirmed_at": "2026-12-19T19:32:54Z",
+                "history": [
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "confirmed",
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "remind_at": "2035-12-20T07:00:00Z"
+                  },
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "rescheduled",
+                    "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                    "remind_at": "2035-12-20T08:00:00Z"
+                  },
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "completed",
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "remind_at": "2035-12-20T08:00:00Z"
+                  }
+                ],
+                "updated_at": "2026-12-19T19:32:54Z",
+                "setup_state": "inactive",
+                "deliveries": [
+                  {
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "plan_version": 2,
+                    "state": "registered",
+                    "detail": null,
+                    "occurred_at": "2026-12-19T02:41:00Z"
+                  }
+                ]
+              },
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:54Z"
+            },
+            {
+              "entity_type": "item",
+              "entity_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+              "op": "upsert",
+              "version": 1,
+              "data": {
+                "id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+                "version": 1,
+                "type": "task",
+                "type_source": "auto",
+                "title": "核对试产清单",
+                "raw_text": "明天下午提醒我核对试产清单",
+                "body_text": "明天下午提醒我核对试产清单",
+                "note": "",
+                "capture_notes": [],
+                "capture_mode": "save_only",
+                "archived": false,
+                "archived_at": null,
+                "bookmarked": false,
+                "read_paragraph_id": null,
+                "processing": {
+                  "error": null,
+                  "stage": null,
+                  "state": "idle",
+                  "attempts": 0,
+                  "next_retry_at": null
+                },
+                "extraction": {
+                  "state": "not_applicable",
+                  "manual": false,
+                  "message": null,
+                  "coverage": "none",
+                  "error_code": null,
+                  "snapshot_id": null
+                },
+                "analysis": null,
+                "transcription": null,
+                "captured_at": "2035-12-19T01:15:00Z",
+                "timezone": "Asia/Taipei",
+                "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                "created_at": "2026-12-19T19:32:54Z",
+                "updated_at": "2026-12-19T19:32:54Z",
+                "deleted_at": null,
+                "purge_at": null,
+                "source": {
+                  "kind": "text",
+                  "url": null,
+                  "canonical_url": null,
+                  "site_name": null,
+                  "author": null,
+                  "published_at": null
+                },
+                "task": {
+                  "status": "done",
+                  "candidate": null,
+                  "completed_at": "2026-12-19T19:32:54Z",
+                  "reminder": {
+                    "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+                    "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+                    "title": "核对试产清单",
+                    "version": 3,
+                    "plan_version": 2,
+                    "status": "completed",
+                    "remind_at": "2035-12-20T08:00:00Z",
+                    "timezone": "Asia/Taipei",
+                    "confirmed_at": "2026-12-19T19:32:54Z",
+                    "history": [
+                      {
+                        "at": "2026-12-19T19:32:54Z",
+                        "action": "confirmed",
+                        "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                        "remind_at": "2035-12-20T07:00:00Z"
+                      },
+                      {
+                        "at": "2026-12-19T19:32:54Z",
+                        "action": "rescheduled",
+                        "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                        "remind_at": "2035-12-20T08:00:00Z"
+                      },
+                      {
+                        "at": "2026-12-19T19:32:54Z",
+                        "action": "completed",
+                        "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                        "remind_at": "2035-12-20T08:00:00Z"
+                      }
+                    ],
+                    "updated_at": "2026-12-19T19:32:54Z",
+                    "setup_state": "inactive",
+                    "deliveries": [
+                      {
+                        "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                        "plan_version": 2,
+                        "state": "registered",
+                        "detail": null,
+                        "occurred_at": "2026-12-19T02:41:00Z"
+                      }
+                    ]
+                  }
+                },
+                "conversation": {
+                  "message_count": 0,
+                  "last_message_at": null,
+                  "active_skill": null
+                },
+                "attachments": [],
+                "conflicts": []
+              },
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:54Z"
+            }
+          ],
+          "next_cursor": "363bfec7.16",
+          "has_more": true,
+          "server_time": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=363bfec7.16&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "changes": [
+            {
+              "entity_type": "item",
+              "entity_id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+              "op": "upsert",
+              "version": 4,
+              "data": {
+                "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+                "version": 4,
+                "type": "idea",
+                "type_source": "auto",
+                "title": "用语音做夜班交接",
+                "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                "note": "手机写的补充\nMac 写的补充",
+                "capture_notes": [],
+                "capture_mode": "save_only",
+                "archived": false,
+                "archived_at": null,
+                "bookmarked": false,
+                "read_paragraph_id": null,
+                "processing": {
+                  "error": null,
+                  "stage": null,
+                  "state": "idle",
+                  "attempts": 0,
+                  "next_retry_at": null
+                },
+                "extraction": {
+                  "state": "not_applicable",
+                  "manual": false,
+                  "message": null,
+                  "coverage": "none",
+                  "error_code": null,
+                  "snapshot_id": null
+                },
+                "analysis": null,
+                "transcription": null,
+                "captured_at": "2026-12-19T01:48:00Z",
+                "timezone": "Asia/Taipei",
+                "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                "created_at": "2026-12-19T19:32:54Z",
+                "updated_at": "2026-12-19T19:32:54Z",
+                "deleted_at": null,
+                "purge_at": null,
+                "source": {
+                  "kind": "text",
+                  "url": null,
+                  "canonical_url": null,
+                  "site_name": null,
+                  "author": null,
+                  "published_at": null
+                },
+                "task": null,
+                "conversation": {
+                  "message_count": 0,
+                  "last_message_at": null,
+                  "active_skill": null
+                },
+                "attachments": [],
+                "conflicts": []
+              },
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:54Z"
+            },
+            {
+              "entity_type": "item",
+              "entity_id": "80110b32-43a9-547c-933a-c46db12a2e64",
+              "op": "delete",
+              "version": 2,
+              "data": null,
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:54Z"
+            }
+          ],
+          "next_cursor": "363bfec7.24",
+          "has_more": true,
+          "server_time": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=363bfec7.24&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "changes": [
+            {
+              "entity_type": "item",
+              "entity_id": "781c81d4-0238-503b-a5bb-cf974cecfd97",
+              "op": "upsert",
+              "version": 1,
+              "data": {
+                "id": "781c81d4-0238-503b-a5bb-cf974cecfd97",
+                "version": 1,
+                "type": "article",
+                "type_source": "auto",
+                "title": "看看夜班能不能用",
+                "raw_text": "看看夜班能不能用 https://example.invalid/handover?utm_source=demo",
+                "body_text": "看看夜班能不能用 https://example.invalid/handover?utm_source=demo",
+                "note": "",
+                "capture_notes": [
+                  {
+                    "id": "321e9896-db12-495c-88c5-aec42d665f0e",
+                    "text": "Mac 上又看到了",
+                    "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                    "captured_at": "2026-12-19T02:30:00Z"
+                  }
+                ],
+                "capture_mode": "save_only",
+                "archived": false,
+                "archived_at": null,
+                "bookmarked": false,
+                "read_paragraph_id": null,
+                "processing": {
+                  "error": {
+                    "code": "network_error",
+                    "message": "暂时连接不上这个网站。",
+                    "retryable": true
+                  },
+                  "stage": "extract",
+                  "state": "retrying",
+                  "attempts": 1,
+                  "next_retry_at": "2026-12-19T19:33:09Z"
+                },
+                "extraction": {
+                  "state": "pending",
+                  "manual": false,
+                  "message": null,
+                  "coverage": "none",
+                  "error_code": null,
+                  "snapshot_id": null
+                },
+                "analysis": null,
+                "transcription": null,
+                "captured_at": "2026-12-19T02:24:00Z",
+                "timezone": "Asia/Taipei",
+                "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                "created_at": "2026-12-19T19:32:54Z",
+                "updated_at": "2026-12-19T19:32:54Z",
+                "deleted_at": null,
+                "purge_at": null,
+                "source": {
+                  "kind": "web",
+                  "url": "https://example.invalid/handover?utm_source=demo",
+                  "canonical_url": "https://example.invalid/handover",
+                  "site_name": null,
+                  "author": null,
+                  "published_at": null
+                },
+                "task": null,
+                "conversation": {
+                  "message_count": 0,
+                  "last_message_at": null,
+                  "active_skill": null
+                },
+                "attachments": [],
+                "conflicts": []
+              },
+              "merged_into": null,
+              "changed_at": "2026-12-19T19:32:54Z"
+            }
+          ],
+          "next_cursor": "363bfec7.25",
+          "has_more": false,
+          "server_time": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=363bfec7.25&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "changes": [],
+          "next_cursor": "363bfec7.25",
+          "has_more": false,
+          "server_time": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/sync/changes?cursor=oldepoch.5&limit=2",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 410,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "cursor_expired",
+            "message": "同步位置已失效，请保留待传内容后重新全量同步。",
+            "retryable": false,
+            "details": {},
+            "request_id": "342d4b1f-795c-4b84-b8f4-a20493030469"
+          }
+        }
+      }
+    }
+  ]
+}

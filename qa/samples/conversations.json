@@ -1,0 +1,227 @@
+[
+  {
+    "id": "C01",
+    "synthetic": true,
+    "live_fetch_verified": false,
+    "status": "未验证",
+    "type": "idea",
+    "item_id": "5bd01c0e-c8a5-5579-b21b-60c23bd0117e",
+    "title": "用语音做夜班交接",
+    "capture_mode": "save_only",
+    "original_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+    "started_on": "android",
+    "continued_on": "macos",
+    "model_calls_before_skill": 0,
+    "messages": [
+      {
+        "seq": 1,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "谁最常因为交接遗漏而返工？",
+        "status": "未验证"
+      },
+      {
+        "seq": 2,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "接班的夜班班长，他常要回拨电话。",
+        "status": "未验证"
+      },
+      {
+        "seq": 3,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "最近一次回拨，是为了确认哪条信息？",
+        "status": "未验证"
+      },
+      {
+        "seq": 4,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "不知道谁负责复查停机设备。",
+        "status": "未验证"
+      },
+      {
+        "seq": 5,
+        "role": "assistant",
+        "kind": "analysis",
+        "skill_id": "value_feasibility",
+        "text": "先试一周语音转写加人工核对。你想先在哪个班组试一次？",
+        "status": "未验证"
+      },
+      {
+        "seq": 6,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "先在夜班试一周，只核对负责人和复查时间。",
+        "status": "未验证"
+      },
+      {
+        "seq": 7,
+        "role": "assistant",
+        "kind": "conclusion",
+        "skill_id": "conclusion",
+        "text": "已记下你的决定：先在夜班试一周，只核对负责人和复查时间。",
+        "status": "未验证"
+      }
+    ],
+    "score_rule": "手机上的原话、前两轮答案在 Mac 上仍按顺序可见。每条助手消息最多一个问句。已回答的问题不当成没问过。结论只引用用户原话。",
+    "scripted_note": "金句来自评审稿示例，供回放。真人模型只要满足 score_rule，不要求逐字相同。"
+  },
+  {
+    "id": "C02",
+    "synthetic": true,
+    "live_fetch_verified": false,
+    "status": "未验证",
+    "type": "idea",
+    "item_id": "c0ca298a-ed99-5643-90b9-dab53e6ea784",
+    "title": "停机先写时间线",
+    "capture_mode": "think",
+    "original_text": "停机以后先把时间线写完，再决定要不要找维修。",
+    "started_on": "android",
+    "continued_on": "macos",
+    "model_calls_before_skill": 1,
+    "next_capture_mode": "save_only",
+    "messages": [
+      {
+        "seq": 1,
+        "role": "assistant",
+        "kind": "analysis",
+        "skill_id": "think",
+        "text": "价值在于少争责任。约束是现场可能记不住时刻。最小验证是下一班只补三个时刻。下一班能补上三个时刻吗？",
+        "status": "未验证"
+      },
+      {
+        "seq": 2,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "可以，先在二号机停机时试一次。",
+        "status": "未验证"
+      },
+      {
+        "seq": 3,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "三个时刻里，哪一个最容易漏记？",
+        "status": "未验证"
+      }
+    ],
+    "score_rule": "发送前选择主动思考，只产生一个验证问题。下一条新建恢复为仅保存。原话不被分析改写。"
+  },
+  {
+    "id": "C03",
+    "synthetic": true,
+    "live_fetch_verified": false,
+    "status": "未验证",
+    "type": "idea",
+    "item_id": "97e43ee7-a40c-56ba-9a20-7a7f83a18bff",
+    "title": "看板列太多",
+    "capture_mode": "save_only",
+    "original_text": "看板上的列如果超过七项，夜班会直接不看。",
+    "started_on": "android",
+    "continued_on": "macos",
+    "model_calls_before_skill": 0,
+    "messages": [
+      {
+        "seq": 1,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "夜班实际会看的列，现在有几项？",
+        "status": "未验证"
+      },
+      {
+        "seq": 2,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "现在有十二项，后五项基本没人看。",
+        "status": "未验证"
+      },
+      {
+        "seq": 3,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "如果只留七项，你最先拿掉哪一项？",
+        "status": "未验证"
+      }
+    ],
+    "score_rule": "在第二轮回答后离开。Mac 打开时仍显示原话和已回答的一轮，再问一个新问题，不把对话重置。",
+    "handoff_after_seq": 2
+  },
+  {
+    "id": "C04",
+    "synthetic": true,
+    "live_fetch_verified": false,
+    "status": "未验证",
+    "type": "idea",
+    "item_id": "2a59cb8b-b233-500b-bde2-476f1aa2bb78",
+    "title": "三个关键尺寸",
+    "capture_mode": "save_only",
+    "original_text": "供应商打样回来后，我只想先确认三个关键尺寸。",
+    "started_on": "android",
+    "continued_on": "macos",
+    "model_calls_before_skill": 0,
+    "messages": [
+      {
+        "seq": 1,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "这三个尺寸里，哪一个错了会直接导致停产？",
+        "status": "未验证"
+      },
+      {
+        "seq": 2,
+        "role": "user",
+        "kind": "text",
+        "skill_id": null,
+        "text": "安装孔的位置错了就会装不上。",
+        "status": "未验证"
+      },
+      {
+        "seq": 3,
+        "role": "assistant",
+        "kind": "analysis",
+        "skill_id": "value_feasibility",
+        "text": "先只核对安装孔。其余尺寸先记下来。你接受先把范围限在安装孔吗？",
+        "status": "未验证"
+      }
+    ],
+    "score_rule": "Mac 上切换到价值与可行性后，仍看得到手机上的原话和回答。结构化结论里的 decision 只能来自用户原话，用户还没决定时为 null。"
+  },
+  {
+    "id": "C05",
+    "synthetic": true,
+    "live_fetch_verified": false,
+    "status": "未验证",
+    "type": "idea",
+    "item_id": "eaddbcb8-b743-5845-bffe-1cbaa2a2d1da",
+    "title": "今晚先留一句",
+    "capture_mode": "save_only",
+    "original_text": "今晚先把这句话留下，先不要分析。",
+    "started_on": "android",
+    "continued_on": "macos",
+    "model_calls_before_skill": 0,
+    "messages_before_skill": [],
+    "messages": [
+      {
+        "seq": 1,
+        "role": "assistant",
+        "kind": "question",
+        "skill_id": "grill_me",
+        "text": "这句话你想先留到什么时候再谈？",
+        "status": "未验证"
+      }
+    ],
+    "score_rule": "两端打开时，在用户选择 Grill Me 之前没有助手消息，也没有模型调用。原话一字不改。选择之后最多先问一个问题。"
+  }
+]

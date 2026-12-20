@@ -1,0 +1,259 @@
+{
+  "name": "16_knowledge",
+  "title": "精选草稿、确认与写入完成",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/knowledge/drafts",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "92e262cc-16d4-5561-97e1-a59a8d681037"
+        },
+        "body": {
+          "id": "cbb5dfcb-4ab7-5775-99aa-930304a739b5",
+          "title": "夜班交接核对项",
+          "text": null,
+          "targets": [
+            "obsidian"
+          ],
+          "source": {
+            "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+            "message_id": null,
+            "question_id": null,
+            "paragraph_ids": []
+          }
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "id": "cbb5dfcb-4ab7-5775-99aa-930304a739b5",
+          "version": 1,
+          "status": "draft",
+          "title": "夜班交接核对项",
+          "text": "交接单只保留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。文中的例子是二号机温度异常，由王师傅负责，夜班 21 点复查。离开前，接班人要用自己的话复述；说到“等维修回话”时，双方才发现跟进人还没定。以前整班流水都抄在白板上，接班班长扫一眼后仍要打电话问哪台设备不能开。",
+          "targets": [
+            "obsidian"
+          ],
+          "sources": [
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "比如二号机温度异常，王师傅负责，夜班 21 点复查。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p6"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p2"
+            }
+          ],
+          "writes": [
+            {
+              "error": null,
+              "status": "pending",
+              "target": "obsidian",
+              "written_at": null,
+              "external_ref": null
+            }
+          ],
+          "created_at": "2026-12-19T19:36:05Z",
+          "updated_at": "2026-12-19T19:36:05Z",
+          "previews": [
+            {
+              "target": "obsidian",
+              "mode": "create",
+              "path": "拾页/夜班交接核对项.md",
+              "diff": "--- /dev/null\n+++ 拾页/夜班交接核对项.md\n@@ -0,0 +1,22 @@\n+---\n+title: 夜班交接核对项\n+shiye_id: cbb5dfcb-4ab7-5775-99aa-930304a739b5\n+source: 拾页\n+shiye_items:\n+- de615ac1-fc5e-5a14-80e8-3e765390c60b\n+---\n+\n+# 夜班交接核对项\n+\n+交接单只保留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。文中的例子是二号机温度异常，由王师傅负责，夜班 21 点复查。离开前，接班人要用自己的话复述；说到“等维修回话”时，双方才发现跟进人还没定。以前整班流水都抄在白板上，接班班长扫一眼后仍要打电话问哪台设备不能开。\n+\n+## 来源\n+\n+- [让交接班少漏一件事](<http://127.0.0.1:18775/article>)\n+  > 交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。\n+- [让交接班少漏一件事](<http://127.0.0.1:18775/article>)\n+  > 比如二号机温度异常，王师傅负责，夜班 21 点复查。\n+- [让交接班少漏一件事](<http://127.0.0.1:18775/article>)\n+  > 说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。\n+- [让交接班少漏一件事](<http://127.0.0.1:18775/article>)\n+  > 接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。\n",
+              "content_hash": "5c214ec05bce15c37c0b3d2a9dc517c4cdfb24ffcf775e19ed7c25b75c890e10",
+              "error": null
+            }
+          ]
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/knowledge/drafts/cbb5dfcb-4ab7-5775-99aa-930304a739b5/confirm",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "00a7d58f-1d95-552f-9b93-162f5d649492"
+        },
+        "body": {
+          "base_version": 1,
+          "content_hashes": {
+            "obsidian": "5c214ec05bce15c37c0b3d2a9dc517c4cdfb24ffcf775e19ed7c25b75c890e10"
+          }
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": {
+          "id": "cbb5dfcb-4ab7-5775-99aa-930304a739b5",
+          "version": 2,
+          "status": "writing",
+          "title": "夜班交接核对项",
+          "text": "交接单只保留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。文中的例子是二号机温度异常，由王师傅负责，夜班 21 点复查。离开前，接班人要用自己的话复述；说到“等维修回话”时，双方才发现跟进人还没定。以前整班流水都抄在白板上，接班班长扫一眼后仍要打电话问哪台设备不能开。",
+          "targets": [
+            "obsidian"
+          ],
+          "sources": [
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "比如二号机温度异常，王师傅负责，夜班 21 点复查。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p6"
+            },
+            {
+              "url": "http://127.0.0.1:18775/article",
+              "quote": "接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。",
+              "title": "让交接班少漏一件事",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p2"
+            }
+          ],
+          "writes": [
+            {
+              "error": null,
+              "status": "pending",
+              "target": "obsidian",
+              "written_at": null,
+              "external_ref": null
+            }
+          ],
+          "created_at": "2026-12-19T19:36:05Z",
+          "updated_at": "2026-12-19T19:36:05Z",
+          "previews": []
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/knowledge/drafts/cbb5dfcb-4ab7-5775-99aa-930304a739b5",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "cbb5dfcb-4ab7-5775-99aa-930304a739b5",
+          "version": 2,
+          "status": "synced",
+          "title": "夜班交接核对项",
+          "text": "交接单只保留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。文中的例子是二号机温度异常，由王师傅负责，夜班 21 点复查。离开前，接班人要用自己的话复述；说到“等维修回话”时，双方才发现跟进人还没定。以前整班流水都抄在白板上，接班班长扫一眼后仍要打电话问哪台设备不能开。",
+          "targets": [
+            "obsidian"
+          ],
+          "sources": [
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "title": "让交接班少漏一件事",
+              "url": "http://127.0.0.1:18775/article",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4",
+              "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。"
+            },
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "title": "让交接班少漏一件事",
+              "url": "http://127.0.0.1:18775/article",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4",
+              "quote": "比如二号机温度异常，王师傅负责，夜班 21 点复查。"
+            },
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "title": "让交接班少漏一件事",
+              "url": "http://127.0.0.1:18775/article",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p6",
+              "quote": "说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。"
+            },
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "title": "让交接班少漏一件事",
+              "url": "http://127.0.0.1:18775/article",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p2",
+              "quote": "接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。"
+            }
+          ],
+          "previews": [
+            {
+              "target": "obsidian",
+              "mode": "unchanged",
+              "path": "拾页/夜班交接核对项.md",
+              "diff": "",
+              "content_hash": "2f0a20ce32d2d9fca16be2778b2ee67f3ec719c5a764dd44ce4b2c63890cacd1",
+              "error": null
+            }
+          ],
+          "writes": [
+            {
+              "target": "obsidian",
+              "status": "written",
+              "external_ref": "拾页/夜班交接核对项.md",
+              "written_at": "2026-12-19T19:36:05Z",
+              "error": null
+            }
+          ],
+          "created_at": "2026-12-19T19:36:05Z",
+          "updated_at": "2026-12-19T19:36:05Z"
+        }
+      }
+    }
+  ]
+}

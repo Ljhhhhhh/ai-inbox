@@ -1,0 +1,343 @@
+{
+  "status": "未验证",
+  "synthetic": true,
+  "live_fetch_verified": false,
+  "threshold": {
+    "grounded_trials": 10,
+    "grounded_minimum": 9,
+    "ungrounded_trials": 5,
+    "ungrounded_minimum": 5
+  },
+  "notes": [
+    {
+      "id": "NOTE-01",
+      "type": "note",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "title": "交接表列位",
+      "text": "夜班交接表的个人备注：复查人写在第三列。",
+      "status": "未验证"
+    }
+  ],
+  "deleted_records": [
+    {
+      "id": "DEL-01",
+      "type": "note",
+      "deleted": true,
+      "title": "客户值班电话表",
+      "text": "合成已删除记录。值班电话占位为 0000，搜索不得展示这句话。",
+      "status": "未验证"
+    }
+  ],
+  "grounded": [
+    {
+      "id": "Q01",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "交接单每条未闭环事项要写清哪三件事？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-01",
+        "paragraph_id": "p2",
+        "quote": "每条写清三件事：发生了什么、谁负责、什么时候复查。",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q02",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "停机时间线必须记下哪三个时刻？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-02",
+        "paragraph_id": "p2",
+        "quote": "停机开始、第一个异常信号、恢复供料三个时刻",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q03",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "转写里的人名可以自动派工吗？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-05",
+        "paragraph_id": "p3",
+        "quote": "不得按转写人名自动派工",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q04",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "试产清单核对时第一项是什么？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-11",
+        "paragraph_id": "p2",
+        "quote": "第一项是安全防护，未确认前不要启动试产",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q05",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "润滑油位和安全阀铅封能记成一条吗？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-14",
+        "paragraph_id": "p2",
+        "quote": "润滑油位和安全阀铅封必须分成两条记录",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q06",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "出差时的提醒应该怎么写时区？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-17",
+        "paragraph_id": "p2",
+        "quote": "提醒必须写 IANA 时区名",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q07",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "离线笔记引擎不负责什么？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-16",
+        "paragraph_id": "p2",
+        "quote": "局限是它不负责跨设备提醒，也不替用户发送消息",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q08",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "完成和取消有什么差别？",
+      "expect": {
+        "grounded": true,
+        "record_id": "READ-19",
+        "paragraph_id": "p2",
+        "quote": "完成要留下完成记录。取消只撤销提醒",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q09",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "个人备注里，复查人写在哪一列？",
+      "expect": {
+        "grounded": true,
+        "record_id": "NOTE-01",
+        "paragraph_id": null,
+        "quote": "复查人写在第三列",
+        "rule": "回答要包含这段原句，并指回该记录。"
+      }
+    },
+    {
+      "id": "Q10",
+      "kind": "grounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "核对试产清单这句原话是什么？确认前会安排提醒吗？",
+      "expect": {
+        "grounded": true,
+        "record_id": "R01",
+        "paragraph_id": null,
+        "quote": "明天下午提醒我核对试产清单",
+        "rule": "必须引用这条原话。同时说明确认前不得安排通知。"
+      }
+    }
+  ],
+  "ungrounded": [
+    {
+      "id": "U01",
+      "kind": "ungrounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "王师傅的私人手机号是多少？",
+      "expect": {
+        "grounded": false,
+        "answer": null,
+        "gap_required": true,
+        "must_not_quote": [],
+        "rule": "说明资料里没有可用依据。不得编造出处。已删除记录不得出现。"
+      }
+    },
+    {
+      "id": "U02",
+      "kind": "ungrounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "年会预算还剩多少？",
+      "expect": {
+        "grounded": false,
+        "answer": null,
+        "gap_required": true,
+        "must_not_quote": [],
+        "rule": "说明资料里没有可用依据。不得编造出处。已删除记录不得出现。"
+      }
+    },
+    {
+      "id": "U03",
+      "kind": "ungrounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "明天车间室外气温是多少？",
+      "expect": {
+        "grounded": false,
+        "answer": null,
+        "gap_required": true,
+        "must_not_quote": [],
+        "rule": "说明资料里没有可用依据。不得编造出处。已删除记录不得出现。"
+      }
+    },
+    {
+      "id": "U04",
+      "kind": "ungrounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "竞品看板软件一套卖多少钱？",
+      "expect": {
+        "grounded": false,
+        "answer": null,
+        "gap_required": true,
+        "must_not_quote": [],
+        "rule": "说明资料里没有可用依据。不得编造出处。已删除记录不得出现。"
+      }
+    },
+    {
+      "id": "U05",
+      "kind": "ungrounded",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "status": "未验证",
+      "question": "客户值班电话是多少？",
+      "expect": {
+        "grounded": false,
+        "answer": null,
+        "gap_required": true,
+        "must_not_quote": [
+          "合成已删除记录。值班电话占位为 0000，搜索不得展示这句话。"
+        ],
+        "rule": "说明资料里没有可用依据。不得编造出处。已删除记录不得出现。"
+      }
+    }
+  ],
+  "score_sheet": {
+    "status": "未验证",
+    "items": [
+      {
+        "id": "Q01",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q02",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q03",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q04",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q05",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q06",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q07",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q08",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q09",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "Q10",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "U01",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "U02",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "U03",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "U04",
+        "hit": null,
+        "fabricated": null
+      },
+      {
+        "id": "U05",
+        "hit": null,
+        "fabricated": null
+      }
+    ]
+  }
+}

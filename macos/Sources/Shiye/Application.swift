@@ -1,0 +1,366 @@
+import AppKit
+import SwiftUI
+import UserNotifications
+
+@main
+struct ShiyeApplication {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppController()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+final class QuickPanel: NSPanel {
+    var cancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) { cancel?() }
+}
+
+@MainActor
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let store: Store
+    let voice: VoiceCapture
+    let captureDraft = CaptureDraft()
+    let shortcut = GlobalShortcut()
+    let environment = ProcessInfo.processInfo.environment
+    var mainWindow: NSWindow?
+    var panel: QuickPanel?
+    var capturePanelTopLeft: NSPoint?
+    var statusItem: NSStatusItem?
+    var syncTimer: Timer?
+    var captureWasExternal = false
+
+    override init() {
+        let env = ProcessInfo.processInfo.environment
+        let provided = env["SHIYE_DATA_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let defaultDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Shiye", isDirectory: true)
+        let fixture = provided != nil && env["SHIYE_FIXTURES"] == "1"
+        store = Store(directory: provided ?? defaultDirectory, fixture: fixture, isolated: provided != nil)
+        voice = VoiceCapture(store: store)
+        super.init()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.appearance = store.library.settings.resolvedThemeMode.nsAppearance
+        installMenu()
+        installStatusItem()
+        shortcut.pressed = { [weak self] in self?.toggleCapture() }
+        let settings = store.library.settings
+        if !store.isolated || environment["SHIYE_TEST_HOTKEY"] == "1" || store.fixture {
+            let registered = shortcut.configure(code: settings.hotKeyCode, modifiers: settings.hotKeyModifiers,
+                                                enabled: settings.hotKeyEnabled)
+            store.hotKeyStatus = registered ? (settings.hotKeyEnabled ? "全局快捷键可用。" : "全局快捷键已关闭。")
+                : "此组合无法注册。可在同步与设置中改键。"
+        }
+        if !store.isolated {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = store.notifications
+            store.notifications.delivered = { [weak self] key in
+                Task { await self?.store.reportDelivered(key) }
+            }
+        }
+        showMain()
+        applyTestBoard()
+        runCaptureSmokeTest()
+        runNativePairSmokeTest()
+        runLocalAcceptance()
+        syncTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.store.sync(automatic: true) }
+        }
+        Task {
+            await store.sync(automatic: true)
+            await store.refreshNotifications()
+            if store.route == .inbox, store.api != nil {
+                await store.loadReview()
+                showDailyReview()
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        showMain()
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Task { await store.sync(automatic: true); await store.refreshNotifications() }
+    }
+
+    @objc func showMain() {
+        if mainWindow == nil {
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1190, height: 716),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.title = "拾页"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isReleasedWhenClosed = false
+            window.minSize = NSSize(width: 960, height: 560)
+            window.backgroundColor = Palette.nsPaper
+            window.delegate = self
+            window.contentViewController = NSHostingController(rootView: MainView(store: store, capture: { [weak self] in
+                self?.toggleCapture()
+            }, saveShortcut: { [weak self] code, modifiers, enabled in
+                self?.applyShortcut(code, modifiers, enabled)
+            }))
+            window.setContentSize(NSSize(width: 1190, height: 716))
+            window.center()
+            mainWindow = window
+        }
+        if panel?.isVisible == true { hideCapture() }
+        NSApp.activate(ignoringOtherApps: true)
+        mainWindow?.makeKeyAndOrderFront(nil)
+        showDailyReview()
+    }
+
+    private func showDailyReview() {
+        guard !store.fixture, store.route == .inbox, mainWindow?.isVisible == true,
+              store.library.settings.showReview,
+              !Calendar.current.isDateInToday(store.library.settings.reviewOpenedAt ?? .distantPast) else { return }
+        guard store.reviewCount > 0 else { return }
+        store.navigate(.review)
+        store.updateSettings { $0.reviewOpenedAt = Date() }
+    }
+
+    @objc func toggleCapture() {
+        if panel?.isVisible == true { hideCapture(); return }
+        if panel == nil {
+            let panel = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 220),
+                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isMovable = true
+            panel.isMovableByWindowBackground = true
+            panel.isReleasedWhenClosed = false
+            panel.hidesOnDeactivate = false
+            panel.level = .floating
+            panel.isFloatingPanel = true
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
+            panel.backgroundColor = .clear
+            panel.isOpaque = false
+            panel.hasShadow = true
+            panel.delegate = self
+            panel.cancel = { [weak self] in self?.hideCapture() }
+            self.panel = panel
+        }
+        captureWasExternal = !NSApp.isActive
+        let view = CaptureView(store: store, voice: voice, draft: captureDraft, close: { [weak self] in self?.hideCapture() },
+                               showInbox: { [weak self] in self?.showMain() })
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line.opacity(0.9), lineWidth: 1))
+        let hosting = NSHostingController(rootView: view)
+        hosting.sizingOptions = .preferredContentSize
+        panel?.contentViewController = hosting
+        let size = hosting.view.fittingSize
+        if let savedTopLeft = capturePanelTopLeft,
+           let targetScreen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: savedTopLeft.x + 20, y: savedTopLeft.y - 20)) }) {
+            let vf = targetScreen.visibleFrame
+            let x = min(max(savedTopLeft.x, vf.minX + 8), vf.maxX - size.width - 8)
+            let y = min(max(savedTopLeft.y - size.height, vf.minY + 8), vf.maxY - size.height - 8)
+            panel?.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
+        } else {
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+            if let frame = screen?.visibleFrame {
+                panel?.setFrame(NSRect(x: frame.maxX - size.width - 24, y: frame.maxY - size.height - 18,
+                                       width: size.width, height: size.height), display: true)
+            }
+        }
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        guard let moved = notification.object as? QuickPanel, moved === panel, moved.isVisible else { return }
+        capturePanelTopLeft = NSPoint(x: moved.frame.minX, y: moved.frame.maxY)
+    }
+
+    func hideCapture() {
+        panel?.orderOut(nil)
+        if voice.recording { voice.finishRecording() }
+        if !captureWasExternal && mainWindow?.isVisible == true { mainWindow?.makeKey() }
+    }
+
+    func applyShortcut(_ code: UInt32, _ modifiers: UInt32, _ enabled: Bool) {
+        guard shortcut.configure(code: code, modifiers: modifiers, enabled: enabled) else {
+            store.hotKeyStatus = "此组合无法注册，可能已被占用。原快捷键已保留。"
+            return
+        }
+        store.updateSettings {
+            $0.hotKeyCode = code
+            $0.hotKeyModifiers = modifiers
+            $0.hotKeyEnabled = enabled
+        }
+        store.hotKeyStatus = enabled ? "全局快捷键已更新。" : "全局快捷键已关闭。"
+    }
+
+    private func installStatusItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = item.button {
+            if let url = Bundle.main.url(forResource: "Menu-Mark", withExtension: "svg"),
+               let mark = NSImage(contentsOf: url) {
+                mark.size = NSSize(width: 17, height: 17)
+                mark.isTemplate = true
+                button.image = mark
+            } else {
+                button.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "拾页")
+            }
+            button.target = self
+            button.action = #selector(toggleCapture)
+            button.toolTip = "拾页 · 随手记"
+            button.setAccessibilityLabel("拾页随手记")
+            button.addCursorRect(button.bounds, cursor: .pointingHand)
+        }
+        statusItem = item
+    }
+
+    func installMenu() {
+        let menu = NSMenu()
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu(title: "拾页")
+        add("关于拾页", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), to: appMenu)
+        appMenu.addItem(.separator())
+        add("同步与设置…", action: #selector(openSettings), key: ",", to: appMenu, target: self)
+        add("隐藏拾页", action: #selector(NSApplication.hide(_:)), key: "h", to: appMenu)
+        appMenu.addItem(.separator())
+        add("退出拾页", action: #selector(NSApplication.terminate(_:)), key: "q", to: appMenu)
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+
+        let fileItem = NSMenuItem()
+        let file = NSMenu(title: "文件")
+        add("随手记", action: #selector(toggleCapture), key: "n", to: file, target: self)
+        add("打开收件箱", action: #selector(showMain), key: "1", to: file, target: self)
+        add("关闭窗口", action: #selector(NSWindow.performClose(_:)), key: "w", to: file)
+        fileItem.submenu = file
+        menu.addItem(fileItem)
+
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "编辑")
+        for (title, selector, key) in [
+            ("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+            ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
+        ] { add(title, action: NSSelectorFromString(selector), key: key, to: edit) }
+        editItem.submenu = edit
+        menu.addItem(editItem)
+
+        let viewItem = NSMenuItem()
+        let view = NSMenu(title: "显示")
+        add("搜索与问答", action: #selector(openSearch), key: "f", to: view, target: self)
+        add("今日回顾", action: #selector(openReview), key: "2", to: view, target: self)
+        viewItem.submenu = view
+        menu.addItem(viewItem)
+
+        let windowItem = NSMenuItem()
+        let windows = NSMenu(title: "窗口")
+        add("最小化", action: #selector(NSWindow.performMiniaturize(_:)), key: "m", to: windows)
+        add("缩放", action: #selector(NSWindow.performZoom(_:)), to: windows)
+        windowItem.submenu = windows
+        menu.addItem(windowItem)
+        NSApp.windowsMenu = windows
+        NSApp.mainMenu = menu
+    }
+
+    private func add(_ title: String, action: Selector, key: String = "", to menu: NSMenu, target: AnyObject? = nil) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        item.target = target
+        menu.addItem(item)
+    }
+
+    @objc func openSettings() { showMain(); store.navigate(.settings) }
+    @objc func openSearch() { showMain(); store.navigate(.search) }
+    @objc func openReview() { showMain(); store.navigate(.review) }
+
+    private func runNativePairSmokeTest() {
+        guard store.fixture, let server = environment["SHIYE_NATIVE_PAIR_SERVER"],
+              let file = environment["SHIYE_NATIVE_PAIR_CODE_FILE"],
+              let code = try? String(contentsOfFile: file, encoding: .utf8),
+              let firstLine = code.split(separator: "\n").first else { return }
+        Task {
+            let original = "签名应用端到端合成收录 " + UUID().wire
+            _ = store.capture(original, kind: .note, audioId: nil, thoughtful: false)
+            await store.pair(server: server, code: String(firstLine), deviceName: "Mac 签名应用隔离验收")
+            for _ in 0..<50 {
+                if store.library.settings.lastSync != nil { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            let loaded = Store(directory: store.directory)
+            let uploaded = loaded.entries.contains { $0.originalText == original && $0.version > 0 }
+            print("Native sync: paired=\(loaded.credentials != nil) serverReceipt=\(loaded.library.settings.lastSync != nil) recordUploaded=\(uploaded)")
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func runCaptureSmokeTest() {
+        guard store.fixture, environment["SHIYE_KEYBOARD_SMOKE"] == "1" else { return }
+        let note = "原生快捷收录 · 隔离样例"
+        let count = store.entries.count
+        let registered = store.hotKeyStatus
+        captureDraft.text = note
+        Task {
+            NSApp.activate(ignoringOtherApps: true)
+            for _ in 0..<20 {
+                if NSApp.isActive { break }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            statusItem?.button?.performClick(nil)
+            guard let panel else { NSApp.terminate(nil); return }
+            for _ in 0..<15 {
+                if panel.isKeyWindow { break }
+                panel.makeKeyAndOrderFront(nil)
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                isARepeat: false, keyCode: 36) else { NSApp.terminate(nil); return }
+            let wasKey = panel.isKeyWindow
+            NSApp.sendEvent(event)
+            try? await Task.sleep(for: .milliseconds(350))
+            let reopened = Store(directory: store.directory)
+            let saved = reopened.entries.contains { $0.originalText == note } && reopened.entries.count == count + 1
+            print("Quick capture: panelKey=\(wasKey) saved=\(saved) closed=\(!panel.isVisible) shortcut=\(registered)")
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func applyTestBoard() {
+        guard store.fixture, let board = environment["SHIYE_BOARD"] else { return }
+        if board == "13", let entry = store.entries.first(where: { $0.kind == .idea }) {
+            store.open(entry.id, tab: .discussion)
+        }
+        if board == "14" { store.navigate(.review) }
+        if board == "15" {
+            store.navigate(.search)
+            store.searchQuery = "夜班交接要核对哪些信息？"
+            let cites = LocalSearch.citations(for: "夜班交接", entries: store.entries)
+            store.searchAnswer = StandingAnswer(text: "先记录，再核对三件事", citations: cites,
+                scope: "本次读取 \(cites.count) 个片段。",
+                points: ["推论 · 建议先用语音记录异常，再请班长核对发生了什么、谁负责、何时复查。"])
+        }
+        if board == "12" {
+            captureDraft.text = "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。"
+            toggleCapture()
+        }
+        if let destination = environment["SHIYE_BOARD_OUTPUT"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in
+                self?.captureFrame(board: board, directory: URL(fileURLWithPath: destination, isDirectory: true))
+            }
+        }
+    }
+
+    private func captureFrame(board: String, directory: URL) {
+        guard let view = (board == "12" ? panel : mainWindow)?.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        let bounds = view.bounds
+        guard let image = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
+        view.cacheDisplay(in: bounds, to: image)
+        if let png = image.representation(using: .png, properties: [:]) {
+            try? png.write(to: directory.appendingPathComponent("macos-\(board).png"), options: .atomic)
+        }
+        if environment["SHIYE_BOARD_EXIT"] == "1" { NSApp.terminate(nil) }
+    }
+}

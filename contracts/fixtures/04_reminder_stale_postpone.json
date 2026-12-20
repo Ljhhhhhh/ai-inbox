@@ -1,0 +1,447 @@
+{
+  "name": "04_reminder_stale_postpone",
+  "title": "待办确认、登记、Mac 延期后手机用旧版本延期被拒，再按新计划登记",
+  "contract_version": "1.0",
+  "notes": [
+    "第 1 步只有 candidate，此时不得安排通知。",
+    "第 5 步 409 version_conflict，details.current 是现行 Reminder。",
+    "第 6 步 409 stale_plan，旧计划的送达回报不被接受。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "0a2c6bd7-bb41-5441-996a-7cfa3a069a9d"
+        },
+        "body": {
+          "id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+          "text": "明天下午提醒我核对试产清单",
+          "captured_at": "2035-12-19T01:15:00Z",
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+            "version": 1,
+            "type": "task",
+            "type_source": "auto",
+            "title": "核对试产清单",
+            "raw_text": "明天下午提醒我核对试产清单",
+            "body_text": "明天下午提醒我核对试产清单",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": null,
+            "captured_at": "2035-12-19T01:15:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+            "created_at": "2026-12-19T19:32:54Z",
+            "updated_at": "2026-12-19T19:32:54Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "source": {
+              "kind": "text",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": {
+              "status": "open",
+              "candidate": {
+                "timezone": "Asia/Taipei",
+                "remind_at": "2035-12-20T07:00:00Z",
+                "explanation": "“明天下午”按 12 月 20 日 15:00 理解，没有写明具体钟点，请确认。",
+                "source_text": "明天下午",
+                "needs_confirmation": true
+              },
+              "completed_at": null,
+              "reminder": null
+            },
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/items/9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc/reminder",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "15f3e4c9-7ba1-5831-95b1-a7ffc6e9842f"
+        },
+        "body": {
+          "base_version": 0,
+          "remind_at": "2035-12-20T07:00:00Z",
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+          "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+          "title": "核对试产清单",
+          "version": 1,
+          "plan_version": 1,
+          "status": "scheduled",
+          "remind_at": "2035-12-20T07:00:00Z",
+          "timezone": "Asia/Taipei",
+          "confirmed_at": "2026-12-19T19:32:54Z",
+          "history": [
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "confirmed",
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "remind_at": "2035-12-20T07:00:00Z"
+            }
+          ],
+          "updated_at": "2026-12-19T19:32:54Z",
+          "setup_state": "awaiting_device",
+          "deliveries": []
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/reminders/1f7715e9-6041-4c7c-9995-ef070bd554e7/deliveries",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "945b8d21-4d24-5b5f-b1c8-c7373a8a6546"
+        },
+        "body": {
+          "plan_version": 1,
+          "state": "registered",
+          "detail": null,
+          "occurred_at": "2026-12-19T02:36:03Z"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+          "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+          "title": "核对试产清单",
+          "version": 1,
+          "plan_version": 1,
+          "status": "scheduled",
+          "remind_at": "2035-12-20T07:00:00Z",
+          "timezone": "Asia/Taipei",
+          "confirmed_at": "2026-12-19T19:32:54Z",
+          "history": [
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "confirmed",
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "remind_at": "2035-12-20T07:00:00Z"
+            }
+          ],
+          "updated_at": "2026-12-19T19:32:54Z",
+          "setup_state": "registered",
+          "deliveries": [
+            {
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "plan_version": 1,
+              "state": "registered",
+              "detail": null,
+              "occurred_at": "2026-12-19T02:36:03Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/items/9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc/reminder",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "152e7aa5-298c-56a0-8b7f-19b141e7a7c8"
+        },
+        "body": {
+          "base_version": 1,
+          "remind_at": "2035-12-20T08:00:00Z",
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+          "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+          "title": "核对试产清单",
+          "version": 2,
+          "plan_version": 2,
+          "status": "scheduled",
+          "remind_at": "2035-12-20T08:00:00Z",
+          "timezone": "Asia/Taipei",
+          "confirmed_at": "2026-12-19T19:32:54Z",
+          "history": [
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "confirmed",
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "remind_at": "2035-12-20T07:00:00Z"
+            },
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "rescheduled",
+              "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+              "remind_at": "2035-12-20T08:00:00Z"
+            }
+          ],
+          "updated_at": "2026-12-19T19:32:54Z",
+          "setup_state": "awaiting_device",
+          "deliveries": [
+            {
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "plan_version": 1,
+              "state": "registered",
+              "detail": null,
+              "occurred_at": "2026-12-19T02:36:03Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "PUT",
+        "path": "/v1/items/9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc/reminder",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "31b247e4-8d6d-5fcc-b55f-c694a54289ce"
+        },
+        "body": {
+          "base_version": 1,
+          "remind_at": "2035-12-20T09:00:00Z",
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "version_conflict",
+            "message": "提醒已在另一台设备上变更。",
+            "retryable": false,
+            "details": {
+              "fields": [
+                "reminder"
+              ],
+              "conflict_ids": [],
+              "current": {
+                "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+                "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+                "title": "核对试产清单",
+                "version": 2,
+                "plan_version": 2,
+                "status": "scheduled",
+                "remind_at": "2035-12-20T08:00:00Z",
+                "timezone": "Asia/Taipei",
+                "confirmed_at": "2026-12-19T19:32:54Z",
+                "history": [
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "confirmed",
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "remind_at": "2035-12-20T07:00:00Z"
+                  },
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "rescheduled",
+                    "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                    "remind_at": "2035-12-20T08:00:00Z"
+                  }
+                ],
+                "updated_at": "2026-12-19T19:32:54Z",
+                "setup_state": "awaiting_device",
+                "deliveries": [
+                  {
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "plan_version": 1,
+                    "state": "registered",
+                    "detail": null,
+                    "occurred_at": "2026-12-19T02:36:03Z"
+                  }
+                ]
+              }
+            },
+            "request_id": "7f6fde8a-6e32-4263-906e-7c1c9d97a35f"
+          }
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/reminders/1f7715e9-6041-4c7c-9995-ef070bd554e7/deliveries",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "f7d91587-c07e-50b4-8e20-1695eba3281f"
+        },
+        "body": {
+          "plan_version": 1,
+          "state": "delivered",
+          "detail": null,
+          "occurred_at": "2026-12-19T02:40:00Z"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "stale_plan",
+            "message": "提醒计划已更新。",
+            "retryable": false,
+            "details": {
+              "current": {
+                "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+                "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+                "title": "核对试产清单",
+                "version": 2,
+                "plan_version": 2,
+                "status": "scheduled",
+                "remind_at": "2035-12-20T08:00:00Z",
+                "timezone": "Asia/Taipei",
+                "confirmed_at": "2026-12-19T19:32:54Z",
+                "history": [
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "confirmed",
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "remind_at": "2035-12-20T07:00:00Z"
+                  },
+                  {
+                    "at": "2026-12-19T19:32:54Z",
+                    "action": "rescheduled",
+                    "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                    "remind_at": "2035-12-20T08:00:00Z"
+                  }
+                ],
+                "updated_at": "2026-12-19T19:32:54Z",
+                "setup_state": "awaiting_device",
+                "deliveries": [
+                  {
+                    "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                    "plan_version": 1,
+                    "state": "registered",
+                    "detail": null,
+                    "occurred_at": "2026-12-19T02:36:03Z"
+                  }
+                ]
+              }
+            },
+            "request_id": "c352cb9a-89bf-4e0f-9ff9-b2dd6ebb5578"
+          }
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/reminders/1f7715e9-6041-4c7c-9995-ef070bd554e7/deliveries",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "51613118-5c5f-5611-a090-17ef36b98970"
+        },
+        "body": {
+          "plan_version": 2,
+          "state": "registered",
+          "detail": null,
+          "occurred_at": "2026-12-19T02:41:00Z"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "1f7715e9-6041-4c7c-9995-ef070bd554e7",
+          "item_id": "9d1d4d1e-dfe2-54c4-b9b1-dac2702110cc",
+          "title": "核对试产清单",
+          "version": 2,
+          "plan_version": 2,
+          "status": "scheduled",
+          "remind_at": "2035-12-20T08:00:00Z",
+          "timezone": "Asia/Taipei",
+          "confirmed_at": "2026-12-19T19:32:54Z",
+          "history": [
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "confirmed",
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "remind_at": "2035-12-20T07:00:00Z"
+            },
+            {
+              "at": "2026-12-19T19:32:54Z",
+              "action": "rescheduled",
+              "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+              "remind_at": "2035-12-20T08:00:00Z"
+            }
+          ],
+          "updated_at": "2026-12-19T19:32:54Z",
+          "setup_state": "registered",
+          "deliveries": [
+            {
+              "device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+              "plan_version": 2,
+              "state": "registered",
+              "detail": null,
+              "occurred_at": "2026-12-19T02:41:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

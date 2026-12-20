@@ -1,0 +1,298 @@
+{
+  "name": "14_question_search",
+  "title": "有依据与无依据的问答，以及检索结果",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/questions",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "b051a254-e540-501a-b151-e05ebf787b9b"
+        },
+        "body": {
+          "id": "555b67b7-a86e-5f74-b018-248086eea4eb",
+          "question": "夜班交接要核对哪些信息？",
+          "item_ids": null,
+          "include_knowledge": false,
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": {
+          "id": "555b67b7-a86e-5f74-b018-248086eea4eb",
+          "question": "夜班交接要核对哪些信息？",
+          "status": "queued",
+          "grounded": null,
+          "answer": null,
+          "points": [],
+          "gap": null,
+          "citations": [],
+          "read_scope": null,
+          "error": null,
+          "model": null,
+          "created_at": "2026-12-19T19:35:28Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/questions/555b67b7-a86e-5f74-b018-248086eea4eb",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "555b67b7-a86e-5f74-b018-248086eea4eb",
+          "question": "夜班交接要核对哪些信息？",
+          "status": "succeeded",
+          "grounded": true,
+          "answer": "夜班交接单只保留尚未闭环的事项，每条都要核对三件事：发生了什么、谁负责、什么时候复查。[1] 例如二号机温度异常，由王师傅负责，并安排在夜班 21 点复查。[1]",
+          "points": [
+            {
+              "text": "交接单只留未闭环事项，每条写清发生了什么、谁负责、什么时候复查。",
+              "kind": "source",
+              "citations": [
+                1
+              ]
+            },
+            {
+              "text": "示例把这三项写成：二号机温度异常、王师傅负责、夜班 21 点复查。",
+              "kind": "source",
+              "citations": [
+                1
+              ]
+            },
+            {
+              "text": "夜班交接要核对的，就是未闭环事项上的这三项信息。",
+              "kind": "inference",
+              "citations": [
+                1
+              ]
+            }
+          ],
+          "gap": null,
+          "citations": [
+            {
+              "n": 1,
+              "origin": "item",
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "title": "让交接班少漏一件事",
+              "field": "snapshot",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p4",
+              "section_index": 2,
+              "message_id": null,
+              "external_ref": null,
+              "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。比如二号机温度异常，王师傅负责，夜班 21 点复查。"
+            }
+          ],
+          "read_scope": {
+            "fragments_read": 5,
+            "items_read": 2,
+            "knowledge_read": 0,
+            "note": "仅读取列出的片段，未读取其他对话。"
+          },
+          "error": null,
+          "model": {
+            "provider": "grok_cli",
+            "model": "grok-4.7-build",
+            "prompt_version": "question-1",
+            "latency_ms": 22211,
+            "input_tokens": 28075,
+            "output_tokens": 1752
+          },
+          "created_at": "2026-12-19T19:35:28Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/questions",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "ebb003e6-a99c-5d8f-b249-e60aec7a0a0a"
+        },
+        "body": {
+          "id": "9cccfab1-eb5b-53b8-8888-b0f2d4a84029",
+          "question": "去年的年会在哪里举办？",
+          "item_ids": null,
+          "include_knowledge": false,
+          "timezone": "Asia/Taipei"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": {
+          "id": "9cccfab1-eb5b-53b8-8888-b0f2d4a84029",
+          "question": "去年的年会在哪里举办？",
+          "status": "queued",
+          "grounded": null,
+          "answer": null,
+          "points": [],
+          "gap": null,
+          "citations": [],
+          "read_scope": null,
+          "error": null,
+          "model": null,
+          "created_at": "2026-12-19T19:35:52Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/questions/9cccfab1-eb5b-53b8-8888-b0f2d4a84029",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "9cccfab1-eb5b-53b8-8888-b0f2d4a84029",
+          "question": "去年的年会在哪里举办？",
+          "status": "succeeded",
+          "grounded": false,
+          "answer": null,
+          "points": [],
+          "gap": "历史记录中没有找到相关内容。",
+          "citations": [],
+          "read_scope": {
+            "fragments_read": 0,
+            "items_read": 0,
+            "knowledge_read": 0,
+            "note": "没有找到相关片段。"
+          },
+          "error": null,
+          "model": null,
+          "created_at": "2026-12-19T19:35:52Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/search?q=换班时怎么防止遗漏&limit=5",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "query": "换班时怎么防止遗漏",
+          "mode_used": "hybrid",
+          "semantic_available": true,
+          "hits": [
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "item_type": "article",
+              "title": "让交接班少漏一件事",
+              "archived": false,
+              "field": "snapshot",
+              "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+              "paragraph_id": "p1",
+              "section_index": 1,
+              "message_id": null,
+              "snippet": "让交接班少漏一件事",
+              "matched_by": [
+                "semantic"
+              ],
+              "score": 0.391,
+              "captured_at": "2026-12-19T02:24:00Z"
+            },
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "item_type": "article",
+              "title": "让交接班少漏一件事",
+              "archived": false,
+              "field": "title",
+              "snapshot_id": null,
+              "paragraph_id": null,
+              "section_index": null,
+              "message_id": null,
+              "snippet": "让交接班少漏一件事",
+              "matched_by": [
+                "semantic"
+              ],
+              "score": 0.391,
+              "captured_at": "2026-12-19T02:24:00Z"
+            },
+            {
+              "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+              "item_type": "article",
+              "title": "让交接班少漏一件事",
+              "archived": false,
+              "field": "message",
+              "snapshot_id": null,
+              "paragraph_id": null,
+              "section_index": null,
+              "message_id": "82703f16-cb07-5fb1-8499-0b35baa065f6",
+              "snippet": "夜班交接只留未闭环事项，每条写清三件事：发生了什么、谁负责、什么时候复查。文中例子就是夜班：二号机温度异常，王师傅负责，21点复查。接班人离开前用自己的话复述；说到“等维修回话”时，要当场补上谁来跟进。推论：白班交夜班、夜班交白班都用同一张未闭环清单，不抄整班流水账。",
+              "matched_by": [
+                "semantic"
+              ],
+              "score": 0.188,
+              "captured_at": "2026-12-19T02:24:00Z"
+            },
+            {
+              "item_id": "782eb3bc-a2ce-55b5-bd5e-97c128f3a0de",
+              "item_type": "idea",
+              "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+              "archived": false,
+              "field": "message",
+              "snapshot_id": null,
+              "paragraph_id": null,
+              "section_index": null,
+              "message_id": "3a64efff-b38f-5c58-a764-ce1b06787414",
+              "snippet": "价值：接班的夜班班长少回拨一次，停机设备的复查人在交班时被写明，下一班不用猜该找谁。口述整理能否补上这一项，尚未验证；记录里只确认回拨经常发生，最近一次问的是谁负责复查停机设备。 成本：先试不需要先买系统。交班人说一段并自己核对，接班人读清单，各花多久不知道。钱和额外配合成本不知道。 可行性：取决于交班时交班人是否已…",
+              "matched_by": [
+                "semantic"
+              ],
+              "score": 0.179,
+              "captured_at": "2026-12-19T01:48:00Z"
+            },
+            {
+              "item_id": "782eb3bc-a2ce-55b5-bd5e-97c128f3a0de",
+              "item_type": "idea",
+              "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+              "archived": false,
+              "field": "message",
+              "snapshot_id": null,
+              "paragraph_id": null,
+              "section_index": null,
+              "message_id": "6cced213-40c6-54e3-93f3-ac78d786ba66",
+              "snippet": "待验证的假设：最近一次交班时，交班人当时已经知道该由谁复查停机设备；回拨主要是因为停机设备的复查人没有写进交接；口述整理能补上复查人这一项；现场有手机备忘录或同类工具，交班人和接班人能看同一份清单；交班人口述并自核、接班人阅读清单，各自要花的时间仍不清楚 风险：交班人当时不知道负责人，整理后复查人仍空着，接班人继续回…",
+              "matched_by": [
+                "semantic"
+              ],
+              "score": 0.161,
+              "captured_at": "2026-12-19T01:48:00Z"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

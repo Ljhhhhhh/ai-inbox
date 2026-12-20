@@ -1,0 +1,263 @@
+{
+  "name": "15_review",
+  "title": "今日回顾与能力说明",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/review/today",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "date": "2026-12-20",
+          "timezone": "Asia/Taipei",
+          "enabled": true,
+          "due": [],
+          "cards": [
+            {
+              "id": "465d1052-4c12-4f17-a69a-37039baf4f80",
+              "kind": "undated_task",
+              "reason": "这件事还没有日期，已放了 1 天。",
+              "insight": null,
+              "items": [
+                {
+                  "item_id": "1a0ffdd2-31e9-59c6-ba2f-e0f32ee76915",
+                  "title": "整理供应商打样反馈",
+                  "type": "task",
+                  "quote": "整理供应商打样反馈",
+                  "snapshot_id": null,
+                  "paragraph_id": null,
+                  "section_index": null
+                }
+              ],
+              "status": "open",
+              "snoozed_until": null,
+              "created_at": "2026-12-19T19:35:53Z"
+            },
+            {
+              "id": "5f53aadd-93c4-4cbf-b8ab-6496b37df0f4",
+              "kind": "relation",
+              "reason": "提炼文章时发现与这条记录有关。",
+              "insight": "那条记录想让班长说一段话后整理出夜班交接清单，再由本人核对。正文规定清单只留未闭环事项，并写清事项、负责人和复查时间，复述则用来核对有没有漏掉跟进人。",
+              "items": [
+                {
+                  "item_id": "782eb3bc-a2ce-55b5-bd5e-97c128f3a0de",
+                  "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                  "type": "idea",
+                  "quote": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                  "snapshot_id": null,
+                  "paragraph_id": null,
+                  "section_index": null
+                },
+                {
+                  "item_id": "de615ac1-fc5e-5a14-80e8-3e765390c60b",
+                  "title": "让交接班少漏一件事",
+                  "type": "article",
+                  "quote": "交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。",
+                  "snapshot_id": "4dc24b42-b948-4057-a815-3bb1232a9d88",
+                  "paragraph_id": "p4",
+                  "section_index": 2
+                }
+              ],
+              "status": "open",
+              "snoozed_until": null,
+              "created_at": "2026-12-19T19:35:53Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/capabilities",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "ai": {
+            "available": true,
+            "provider": "grok_cli",
+            "model": "grok-4.7",
+            "inference_location": "xAI 云端",
+            "data_sent": "当前条目的正文与对话，个人背景设置，以及按任务选取的少量相关片段",
+            "reason": null
+          },
+          "transcription": {
+            "available": true,
+            "provider": "whisper_cpp",
+            "model": "ggml-base",
+            "inference_location": "本服务器",
+            "data_sent": null,
+            "reason": null
+          },
+          "semantic_search": {
+            "available": true,
+            "provider": "fastembed",
+            "model": "BAAI/bge-small-zh-v1.5",
+            "inference_location": "本服务器",
+            "data_sent": null,
+            "reason": null
+          },
+          "knowledge": [
+            {
+              "target": "obsidian",
+              "available": true,
+              "label": "Obsidian",
+              "location": "拾页",
+              "readable": true,
+              "writable": true,
+              "reason": null
+            },
+            {
+              "target": "basic_memory",
+              "available": false,
+              "label": "Basic Memory",
+              "location": null,
+              "readable": false,
+              "writable": false,
+              "reason": "未配置 Basic Memory 项目。"
+            }
+          ],
+          "sources": [
+            {
+              "kind": "wechat",
+              "status": "best_effort",
+              "note": "公开文章可读，触发验证时需补录"
+            },
+            {
+              "kind": "web",
+              "status": "supported",
+              "note": "需要登录或脚本渲染的页面需补录"
+            },
+            {
+              "kind": "x",
+              "status": "best_effort",
+              "note": "仅公开的单条帖文，受限内容和长帖全文需补录"
+            },
+            {
+              "kind": "github",
+              "status": "supported",
+              "note": "公开仓库、文件与议题"
+            }
+          ],
+          "limits": {
+            "max_attachment_bytes": 209715200,
+            "max_chunk_bytes": 8388608,
+            "max_text_chars": 200000
+          }
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/settings",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "version": 1,
+          "timezone": "Asia/Taipei",
+          "review_enabled": true,
+          "review_max_cards": 3,
+          "relations_enabled": true,
+          "ai_enabled": true,
+          "personal_context": "",
+          "updated_at": "2026-12-19T19:32:54Z"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/skills",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "skills": [
+            {
+              "id": "conclusion",
+              "name": "整理结论",
+              "description": "汇总假设、风险、最低成本验证和你的决定。",
+              "mode": "one_shot",
+              "applies_to": [
+                "idea",
+                "task",
+                "note",
+                "article"
+              ],
+              "version": 1
+            },
+            {
+              "id": "grill_me",
+              "name": "Grill Me",
+              "description": "每次追问一个问题，等你回答。",
+              "mode": "interactive",
+              "applies_to": [
+                "idea",
+                "task",
+                "note",
+                "article"
+              ],
+              "version": 1
+            },
+            {
+              "id": "think",
+              "name": "主动思考",
+              "description": "给出价值假设、可行性约束和一个验证问题。",
+              "mode": "one_shot",
+              "applies_to": [
+                "idea",
+                "task",
+                "note"
+              ],
+              "version": 1
+            },
+            {
+              "id": "value_feasibility",
+              "name": "价值与可行性",
+              "description": "看看谁会受益，能不能小范围试用。",
+              "mode": "one_shot",
+              "applies_to": [
+                "idea",
+                "task",
+                "note",
+                "article"
+              ],
+              "version": 1
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

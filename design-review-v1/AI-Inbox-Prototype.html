@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>拾页 · AI 收件箱 | 离线交互原型</title>
+<style>
+:root{--ink:#1f2339;--muted:#697083;--line:#e9eaf1;--accent:#5c48d9;--tint:#f0eeff;--sub:#f6f7fa;--green:#087963;--amber:#975116}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 66% 22%,#e6e3f9,transparent 57%),radial-gradient(ellipse at 32% 80%,#dce6f4,transparent 52%),#eef0f6;height:100vh;height:100dvh;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button{display:inline-flex;justify-content:center;align-items:center;gap:6px;cursor:pointer;font-weight:550;padding:8px 12px;border:0;border-radius:11px;background:transparent;line-height:1.5;transition:background .14s,box-shadow .14s;flex-shrink:0}
+button:disabled{opacity:.45;cursor:not-allowed}button:not(:disabled):hover{background-color:#eeeff6}button:not(:disabled):active{filter:brightness(.96)}
+button:focus-visible,input:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:3px solid #9384f7;outline-offset:-3px}
+input,textarea{border:1px solid #dfe1eb;background:#fff;border-radius:12px;padding:12px;width:100%;min-width:0;cursor:text;font-size:15px;outline:none;resize:none}
+input[type=datetime-local]::-webkit-calendar-picker-indicator{cursor:pointer}
+textarea{display:block;line-height:1.65}::placeholder{color:#818799}svg{flex-shrink:0;vertical-align:middle}p,h1,h2,h3,h4{margin:0}p{line-height:1.75;overflow-wrap:anywhere}h1{font-size:27px;line-height:1.3;letter-spacing:-.6px}h2{font-size:21px;line-height:1.45;overflow-wrap:anywhere}h3{font-size:16px;line-height:1.5}small,.small{font-size:12px;color:var(--muted);font-weight:450}
+.row,.between,.tools,.nav,.foot,.system,.macmenu,.identity,.framehead,.tabs,.switch,.cap,.action,.status,.inputbar{display:flex;align-items:center;gap:9px}
+.between,.tools,.system,.macmenu,.framehead,.status{justify-content:space-between}
+.stack{display:flex;flex-direction:column;gap:13px}.wrap{flex-wrap:wrap}.fill{flex:1;min-width:0}.quiet{color:var(--muted)}.accent{color:var(--accent)}.green{color:var(--green)}.amber{color:var(--amber)}
+.tools{height:68px;padding:0 26px;border-bottom:1px solid #d9dce7;background:#fbfbfdea;position:relative;z-index:2}
+.identity b{font-size:19px;letter-spacing:1px}.identity small{border-left:1px solid #d5d7e0;padding-left:12px;margin-left:4px}
+.switch{gap:3px;background:#e9ebf2;padding:4px;border-radius:13px}.tools .switch{position:absolute;left:50%;transform:translateX(-50%)}.switch button{color:#5c6275;padding:6px 15px;font-size:13px;border-radius:10px;flex:1;white-space:nowrap}.switch button.on{color:#4537a4;background:white;box-shadow:0 1px 5px #1e235027}
+.toolbtn{font-size:13px;color:#4b526b}.stage{height:calc(100% - 68px);display:flex;justify-content:center;align-items:center;position:relative;padding:16px 20px 35px}
+.caption{position:absolute;bottom:8px;left:0;width:100%;text-align:center;font-size:12px;color:#626a82;letter-spacing:.03em}
+.phone,.mac{position:relative;display:flex;flex-direction:column;overflow:hidden;background:white;box-shadow:0 24px 70px #31396123,0 5px 16px #31396112}
+.phone{width:414px;height:min(100%,865px);border:7px solid #242531;outline:1.5px solid #6c6e7a;border-radius:39px}
+.system{height:32px;padding:5px 23px 0 26px;font:600 13px Arial;position:relative;flex-shrink:0}
+.system:before{position:absolute;top:9px;left:calc(50% - 6px);content:"";background:#1c1d25;width:12px;height:12px;border-radius:50%}
+.system .row{gap:4px}.gesture{height:15px;display:grid;place-items:center;flex-shrink:0}.gesture:after{width:108px;height:4px;background:#242532;content:"";border-radius:9px}
+.shell,.pane,.center,.detail,.maincol{display:flex;flex:1;min-height:0;min-width:0;flex-direction:column}
+.scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#d9dce7 transparent;overscroll-behavior:contain}
+.head{padding:14px 20px 0}.date{font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:500}.count{font-size:13px;font-weight:600;color:var(--accent);padding:1px 7px;border-radius:8px;background:var(--tint)}
+.ico{width:37px;height:37px;padding:0;border-radius:11px}.light{background:var(--tint);color:var(--accent)}.light:not(:disabled):hover{background:#e6e2ff}.primary{background:var(--accent);color:#fff}.primary:not(:disabled):hover{background:#4b39c3}
+.outline{box-shadow:inset 0 0 0 1px #dddfea;background:white}.soft{background:var(--sub)}.bare{color:var(--accent);padding:6px;font-size:13px}
+.tabs{border-bottom:1px solid var(--line);gap:21px;padding:0 19px;margin-top:6px;flex-shrink:0}
+.tabs button{position:relative;border-radius:7px;padding:10px 2px 12px;font-size:14px;color:var(--muted)}.tabs .on{color:var(--accent);font-weight:680}.tabs .on:after{content:"";position:absolute;bottom:-1px;left:0;right:0;height:3px;background:var(--accent);border-radius:3px}
+.banner{display:flex;width:calc(100% - 36px);margin:15px 18px 4px;justify-content:space-between;gap:0;padding:13px 12px 13px 16px;text-align:left;background:linear-gradient(115deg,#f2f1ff,#e6e6ff);border-radius:17px;color:#393177;overflow:hidden;position:relative}
+.banner small{display:block;margin-top:3px;color:#665f96;font-size:12px}.banner strong{font-size:15px}.banner .art{position:absolute;right:26px;width:85px;height:68px;bottom:0}.banner span{z-index:1}
+.grouphead{margin:16px 20px 1px;font-size:12px;font-weight:600;color:#747b8c}
+.entry{position:relative;display:flex;align-items:flex-start;gap:12px;width:100%;padding:15px 19px;text-align:left;border-radius:0;font-weight:400}
+.entry:after{content:"";position:absolute;bottom:0;left:73px;right:18px;height:1px;background:var(--line)}
+.entry.sel{background:#f3f2ff}.tile{width:41px;height:41px;border-radius:13px;flex-shrink:0;display:grid;place-items:center;background:var(--tint);color:#6553cd}
+.tile.idea{color:#b47011;background:#fff3da}.tile.task{color:var(--green);background:#def6ee}.tile.fail{background:#ffefe5;color:#be642a}
+.entry .title{font-weight:620;font-size:15.5px;letter-spacing:-.2px}.truncate{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;display:block;min-width:0}
+.preview{display:block;color:#676f82;font-size:13px;margin:4px 0 7px;line-height:1.55}.entry time{color:#777e90;font-size:11.5px;flex-shrink:0}.meta{display:flex;align-items:center;gap:7px;color:#72798a;font-size:11.5px;flex-wrap:wrap}
+.tag{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;background:var(--tint);border-radius:6px;font-size:11.5px;font-weight:550;color:#5947ba}
+.tag.idea,.tag.fail,.warn{background:#fff3df;color:#915214}.tag.task,.ok{background:#e3f6ef;color:#08745c}.tag.gray{background:#eef0f4;color:#62697e}
+.foot{padding:10px 15px 5px;gap:7px;border-top:1px solid var(--line);flex-shrink:0}.inputbar{flex:1;background:#f5f6f9;border-radius:17px;padding:5px;border:1px solid #ebedf3;min-width:0;gap:1px}
+.inputbar .placeholder{justify-content:flex-start;flex:1;padding:6px;color:#73798c;font-weight:400;font-size:14px;min-width:0}.nav{padding:3px 13px 1px;gap:6px}
+.nav button{flex:1;flex-direction:column;gap:1px;color:#656b7d;font-size:11px;padding:3px}.nav button span{padding:4px 16px;border-radius:22px}.nav button.on{color:var(--accent);font-weight:650}.nav button.on span{background:#ece9ff}
+.framehead{padding:9px 14px;min-height:54px;border-bottom:1px solid var(--line);flex-shrink:0}.framehead b{font-size:15px}.content{padding:20px;display:flex;flex-direction:column;gap:16px}.content>*{flex-shrink:0}.content h2{margin-top:5px}
+.card,.notice{border-radius:16px;padding:15px;background:var(--sub);line-height:1.7;overflow-wrap:anywhere}
+.card p+p{margin-top:8px}.card h3{margin-bottom:5px}.insight{background:linear-gradient(122deg,#f4f3ff,#efefff);color:#322d61}
+.notice{font-size:13px;padding:12px 14px}.recommend,.option{display:flex;text-align:left;justify-content:flex-start;width:100%;gap:11px;border:1px solid #e3e5ed;padding:13px;border-radius:14px}
+.recommend small,.option small{display:block;margin-top:4px;line-height:1.55}.recommend{align-items:flex-start}.recommend .tag{margin-top:2px}
+.para{padding:12px;border-radius:12px}.para.marked{background:#f0edff;box-shadow:inset 3px 0 #6959d7}.para p{margin-top:6px}
+.sectiontitle{display:flex;gap:7px;align-items:center;font-size:15px;font-weight:650}.chat{display:flex;flex-direction:column;align-items:flex-start;gap:11px}.bubble{background:var(--sub);padding:11px 14px;max-width:93%;border-radius:5px 16px 16px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}.bubble.mine{align-self:flex-end;background:var(--accent);color:white;border-radius:16px 5px 16px 16px}.bubble b{display:block;font-size:12px;color:var(--accent);margin-bottom:4px}
+.reply{border-top:1px solid var(--line);padding:10px 13px;display:flex;align-items:center;gap:8px}.reply input{background:var(--sub);padding:10px 12px;border:0}
+.empty{display:flex;flex-direction:column;align-items:center;gap:14px;padding:46px 20px;text-align:center;color:var(--muted)}
+.overlay{position:absolute;inset:0;z-index:5;background:#15173354;display:flex;align-items:flex-end;justify-content:center;backdrop-filter:blur(3px)}
+.sheet{background:white;border-radius:25px 25px 0 0;max-height:94%;overflow:auto;overscroll-behavior:contain;padding:18px 21px 24px;width:100%;box-shadow:0 -8px 30px #18193514}.sheet h2{font-size:19px}.sheet .switch button{padding:7px 6px}.sheet .between h2{margin-right:auto}.sheet .row.wrap{gap:6px}.sheet .row.wrap button{font-size:13px}
+.sheet .option{padding:10px 12px}.sheet .tile{width:36px;height:36px}.sheet label{font-size:13px;color:#636b7e;display:flex;flex-direction:column;gap:7px}
+.toast{position:absolute;z-index:9;bottom:18px;max-width:94%;left:50%;transform:translateX(-50%);width:max-content;background:#20243b;color:#fff;padding:10px 17px;border-radius:14px;box-shadow:0 6px 24px #1f25422e;pointer-events:none;font-size:13px}
+.macstage{width:min(1190px,100%);height:min(100%,820px);display:flex;flex-direction:column;gap:11px}
+.macmenu{font-size:13px;padding:0 12px;height:32px;background:#ffffffa6;border-radius:11px;flex-shrink:0}.macmenu .row{gap:16px}.macmenu button{padding:4px 7px;font-size:13px}
+.mac{flex:1;min-height:0;border-radius:17px;border:1px solid #a6a9be9e;flex-direction:row}.side{width:184px;padding:15px 12px;display:flex;flex-direction:column;gap:6px;background:#f1f2f9;overflow:auto}
+.traffic{display:flex;gap:8px;margin:4px 5px 22px}.traffic i{display:block;width:12px;height:12px;border-radius:50%;background:#ff605b}.traffic i:nth-child(2){background:#ffbe44}.traffic i:last-child{background:#29c940}
+.side button{justify-content:flex-start;gap:9px;padding:9px 11px;border-radius:9px;font-size:13px}.side .on{background:#e1defa;color:#4837ab}.side .identity{margin:0 8px 14px}.side .grouphead{margin:17px 10px 3px}
+.mac .center{flex:none;width:36%;border-inline:1px solid var(--line)}.mac .detail{min-width:0;flex:1}
+.mac .overlay{align-items:center}.mac .sheet{max-width:460px;border-radius:20px;box-shadow:0 24px 100px #13132636}
+.mac .head h1{font-size:24px}.mac .entry{padding-inline:15px;gap:10px}.mac .content{padding:22px 26px}.mac .entry:after{left:64px}.mac .framehead{min-height:59px}
+.mac .tabs{gap:16px}.mac .foot{padding-bottom:13px}.mac .banner .art{width:74px}
+@media(max-width:970px){.side{width:137px;padding-inline:7px}.mac .center{width:38%}.mac .entry{padding:13px 10px;gap:8px}.mac .tile{width:32px;height:34px}.mac .content{padding:15px}.mac .banner .art{display:none}.mac .head{padding:12px 13px 0}.mac .tabs{gap:12px;padding-inline:12px}.mac .entry .title{font-size:14px}.mac .entry time{font-size:10px}.stage{padding-inline:10px}.mac .framehead{padding-inline:9px}.side button{padding:9px 6px}.mac .tabs button{font-size:13px}}
+@media(max-width:760px){.identity small,.toolbtn span,.macmenu .optional{display:none}.tools{height:54px;padding:0 10px}.tools .row{gap:0}.tools .switch button{padding:5px 9px;font-size:12px}.stage{height:calc(100% - 54px);padding:9px 7px 29px}.macstage{gap:6px}.mac .side{display:none}.mac .center{width:100%;flex:1}.mac .detail{display:none}.mac.selected .center{display:none}.mac.selected .detail{display:flex}.macmenu .row{gap:7px}.macmenu{padding:0 7px}.caption{font-size:11px;bottom:5px}.toolbtn{padding:8px}.mac .nav{display:flex}}
+@media(min-width:761px){.mac .nav{display:none}}
+@media(max-width:480px){.phone{width:100%;height:100%;border:none;outline:0;border-radius:0;box-shadow:none}.stage:has(.phone){padding:0 0 24px}.phone .system,.gesture{display:none}.caption{bottom:4px}.tools .identity b{font-size:15px}.tools .identity{gap:5px}.tools .identity svg{width:26px}.tools .switch button{padding-inline:7px}.head{padding-top:12px}.sheet{padding:16px 16px 23px}.nav{padding-bottom:5px}}
+@media(max-width:370px){.banner .art,.tools .identity b{display:none}.entry{padding-inline:13px;gap:8px}.head{padding-inline:15px}.tabs{gap:15px}.macmenu .time{display:none}}
+@media(max-height:700px){.phone .system,.gesture,.date{display:none}.head{padding-top:9px}.head h1{font-size:22px}.banner{margin-top:9px;padding-block:9px}.entry{padding-block:11px}.tabs{margin-top:0}.foot{padding-block:6px}.nav button{padding:2px}.phone{border-radius:25px}}
+@media(min-width:761px) and (max-width:870px){.mac .head .date{display:none}.mac .head h1{font-size:21px;white-space:nowrap}.mac .head .row{gap:5px}.mac .head button.light{padding:8px;font-size:12px}.mac .head .count{font-size:12px;padding:1px 5px}.mac .head{padding-inline:10px}.mac .banner{margin-inline:11px;width:calc(100% - 22px)}.mac .entry time{display:none}}
+.stacknav{display:flex;flex-direction:column;gap:4px}.mac .stacknav button{width:100%}.mac .framehead b{white-space:nowrap}
+</style>
+</head>
+<body><div id="tools" class="tools"></div><div id="stage" class="stage"></div>
+<script>
+'use strict';
+const paths={
+inbox:'M3 13 6 5h12l3 8v6H3z M3 13h5l2 3h4l2-3h5',
+book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+idea:'M9 18c0-4-4-4-4-9a7 7 0 1 1 14 0c0 5-4 5-4 9z M10 21h4 M10 10l2 2 2-2 M12 12v5',
+task:'M20 11v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10 M7 11l4 4L21 4',
+search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6',
+share:'M9 12H5a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5a2 2 0 0 0-2-2h-4 M12 15V3 M7 8l5-5 5 5',
+archive:'M3 4h18v5H3z M5 9v11h14V9 M10 13h4',
+spark:'M10 4c1 6 2 7 8 8-6 1-7 2-8 8-1-6-2-7-8-8 6-1 7-2 8-8Z M19 2v6 M16 5h6 M19 17v4 M17 19h4',
+mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 10v2a7 7 0 0 0 14 0v-2 M12 19v3',
+plus:'M12 5v14M5 12h14',back:'M20 12H4m7-7-7 7 7 7',right:'m9 6 6 6-6 6',down:'m6 9 6 6 6-6',close:'m6 6 12 12M18 6 6 18',
+reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7',send:'M12 20V4m-7 7 7-7 7 7',
+phone:'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2 M11 19h2',
+mac:'M4 5h16v12H4zM2 20h20',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l4 2',
+settings:'M3 7h4m4 0h10M3 17h10m4 0h4 M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
+check:'m4 12 5 5L20 6',link:'m10 13 4-4 M9 6l2-2a6 6 0 0 1 9 9l-3 3 M15 18l-2 2a6 6 0 0 1-9-9l3-3',
+bell:'M4 18h16l-2-4V9a6 6 0 0 0-12 0v5z M10 21h4 M12 2v1',
+cloud:'M6 18a5 5 0 1 1 0-10 7 7 0 0 1 13 2 4 4 0 0 1 0 8H6z',
+file:'M5 3h9l5 5v13H5zM14 3v5h5M9 12h6M9 16h5',
+wifi:'M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0M9 16a5 5 0 0 1 6 0M12 20h.1',
+chat:'M4 4h16v13H9l-5 4zM8 9h8M8 13h5',more:'M5 12h.1M12 12h.1M19 12h.1',warn:'M12 3 2 21h20zM12 10v4m0 3v.1',
+pen:'M4 20l1-5L17 3l4 4L9 19z M14 6l4 4',
+};
+const I=(n,w=20)=>`<svg aria-hidden="true" width="${w}" height="${w}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n==='more'?3.5:1.8}" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[n]}"/></svg>`;
+const logo=`<svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#5d48da"/><path fill="#b9b0ff" d="M7 11l18-5v15L7 25z"/><path fill="white" d="M7 13l12 3 10-5v13l-10 5-12-3z"/><path d="M19 16v13l10-5V11z" fill="#e1dfff"/><path stroke="#5d48da" stroke-width="2" stroke-linecap="round" d="M11 19l4 1m-4 2 4 1"/></svg>`;
+const art=`<svg class="art" viewBox="0 0 100 75" aria-hidden="true"><circle cx="50" cy="48" r="34" fill="#d8d4ff"/><path d="M4 60Q55 92 94 29" stroke="#aba2f2" stroke-dasharray="3 4" fill="none"/><g transform="rotate(-20 41 42)"><rect x="23" y="22" width="33" height="43" rx="5" fill="#9789f2"/><path stroke="#cfcaff" stroke-width="3" d="M28 31h23m-23 6h16"/></g><g transform="rotate(13 57 41)"><rect x="39" y="16" width="34" height="48" rx="6" fill="#b5adfb"/><rect x="38" y="14" width="34" height="48" rx="6" fill="white"/><path stroke="#c6befa" stroke-width="2.5" stroke-linecap="round" d="M45 24h14m-14 6h20m-20 6h9"/></g><path d="M62 30Q64 45 78 47 64 49 62 64 60 49 46 47 60 45 62 30" fill="#7663df"/><path d="M80 8q1 8 9 9-8 1-9 9-1-8-9-9 8-1 9-9" fill="#f0a732"/><circle cx="19" cy="18" r="3" fill="#aba1ef"/></svg>`;
+const $=id=>document.getElementById(id);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const btn=(a,label,cls='',icon='',extra='')=>`<button type="button" data-a="${a}" class="${cls}" ${extra}>${icon?I(icon,18):''}${label}</button>`;
+const ic=(a,icon,name,cls='')=>btn(a,I(icon),'ico '+cls,'',`aria-label="${name}" title="${name}"`);
+const opt=(a,icon,title,desc='',cls='')=>btn(a,`<span class="tile ${cls}">${I(icon)}</span><span class="fill">${title}<small>${desc}</small></span>${I('right',16)}`,'option');
+
+
+const labels={all:'全部',book:'阅读',idea:'想法',task:'待办',inbox:'收件箱',review:'回顾',archive:'归档',search:'搜索与问答'};
+const seed=[
+{id:1,k:'book',s:'公众号 · 一线手记',t:'让交接班少漏一件事',time:'10:24',summary:'只交接未闭环事项，写明负责人和复查点。交接结束前，让接班人复述一遍。',verdict:'值得选读',why:'如果你在改夜班交接表，直接看第 2、3 段就够了。第 1 段的背景可以略过。',parts:[
+['交接单越写越长','以前我们把一整班的流水账全部抄在白板上。接班班长匆忙扫一眼，最后还得打电话问上一班，哪台设备不能开。'],
+['未闭环的三件事','交接单只留未闭环的事项。每条写清三件事，发生了什么、谁负责、什么时候复查。比如二号机温度异常，王师傅负责，夜班 21 点复查。','直接给出交接表字段，可以复制到夜班模板。'],
+['交班前复述','离开前，接班人用自己的话复述要做的事。说到“等维修回话”时，两个人才意识到，谁来跟进还没说清楚。','用一次复述发现双方对责任人的理解偏差。']]},
+{id:2,k:'idea',s:'语音 · 12 秒',t:'用语音做夜班交接',time:'09:48',text:'能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。'},
+{id:3,k:'task',s:'文字',t:'核对试产清单',time:'09:15',text:'明天下午提醒我核对试产清单。',due:'2026-12-20T15:00',state:'pending'},
+{id:4,k:'book',s:'GitHub · 示例仓库',t:'Local Notes / 离线笔记引擎',time:'08:32',summary:'先写入本地队列，恢复网络后按记录编号去重。',verdict:'值得深读',why:'适合参考弱网环境下的记录恢复流程。',parts:[['项目说明','一个用于演示离线记录的示例项目。'],['写入队列','每次操作生成一个稳定编号。收到服务端回执之前，记录仍然保留在设备队列。','这里解释了重试为什么不会重复创建笔记。']]},
+{id:5,k:'task',s:'文字',t:'整理供应商打样反馈',text:'整理供应商打样反馈，看看哪些尺寸需要再确认。',time:'17:35',old:true,state:'undated'},
+{id:6,k:'book',s:'网页 · 现场观察',t:'工位看板的五种布局',time:'15:10',old:true,fail:true,text:'https://example.invalid/board'},
+{id:7,k:'book',s:'X · 工具笔记',t:'把问题写在交班板上',time:'11:21',old:true,summary:'把未解决的问题留在交班板上，标出复查人。',verdict:'略读即可',why:'短帖只给了一个技巧，没有完整流程。',parts:[['原帖','我们给每个没解决的问题贴一张便签，上面只写问题、复查人和复查时间。','一句话就能了解做法。']]},
+{id:8,k:'idea',s:'文字',t:'为新同事做一张巡检路线图',time:'周四',text:'用车间平面图标出三个容易漏检的点，先问问新同事。',arch:true}
+];
+let items,device='phone',view,filter,id,modal,mode,source,draft,active,net,notify,clock,query,asked,skip,sourceIndex,backStack,target,clip,when,tipTimer,focusBefore,offset,seq;
+function reset(){
+ items=structuredClone(seed);items.forEach(x=>x.chat=[]);view='inbox';filter='all';id=null;modal='';net='ok';notify=true;query='';asked=false;skip=false;backStack=[];offset=0;seq=1000;clock='2026-12-19T10:36';draft='';mode='idea';active=false;source='文字';target='Obsidian';clip='';when='';
+}
+const extra={id:900,k:'book',s:'公众号 · 一线手记',t:'停机复盘，从时间线开始',time:'10:36',summary:'先标出停机、到场和恢复生产的时间，再分别核对等待和维修耗时。',verdict:'值得深读',why:'适合排查停机等待时间。第 2 段提供了可直接拿来用的复盘方法。',parts:[['为什么只记总时间不够','同样是停机四十分钟，有的用在等待备件，有的用在排查故障。只记总时长，很难决定应该先改哪里。'],['用三个时间点还原现场','记录停机、维修人员到场、恢复生产三个时间点。把到场前的等待和到场后的维修分开，再请当班人员补充原因。','把等待和维修拆开，方便判断先改派工还是维修流程。']]};
+let sharedId=1,duplicate=true;
+const item=n=>items.find(x=>x.id===Number(n)),cur=()=>item(id);
+const isMac=()=>device==='mac',wide=()=>isMac()&&innerWidth>760;
+const day=v=>v?`${Number(v.slice(5,7))} 月 ${Number(v.slice(8,10))} 日 ${v.slice(11)}`:'未设置';
+const plusHour=v=>new Date(Date.parse(v+':00Z')+36e5).toISOString().slice(0,16);
+const dueList=()=>items.filter(x=>x.state==='undated'&&!x.snooze&&!x.arch);
+const numReview=()=>dueList().length+Number(!skip);
+const state=x=>x.queued?'待同步':x.fail?'提取失败':x.k==='book'?x.verdict:x.k==='idea'?(x.chat.length?'讨论中':'仅保存'):({pending:'待确认时间',undated:'无日期',set:'已设提醒',ring:'提醒到时',done:'已完成'})[x.state];
+const tag=x=>`<span class="tag ${x.fail||x.queued||x.state==='pending'?'fail':x.k==='idea'&&!x.chat.length?'gray':x.k}">${state(x)}</span>`;
+const preview=x=>x.queued?'本机已保存，等待同步':x.fail?'正文暂不可读，已保留来源':x.k==='book'?x.summary:x.k==='task'&&x.due&&x.state!=='done'?day(x.due)+(x.state==='pending'?' · 建议时间':' · 台北时间'):x.text;
+const seg=(a,dict,val)=>`<div class="switch">${Object.entries(dict).map(([k,l])=>btn(a+':'+k,l,k===val?'on':'','',`aria-pressed="${k===val}"`)).join('')}</div>`;
+const nav=side=>`<div class="${side?'stacknav':'nav'}">${['inbox','review','archive'].map((k,i)=>btn('nav:'+k,`<span>${I(['inbox','spark','archive'][i],side?18:21)}</span>${labels[k]}${side&&k==='review'?'　'+numReview():''}`,view===k?'on':'')).join('')}</div>`;
+const empty=(ico,text,actions='')=>`<div class="empty">${I(ico,35)}<p>${text}</p>${actions}</div>`;
+const submitBar=()=>`<div class="foot"><div class="inputbar">${ic('new','plus','新建收录','accent')}${btn('new','记下一件事…','placeholder')}${ic('voice','mic','模拟语音输入','accent')}</div>${ic('share','share','分享文章','light')}</div>`;
+const conn=()=>net==='ok'?'已同步':net==='offline'?'离线收录':'同步异常';
+function record(x){return btn('open:'+x.id,`<span class="tile ${x.fail?'fail':x.k}">${I(x.fail?'warn':x.k,22)}</span><span class="fill"><span class="between"><span class="title truncate fill">${esc(x.t)}</span><time>${x.time}</time></span><span class="preview truncate">${esc(preview(x))}</span><span class="meta">${tag(x)} ${esc(x.s)} ${x.arch&&view==='search'?' · 归档':''}</span></span>`,'entry '+(id===x.id?'sel':''))}
+function review(){
+ return `<div class="content"><div class="quiet">有些事情没有期限，也值得再看一眼。</div>
+ <h3>无日期事项　${dueList().length}</h3>
+ ${dueList().map(x=>`<div class="card stack"><strong>${esc(x.t)}</strong><p>${esc(x.text)}</p><div class="row wrap">${btn('open:'+x.id,'查看','outline')}${btn('date:'+x.id,'补时间','primary','clock')}${btn('later:'+x.id,'明天再看','bare')}</div></div>`).join('')||'<p class="quiet">这一轮已看完。</p>'}
+ <h3>关联发现</h3>${skip?'<p class="quiet">已略过本次建议。</p>':`<div class="card insight stack"><strong>夜班交接，可能缺的是复查人</strong><p>语音想法解决了怎么记。文章第 2 段还提醒我们，转写后要核对谁负责、何时复查。</p>${btn('open:2','用语音做夜班交接','outline','idea')}${btn('open:1','让交接班少漏一件事','outline','book')}${btn('skip','略过这条关联','bare')}</div>`}
+ <small>演示建议 · 每日首次打开时回顾，不触发外部操作。</small></div>`
+}
+function search(){
+ const q=query.trim().toLowerCase();const keys=['交接','夜班','班长','复查','交班'].filter(k=>q.includes(k));
+ const found=items.filter(x=>{if(x.awaiting)return !q||x.t.toLowerCase().includes(q);let raw=[x.t,x.s,x.text,x.summary,JSON.stringify(x.parts||[])].join(' ').toLowerCase();return !q||raw.includes(q)||keys.some(k=>raw.includes(k))});
+ let ans='';
+ if(asked) {
+ const refs=found.slice(0,3).filter(x=>!x.fail&&!x.queued);
+ const related=keys.length&&refs.some(x=>x.id===1)&&refs.some(x=>x.id===2);
+ ans=`<div class="card insight stack"><b>${I('spark',17)}　跨历史问答 · 模拟</b><p>${related?'建议在语音转写后，让班长逐条核对事项、负责人和复查时间。文章提供了字段，语音想法提供了记录方式。':refs.length?'找到以下相关片段，现有证据不足以给出更具体的结论。':'没有找到可用证据，请换个关键词。'}</p><small>本次仅读取 ${refs.length} 处片段 · 未读取历史对话</small>${refs.map(x=>btn('cite:'+x.id,`<span class="fill">${esc(x.t)} · ${x.parts?'第 '+(x.parts[1]?2:1)+' 段':'原记录'}<small>${esc((x.parts?.[1]||x.parts?.[0])?.[1]||x.text)}</small></span>${I('right',16)}`,'option')).join('')}</div>`
+ }
+ return `<div class="content"><div class="row"><input id="q" aria-label="搜索全部记录" placeholder="搜记录，或向历史提问" value="${esc(query)}">${ic('ask','send','向历史提问','primary')}</div>${btn('example','夜班交接要核对哪些信息？','light','spark')}${ans}<div class="between"><b>${q?'匹配记录':'全部历史'}　${found.length}</b><small>含归档 · 本地样例</small></div></div>${found.map(record).join('')||empty('search','没有匹配的记录')}`
+}
+function list(){
+ const rows=items.filter(x=>Boolean(x.arch)===(view==='archive')&&(filter==='all'||filter===x.k));
+ const box=view==='inbox',simple=box||view==='archive';
+ const groups=[false,true].map(old=>{let r=rows.filter(x=>Boolean(x.old)===old);return r.length?`<div class="grouphead">${old?'更早':'今天'}</div>${r.map(record).join('')}`:''}).join('');
+ return `<div class="center"><div class="head"><div class="between"><div><div class="date">12 月 19 日　星期六</div><div class="row">${!box?ic('nav:inbox','back','返回收件箱'):''}<h1>${labels[view]}</h1>${simple?`<span class="count">${rows.length}</span>`:''}</div></div>
+ <div class="row">${box?btn('share','分享文章','light','share'):''}${view!=='search'?ic('nav:search','search','搜索与问答','soft'):''}</div></div></div>
+ ${simple?`<div class="tabs">${['all','book','idea','task'].map(k=>btn('filter:'+k,labels[k],filter===k?'on':'','',`aria-pressed="${filter===k}"`)).join('')}</div>`:''}
+ ${net!=='ok'||!notify?btn('settings',conn()+' · '+(!notify?'系统通知已关闭':'查看待传队列'),'warn','warn'):''}
+ <div id="list" class="scroll">${view==='review'?review():view==='search'?search():`${box&&filter==='all'&&numReview()?btn('nav:review',`<span><strong>有 ${numReview()} 条线索待回顾</strong><small>${dueList().length} 条无日期事项　·　${skip?0:1} 个关联发现</small></span>${art}${I('right',16)}`,'banner'):''}${groups||empty(box?'inbox':'archive',box?'这个分类暂时没有记录':'还没有归档记录',btn('nav:inbox','回到收件箱','light'))}`}</div>
+ ${box?submitBar():''}${nav(false)}</div>`
+}
+function article(x){
+ if(x.queued&&(!x.parts||x.awaiting))return '<div class="notice warn">已保存链接。同步完成后才会尝试提取正文。</div>';
+ if(x.fail)return `<div class="card stack"><h3 class="amber">正文暂不可读</h3><p>${esc(x.text)}</p><p>${x.id===6?'来源页面要求登录。':'离线原型不会访问外部链接。'}未生成摘要、深读判断或推荐段落。</p><div class="row">${btn('retryExtract','重试提取','outline','reset')}${btn('paste','补充正文','primary','file')}</div></div>`;
+ return `<div class="card insight"><h3>${I('spark',18)}　${x.verdict}</h3><p>${x.why}</p></div>
+ <div class="stack"><div class="sectiontitle">内容摘要</div><p>${esc(x.summary)}</p></div>
+ ${x.parts.some(p=>p[2])?'<div class="sectiontitle">推荐段落</div>':''}
+ ${x.parts.map((p,i)=>!p[2]?'':btn('original:'+i,`<span class="tag">0${i+1}</span><span class="fill">${esc(p[0])}<small>${esc(p[2])}</small></span>${I('right',17)}`,'recommend')).join('')}
+ ${btn('original:-1','查看原文','outline','book')}`
+}
+function task(x){
+ const done=x.state==='done',set=x.state==='set',ring=x.state==='ring';
+ return `<p>${esc(x.text)}</p><div class="card stack"><div class="sectiontitle">${I(done?'check':'bell')} ${done?'已完成，后续提醒已取消':ring?'提醒到时 · 站内演示':set?'提醒时间':x.due?'建议时间 · 待确认':'还没有日期'}</div>
+ ${!done&&x.due?`<h2>${day(x.due)}</h2><small>${x.due.slice(0,4)} 年 · 台北时间（UTC+8）</small>`:''}
+ ${!done&&!notify?btn('settings','系统通知已关闭 · 仅站内提醒','warn','warn'):''}
+ ${!done&&!set&&!ring?`<small>${x.due?'确认后才会安排提醒。':'会在回顾中再次出现。'}</small>`:''}
+ <div class="row wrap">${done?'':set||ring?btn('delay','延期 1 小时','light','clock'):(x.due?btn('confirmTime','确认时间','primary','check'):'')}${!done?btn('date:'+x.id,x.due?'改时间':'设置时间','outline','clock'):''}${!done&&x.state==='pending'?btn('unschedule','暂不设置','bare'):''}</div>
+ ${set?btn('ring','模拟到时提醒','outline','bell',''+(x.queued?'disabled':'')):''}${!done?btn('complete','标为完成',set||ring?'primary':'outline','check'):''}
+ </div>`
+}
+const insight='价值假设是减少重复确认。可行性取决于现场噪声和人名识别，先试一次人工核对的转写。你最希望减少哪一步返工？';
+const questions=['谁最常因为交接遗漏而返工？','最近一次回拨，是为了确认哪条信息？','如果只保留一个核对步骤，你会选哪一步？'];
+function detail(x){
+ if(!x)return `<div class="detail">${empty('inbox','选择一条记录，继续上次的对话。',btn('new','随手记','light','plus'))}</div>`;
+ return `<div class="detail"><div class="framehead"><div class="row">${ic('back','back','返回列表')}<b>${labels[x.k]}</b></div><div class="row">${btn('archive',x.arch?'恢复':'归档','soft',x.arch?'reset':'archive')}${ic('settings','settings','同步与权限')}</div></div><div class="scroll content" id="detail">
+ <div><div class="between"><small>${esc(x.s)}　·　${x.time}</small>${tag(x)}</div><h2>${esc(x.t)}</h2></div>
+ ${x.queued?btn('settings','修改仅在本机，待同步'+(x.k==='task'?' · 旧提醒可能仍会触发':''),'warn','cloud'):''}
+ ${x.k==='book'?article(x):x.k==='task'?task(x):`<div class="card"><p>${esc(x.text)}</p></div>${!x.chat.length?'<p class="quiet">想法已保存。想继续时，再选一种讨论方式。</p>':''}
+ <div class="sectiontitle">${I('spark',17)} 选择 Skill</div><div class="row wrap">${btn('grill','Grill Me',x.skill==='grill'?'primary':'light','chat')}${btn('value','价值与可行性',x.skill==='value'?'primary':'outline','idea')}${x.skill?btn('stop','退出 Skill','bare'):''}</div>`}
+ <div class="between"><div class="sectiontitle">本条对话</div><small>仅当前记录 · 模拟</small></div>
+ <div class="chat">${x.chat.map(m=>`<div class="bubble ${m.me?'mine':''}">${m.me?'':`<b>${m.name||'拾页'}</b>`}${esc(m.text)}</div>`).join('')||'<small>还没有对话，可以在下方继续问。</small>'}</div>
+ ${!x.fail&&(!x.queued||x.k!=='book')?btn('knowledge',x.synced?'已模拟同步 · 查看摘录':'精选到知识库','soft','link'):''}
+ </div><div class="reply"><input id="reply" aria-label="继续本条对话" placeholder="${x.skill==='grill'?'回答这个问题…':'继续这条对话…'}" value="${esc(x.reply)}">${ic('reply','send','发送回答','primary')}</div></div>`
+}
+
+
+function dialog(){
+ const x=cur(),pending=items.filter(a=>a.queued);let title='',body='';
+ switch(modal){
+ case 'share':
+ title=isMac()?'共享到拾页':'分享文章';
+ body=`<small>${isMac()?'macOS 共享菜单':'Android 系统分享面板'} · 模拟</small><div class="card stack"><div class="row"><span class="tile">${I('book')}</span><div><h3>让交接班少漏一件事</h3><small>公众号 · 一线手记</small></div></div><p>每班结束前，哪些信息一定要留下？</p></div>
+ ${btn('receive',logo+'<span class="fill">拾页<small>收下文章并默认提炼</small></span>'+I('right',18),'option light')}
+ ${btn('another',item(900)?'再次分享《停机复盘，从时间线开始》':'分享新文章《停机复盘，从时间线开始》','outline','book')}${btn('link','粘贴其他链接','outline','link')}<small>同一来源会沿用已有条目，保留之前的对话。</small>`;break;
+ case 'received':
+ title='已收下文章';body=`<div class="card stack"><h3>${item(sharedId).t}</h3><div>${tag(item(sharedId))}</div><p>${net==='ok'?(duplicate?'已匹配同一来源，沿用已提炼的内容与对话。':'已保存原文，自动生成摘要和深读建议。'):'分享动作保存在本机，联网后同步。'}</p></div>${btn('read',net!=='ok'&&!duplicate?'查看待同步记录':'查看提炼结果','primary','book')}${btn('dismiss','返回列表','soft')}`;break;
+ case 'new':
+ title=isMac()?'快捷收录':'新建收录';
+ body=`<small>${isMac()?'⌥ 空格 · 仅本页面模拟全局快捷键':'聊天式输入 · '+conn()}</small>${seg('mode',{idea:'想法',book:'链接',task:'待办'},mode)}
+ <textarea id="draft" aria-label="记录内容" rows="4" placeholder="${mode==='book'?'粘贴公众号、网页、X 或 GitHub 链接':mode==='task'?'例如，明天下午提醒我核对试产清单':'记下文字、网址，或说一句话…'}">${esc(draft)}</textarea>
+ <div class="between">${btn('voice','语音示例','soft','mic')}${btn('sample','填入示例','bare','pen')}</div>
+ ${source==='语音'?'<small>模拟转写 · 未使用麦克风，发送前可以编辑。</small>':''}
+ ${mode==='idea'?seg('active',{off:'仅保存',on:'主动思考'},active?'on':'off')+(active?'<small>发送后讨论价值和可行性，仅对本次生效。</small>':'<small>默认不分析想法，链接和待办会按内容识别。</small>'):mode==='book'?'<small>内置文章会展示提炼结果，其他链接仅模拟保存与提取失败。</small>':'<small>时间需再次确认。无日期事项进入回顾。</small>'}
+ ${btn('save','发送并保存','primary','send')}`;break;
+ case 'settings':
+ title='演示状态';
+ body=`<div class="notice insight">仅模拟双端共享状态，无网络请求、系统授权或真实通知。切换布局保留数据，刷新页面即重置。</div>
+ <h3>连接状态</h3>${seg('net',{ok:'在线',offline:'离线',error:'同步异常'},net)}
+ <div class="card stack"><div class="between"><b>${conn()}</b><small>${pending.length} 条待同步</small></div>
+ <p>${net==='ok'?'自有服务器集中保存，智能体常驻服务器。Mac 关机也不影响已接收任务。':net==='offline'?'本机可继续收录。联网后上传，服务端处理与提醒修改暂缓。':'上传暂时失败。本机副本保留，重试将模拟恢复连接。'}</p>
+ ${pending.map(a=>btn('open:'+a.id,esc(a.t),'outline','file')).join('')}${net!=='ok'?btn('net:ok',net==='offline'?'模拟联网并同步':'重试同步','primary','reset'):''}</div>
+ <h3>系统通知权限</h3>${seg('notify',{yes:'允许通知',no:'关闭通知'},notify?'yes':'no')}
+ <small>${notify?'可在设好时间的待办中模拟到时提醒。':'仅保留站内提醒，可随时在这里恢复。'}</small>
+ ${btn('dismiss','完成','primary')}`;break;
+ case 'original':
+ title='原文快照';body=`<small>${esc(x.s)} · 独立保存的演示正文</small><h2>${esc(x.t)}</h2>${x.parts.map(([h,p],i)=>`<div class="para ${sourceIndex===i?'marked':''}"><b>0${i+1}　${esc(h)}</b><p>${esc(p)}</p></div>`).join('')}${btn('dismiss','返回详情','primary','back')}`;break;
+ case 'paste':
+ title='补充原文';body=`<textarea id="draft" rows="6" placeholder="粘贴可以核对的正文" aria-label="补充原文">${esc(draft)}</textarea>${btn('samplePaste','填入示例正文','bare','file')}<small>离线演示只展示原文摘录，不推测内容。</small>${btn('addText','保存正文','primary')}`;break;
+ case 'date':
+ title='设置提醒时间';body=`<p>${esc(x.t)}</p><label>日期与时间 · 台北时间<input type="datetime-local" id="when" min="${clock}" value="${when}"></label><div class="row wrap">${btn('when:09','明早 09:00','light')}${btn('when:15','明天下午 15:00','light')}</div><small>演示基准为 2026 年 12 月 19 日 10:36。${notify?'':'通知未授权，仅站内提醒。'}</small>${btn('confirmTime','确认时间','primary','bell')}`;break;
+ case 'knowledge':
+ title='精选到知识库';body=`<div class="notice insight">建议流程 · 只同步确认过的摘录与来源。本页不会写入任何知识库。</div><label>编辑摘录<textarea rows="5" id="clip">${esc(clip)}</textarea></label><small>来源 · ${esc(x.t)}</small>${seg('target',{Obsidian:'Obsidian',Memory:'Basic Memory'},target)}
+ ${x.synced?`<small>上次模拟同步到 ${x.synced.name}</small>`:''}${btn('syncKnowledge','确认模拟同步','primary','check',net!=='ok'?'disabled':'')}${net!=='ok'?btn('settings','连接异常 · 查看同步状态','warn'):''}${btn('dismiss','取消','soft')}`;break;
+ case 'reset':
+ title='重置演示？';body=`<p>本页新增的记录和修改将清除，恢复为最初的示例。不会影响任何外部数据。</p>${btn('doreset','恢复初始示例','primary','reset')}${btn('dismiss','取消','soft')}`;break;
+ }
+ return `<div class="overlay"><div role="dialog" aria-modal="true" aria-labelledby="dlgtitle" class="sheet stack"><div class="between"><h2 id="dlgtitle">${title}</h2>${ic('dismiss','close','关闭','soft')}</div>${body}</div></div>`
+}
+function render(scrollEnd=false){
+ const prevDetail=$('detail')?.scrollTop||0;
+ $('tools').innerHTML=`<div class="identity">${logo}<b>拾页</b><small>交互原型</small></div>${seg('device',{phone:I('phone',16)+'Android',mac:I('mac',17)+'Mac'},device)}<div class="row">${btn('settings','<span>演示状态</span>','toolbtn','settings','aria-label="演示状态" title="演示状态"')}${btn('reset','<span>重置</span>','toolbtn','reset','aria-label="重置" title="重置"')}</div>`;
+ const sys=`<div class="system">10:36<div class="row">${net==='offline'?'离线':I('wifi',16)}<svg width="39" height="13" viewBox="0 0 39 13"><path fill="currentColor" d="M1 12 13 1v11zM18 2h18v10H18zM37 5h2v4h-2z"/><path stroke="#fff" stroke-width="2" d="M34 3v8"/></svg></div></div>`;
+ const overlay=(modal?dialog():'')+'<div id="toast" role="status" hidden class="toast"></div>';
+ const bar=`<div class="macmenu"><div class="row"><strong>拾页</strong>${btn('new','快捷收录　⌥ 空格','','plus')}<span class="optional">${conn()}</span></div><div class="row">${ic('menunew','inbox','菜单栏收录')}<span class="time">12月19日 周六　10:36</span></div></div>`;
+ const side=`<div class="side"><div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div><div class="identity">${logo}<b>拾页</b></div>${btn('new','新建收录','primary','plus')}<div class="grouphead">资料库</div>${nav(true)}${btn('nav:search','搜索与问答',view==='search'?'on':'','search')}<div class="fill"></div>${btn('settings',conn(),'','cloud')}<small>　自有服务器 · 模拟</small></div>`;
+ const current=cur();
+ const shell=isMac()?`<div class="macstage">${bar}<main class="mac ${current?'selected':''}">${side}${list()}${detail(current)}${overlay}</main></div>`:`<main class="phone">${sys}<div class="shell">${current?detail(current):list()}</div><div class="gesture"></div>${overlay}</main>`;
+ $('stage').innerHTML=shell+'<div class="caption">离线交互演示　·　仅本页模拟，刷新后重置</div>';
+ if($('list'))$('list').scrollTop=offset;
+ if($('detail'))$('detail').scrollTop=scrollEnd?$('detail').scrollHeight:prevDetail;
+ if(modal){
+  document.querySelectorAll('main > :not(.overlay):not(#toast),.macmenu').forEach(e=>e.inert=true);
+  ($('draft')||document.querySelector('.sheet button'))?.focus({preventScroll:true});
+  if($('draft'))$('draft').setSelectionRange(draft.length,draft.length);
+  document.querySelector('.marked')?.scrollIntoView({block:'nearest'});
+ }
+}
+function toast(msg){clearTimeout(tipTimer);let t=$('toast');t.textContent=msg;t.hidden=false;tipTimer=setTimeout(()=>t.hidden=true,3000)}
+function saveScroll(){if($('list'))offset=$('list').scrollTop}
+function go(v='inbox',n=null){view=v;id=n;filter='all';backStack=[];offset=0;modal=''}
+function openRecord(n){
+ if(id!==null&&id!==n&& !wide())backStack.push(id);
+ id=n;modal='';if($('detail'))$('detail').scrollTop=0;
+}
+function change(x){if(net!=='ok')x.queued=true}
+function compose(type='idea',s='文字'){mode=type;active=false;draft='';source=s;modal='new'}
+function think(x){return x.id===2||/交接|语音/.test(x.text)?insight:'先验证这件事是否能减少一次重复劳动。可以用现有工具手动试一轮，再估算投入。你打算先找谁试用？'}
+function addReply(x,text,name='拾页'){x.chat.push({text,name})}
+function save(){
+ const str=draft.trim();if(!str){toast('请先输入内容');return}
+ let k=mode;
+ if(k==='idea'&&/^https?:\/\//i.test(str))k='book';
+ else if(k==='idea'&&/提醒我|待办|记得|明天.*[核对发开交买]|下午.*[开交发]/.test(str))k='task';
+ if(k==='book'&&!/^https?:\/\/[^/\s]+/i.test(str)){toast('请输入以 https:// 或 http:// 开头的链接');return}
+ if(k==='book'&&str==='https://example.invalid/shift'){receive();return}
+ const x={id:++seq,k,t:str.split(/[。？！\n]/)[0].slice(0,42)||str.slice(0,42),text:str,s:source,time:'10:36',chat:[]};
+ if(k==='book'){x.s=/github\.com/i.test(str)?'GitHub':/mp\.weixin/i.test(str)?'公众号':/\/\/(www\.)?x\.com/i.test(str)?'X':'网页';x.t=x.s+' · '+str.replace(/^https?:\/\//,'').split('/')[0];x.fail=true}
+ if(k==='idea'&&active){if(net==='ok')addReply(x,think(x),'主动思考');else x.waitThink=true}
+ if(k==='task'){
+ const d=/明天/.test(str)?'2026-12-20':/今天/.test(str)?'2026-12-19':'';
+ const m=str.match(/(\d{1,2})(?:点|[:：])(\d{1,2})?/);
+ let h=m?Number(m[1]):/上午|早上/.test(str)?9:/晚上/.test(str)?19:15;if(/下午|晚上/.test(str)&&h<12)h+=12;
+ if(d&&h<24&&Number(m?.[2]||0)<60)x.due=d+'T'+String(h).padStart(2,'0')+':'+(m?.[2]||'0').padStart(2,'0');
+ x.state=x.due?'pending':'undated';x.t=str.replace(/^.*?提醒我/,'').replace(/[。！]$/,'')||x.t;
+ }
+ change(x);items.unshift(x);go('inbox',x.id);render(Boolean(x.chat.length));toast(x.queued?'本机已保存，等待同步':k==='task'?'已识别待办，请核对时间':k==='book'?'已保存来源':'想法已保存')
+}
+function receive(n=1){sharedId=n;duplicate=!!item(n);const x=item(n)||{...structuredClone(extra),chat:[],id:900};x.arch=false;change(x);if(x.queued&&!duplicate)x.awaiting=true;items=[x,...items.filter(y=>y!==x)];go();modal='received';render()}
+function answer(x){
+ const input=(x.reply||'').trim();if(!input){toast('请先输入内容');return}
+ x.chat.push({text:input,me:true});x.reply='';change(x);
+ if(net!=='ok'){x.waitReply=true;return}
+ respond(x);
+}
+function respond(x){
+ if(x.skill==='grill'){
+  const idx=++x.round;
+  let q=(x.id===2||/交接/.test(x.text))?questions[idx]:['','上一次遇到这个问题时，你怎么解决的？','你会用什么变化判断这次尝试有价值？'][idx];
+  if(idx===2&&/交接/.test(x.text))q='可以先看一周内回拨次数是否降低，转写后人工核对人名和复查时间。'+q;
+  if(!q){q='已完成这一轮追问。建议先用一条真实记录做小范围验证，再决定是否继续投入。';x.skill=''}
+  addReply(x,q,'Grill Me');
+ }else if(x.skill==='value')addReply(x,'把试用范围缩到一个班次，记录处理时间与出错次数。你愿意投入多少时间做第一次试验？','价值与可行性');
+ else if(x.id===1)addReply(x,'夜班可以先试第 2 段的三个字段，交班前再复述一次。原文没有验证实际节省的时间。');
+ else if(x.k==='task')addReply(x,'已保留你的补充。请使用上方操作确认或修改提醒，我不会代为执行。');
+ else if(x.fail)addReply(x,'这条链接缺少可核对的正文。请先补充原文。');
+ else addReply(x,'已记在本条讨论中。'+(x.k==='idea'?'可以选一个 Skill，继续拆解这个想法。':'可以打开原文核对细节。'))
+}
+
+
+function act(action){
+ saveScroll();
+ let [a,v]=action.split(':'),x=cur(),msg='',end=false,focus='';
+ if(!modal)focusBefore=action;
+ if(a==='settings'&&modal==='knowledge'&&x)x.clipDraft=clip;
+ switch(a){
+ case 'device':device=v;if(wide()&&!id&&view==='inbox')id=items.find(y=>!y.arch&&(filter==='all'||filter===y.k))?.id||null;break;
+ case 'nav':go(v);if(v==='search'){query='';asked=false;focus='q'}break;
+ case 'filter':filter=v;id=null;offset=0;break;
+ case 'open':openRecord(Number(v));break;
+ case 'back':id=backStack.pop()||null;modal='';break;
+ case 'settings':case 'reset':case 'share':modal=a;break;
+ case 'dismiss':modal='';break;
+ case 'doreset':reset();msg='已恢复初始示例';break;
+ case 'notify':notify=v==='yes';break;
+ case 'net':
+ net=v;if(net==='ok'){let n=0;for(let o of items){if(o.queued){n++;o.queued=false;o.awaiting=false;if(o.waitThink){addReply(o,think(o),'主动思考');o.waitThink=false}if(o.waitReply){respond(o);o.waitReply=false}}}msg=n?'已模拟同步 '+n+' 条记录':'连接已恢复'}break;
+ case 'new':case 'menunew':compose();break;
+ case 'link':compose('book');break;
+ case 'voice':compose('idea','语音');draft='用语音做夜班交接，转成清单后请班长核对。';break;
+ case 'mode':mode=v;if(mode!=='idea')active=false;break;
+ case 'sample':draft={idea:'用语音做夜班交接，先在一个班组试一周。',task:'明天下午提醒我核对试产清单。',book:'https://example.invalid/shift'}[mode];break;
+ case 'active':active=v==='on';break;
+ case 'save':save();return;
+ case 'receive':receive();return;
+ case 'another':receive(900);return;
+ case 'read':openRecord(sharedId);break;
+ case 'archive':x.arch=!x.arch;change(x);msg=x.arch?'已归档，可在归档中恢复':'已恢复到收件箱';id=null;backStack=[];break;
+ case 'original':sourceIndex=Number(v);modal='original';break;
+ case 'retryExtract':msg=net!=='ok'?'请恢复连接后重试':'仍无法读取，请补充正文';toast(msg);return;
+ case 'paste':draft='';modal='paste';break;
+ case 'samplePaste':draft='把工位看板划成待处理、处理中、待复查三个区。每张卡片同时标出责任人和复查时间。';break;
+ case 'addText':
+ if(!draft.trim()){toast('请先补充正文');return}
+ x.parts=[['手动补充',draft.trim()]];x.fail=false;x.summary=draft.trim().slice(0,95)+(draft.trim().length>95?'…':'');x.verdict='原文摘录';x.why='已保留补充内容。演示仅摘录原句，暂无深读判断。';change(x);modal='';msg='已保存原文';break;
+ case 'grill':case 'value':
+ if(net!=='ok'){toast('连接恢复后可使用 Skill');return}
+ if(x.skill===a){toast('请在下方回答，或退出当前 Skill');return}
+ x.skill=a;x.round=0;
+ if(a==='grill')addReply(x,x.id===2||/交接/.test(x.text)?questions[0]:'最需要这个想法的人是谁？','Grill Me');
+ else addReply(x,think(x),'价值与可行性');end=true;focus='reply';break;
+ case 'stop':x.skill='';end=true;msg='已退出，历史对话保留';break;
+ case 'reply':if(!x.reply?.trim()){toast('请先输入内容');return}answer(x);end=true;focus='reply';break;
+ case 'knowledge':target=x.synced?.target||'Obsidian';clip=x.clipDraft??x.synced?.text??x.chat.at(-1)?.text??x.summary??x.text;modal='knowledge';break;
+ case 'target':target=v;break;
+ case 'syncKnowledge':
+ if(!clip.trim()){toast('请先填写摘录');return}
+ if(net!=='ok')return;
+ msg=x.synced?.target===target&&x.synced?.text===clip?'相同摘录已模拟同步，无需重复写入':'已模拟同步到 '+(target==='Memory'?'Basic Memory':'Obsidian');
+ x.synced={text:clip,target,name:target==='Memory'?'Basic Memory':'Obsidian'};delete x.clipDraft;modal='';break;
+ case 'date':openRecord(Number(v));when=cur().due||'2026-12-20T09:00';modal='date';break;
+ case 'when':when='2026-12-20T'+v+':00';break;
+ case 'confirmTime':
+ if(modal==='date'){when=$('when').value;if(!when||when<=clock){toast('请选择演示基准之后的时间');return}x.due=when}
+ if(!x.due||x.due<=clock){toast('请改为未来时间');return}
+ x.state='set';change(x);modal='';msg=x.queued?'本机已保存，待同步后生效':notify?'已模拟设置提醒':'已设置站内提醒';break;
+ case 'unschedule':x.state='undated';x.due='';change(x);msg='已放入无日期回顾';break;
+ case 'ring':if(x.queued)return;x.state='ring';msg='到时提醒 · '+x.t;break;
+ case 'delay':x.due=plusHour(x.due);x.state='set';change(x);msg=x.queued?'延期待同步，旧提醒可能仍会触发':'已延期至 '+day(x.due);break;
+ case 'complete':x.state='done';change(x);msg=x.queued?'本机已完成，待同步':'已完成，提醒已取消';break;
+ case 'later':item(v).snooze=true;msg='本轮已移除，模拟明天再看';break;
+ case 'skip':skip=true;msg='已略过这条关联';break;
+ case 'example':query='夜班交接要核对哪些信息？';asked=true;offset=0;break;
+ case 'ask':query=$('q').value;if(!query.trim()){toast('请输入问题或关键词');return}asked=true;offset=0;break;
+ case 'cite':openRecord(Number(v));if(cur().parts){sourceIndex=cur().parts[1]?1:0;modal='original'}break;
+ }
+ render(end);if(msg)toast(msg);if(focus)$(focus)?.focus({preventScroll:true});
+ if(a==='dismiss')document.querySelector('button[data-a="'+focusBefore+'"]')?.focus({preventScroll:true})
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button[data-a]');if(b&&!b.disabled)act(b.dataset.a);else if(e.target.classList.contains('overlay'))act('dismiss')
+});
+document.addEventListener('input',e=>{
+ const n=e.target.value;switch(e.target.id){
+ case 'reply':cur().reply=n;break;
+ case 'q':query=n;asked=false;break;
+ case 'draft':draft=n;break;
+ case 'when':when=n;break;
+ case 'clip':clip=n;cur().clipDraft=n;break;
+ }
+});
+document.addEventListener('keydown',e=>{
+ if(e.isComposing)return;
+ if(isMac()&&e.altKey&&e.code==='Space'&&!modal){e.preventDefault();act('new');return}
+ if(e.key==='Escape'){if(modal)act('dismiss');else if(id)act('back');else if(view!=='inbox')act('nav:inbox');return}
+ if(e.key==='Tab'&&modal){
+ const f=[...document.querySelectorAll('.sheet button:not(:disabled),.sheet input,.sheet textarea')];if((e.shiftKey&&e.target===f[0])||(!e.shiftKey&&e.target===f.at(-1))){e.preventDefault();(e.shiftKey?f.at(-1):f[0]).focus()}return
+ }
+ if(e.key==='Enter'){
+ const op={q:'ask',reply:'reply',when:'confirmTime'}[e.target.id]||(e.target.id==='draft'&&(e.metaKey||e.ctrlKey)?modal==='paste'?'addText':'save':'');if(op){e.preventDefault();act(op)}
+ }
+});
+reset();render();
+</script></body></html>

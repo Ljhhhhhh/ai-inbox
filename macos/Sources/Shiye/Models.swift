@@ -1,0 +1,376 @@
+import Foundation
+import NaturalLanguage
+
+enum Kind: String, Codable, CaseIterable {
+    case article, idea, task, note
+    var label: String {
+        switch self {
+        case .article: "阅读"
+        case .idea: "想法"
+        case .task: "待办"
+        case .note: "笔记"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .article: "book"
+        case .idea: "lightbulb"
+        case .task: "checkmark.square"
+        case .note: "doc.text"
+        }
+    }
+}
+
+enum Source: String, Codable {
+    case wechat, web, x, github, voice, text
+    var label: String {
+        switch self {
+        case .wechat: "公众号"
+        case .web: "网页"
+        case .x: "X"
+        case .github: "GitHub"
+        case .voice: "语音"
+        case .text: "文字"
+        }
+    }
+
+    static func classify(_ url: URL) -> Self {
+        switch url.host?.lowercased() {
+        case "mp.weixin.qq.com": .wechat
+        case "x.com", "www.x.com", "twitter.com", "www.twitter.com": .x
+        case "github.com", "www.github.com": .github
+        default: .web
+        }
+    }
+}
+
+enum Skill: String, Codable, CaseIterable {
+    case general, grillMe = "grill_me", feasibility = "value_feasibility"
+    var label: String {
+        switch self {
+        case .general: "本条对话"
+        case .grillMe: "Grill Me"
+        case .feasibility: "价值与可行性"
+        }
+    }
+}
+
+struct Paragraph: Codable, Identifiable, Equatable {
+    var id: String
+    var title: String
+    var text: String
+    var sectionIndex: Int?
+}
+
+struct Recommendation: Codable, Equatable {
+    var paragraphId: String
+    var reason: String
+}
+
+struct Reading: Codable, Equatable {
+    var judgment: String
+    var reason: String
+    var summary: String
+    var recommendations: [Recommendation]
+}
+
+struct Message: Codable, Identifiable, Equatable {
+    enum Role: String, Codable { case user, assistant }
+    var id: UUID = UUID()
+    var role: Role
+    var text: String
+    var skill: Skill
+    var createdAt = Date()
+    var seq: Int?
+    var status: String?
+    var error: String?
+    var citations: [Citation]?
+}
+
+struct Reminder: Codable, Equatable {
+    enum Status: String, Codable { case undated, proposed, scheduled, completed }
+    var status: Status = .undated
+    var date: Date?
+    var timezone = TimeZone.current.identifier
+    var history: [String] = []
+    var id: UUID?
+    var version: Int?
+    var planVersion: Int?
+    var setupState: String?
+}
+
+struct ServerTranscription: Codable, Equatable {
+    let state: String
+    let text: String?
+    let provider: String?
+    let error: String?
+}
+
+struct Entry: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var kind: Kind
+    /// 类型只是本机的临时判断，上传时交给服务端识别。旧版本留下的记录没有这一项，按原来的方式发送类型。
+    var autoKind: Bool?
+    var title: String
+    var originalText: String
+    var source: Source = .text
+    var sourceUrl: URL?
+    var audioId: UUID?
+    var serverTranscription: ServerTranscription?
+    var paragraphs: [Paragraph] = []
+    var reading: Reading?
+    var processingError: String?
+    var processingPending = false
+    var snapshotId: String?
+    var coverage: String?
+    var bodyText: String?
+    var originalBeforeCorrection: String?
+    var siteName: String?
+    var captureNotes: [String]?
+    var captureMode: String?
+    var supplementalText: String?
+    var bookmarked: Bool?
+    var messages: [Message] = []
+    var skill: Skill = .general
+    var reminder: Reminder?
+    var archived = false
+    var deleted = false
+    var snoozedUntil: Date?
+    /// 用户选了“暂不设置”的建议时间。服务端没有清除建议的接口，同步回来后仍按本机的选择显示。
+    var dismissedProposal: Date?
+    /// 服务端的待办状态，冲突卡片用来区分放弃和无提醒。
+    var taskStatus: String?
+    /// 仅用于冲突副本：提醒类修改被服务端拒绝时的说明。
+    var reminderConflict: String?
+    var createdAt = Date()
+    var timezone = TimeZone.current.identifier
+    var version = 0
+
+    var subtitle: String {
+        if kind == .article {
+            if let reading { return reading.summary }
+            if !paragraphs.isEmpty { return paragraphs[0].text }
+            if sourceUrl != nil { return "已保留来源链接。" }
+        }
+        return originalText.isEmpty ? "已保留录音。" : originalText
+    }
+
+    var statusLabel: String {
+        switch kind {
+        case .article:
+            if let reading { return reading.judgment }
+            if processingError != nil { return "提取失败" }
+            if processingPending { return "待提炼" }
+            return paragraphs.isEmpty ? "待提取" : "原文已缓存"
+        case .task:
+            switch reminder?.status {
+            case .proposed: return "待确认"
+            case .scheduled: return (reminder?.date ?? .distantFuture) < Date() ? "已到期" : "已确认时间"
+            case .completed: return "已完成"
+            default: return "无日期"
+            }
+        default:
+            if !messages.isEmpty { return "讨论中" }
+            return processingPending ? "待思考" : "仅保存"
+        }
+    }
+
+    static func capture(_ text: String, kind override: Kind?, audioId: UUID?, now: Date = Date(), calendar: Calendar = .current) -> Entry {
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let url = firstWebURL(in: normalized)
+        let reminderIntent = ["提醒我", "明天下午", "待办", "记得", "帮我发", "发给"].contains { text.contains($0) }
+        let kind = override ?? (url != nil ? .article : reminderIntent ? .task : .idea)
+        let summaryLine = normalized.components(separatedBy: .newlines).first ?? normalized
+        let title = summaryLine.isEmpty ? "语音记录" : String(summaryLine.prefix(72))
+        var entry = Entry(kind: kind, title: title, originalText: text)
+        entry.autoKind = override == nil
+        entry.source = url.map(Source.classify) ?? (audioId != nil ? .voice : .text)
+        entry.sourceUrl = url
+        entry.audioId = audioId
+        entry.createdAt = now
+        entry.timezone = calendar.timeZone.identifier
+        if kind == .task {
+            let date = proposedDate(in: text, now: now, calendar: calendar)
+            entry.reminder = Reminder(status: date == nil ? .undated : .proposed, date: date, timezone: calendar.timeZone.identifier)
+        }
+        return entry
+    }
+
+    static func firstWebURL(in text: String) -> URL? {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+            .compactMap(\.url)
+            .first { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil && $0.user == nil && $0.password == nil }
+    }
+
+    static func proposedDate(in text: String, now: Date, calendar: Calendar) -> Date? {
+        if text.contains("明天下午"),
+           let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) {
+            return calendar.date(bySettingHour: 15, minute: 0, second: 0, of: tomorrow)
+        }
+        let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
+        guard let match = detector?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let date = match.date, date > now else { return nil }
+        return date
+    }
+}
+
+struct Citation: Identifiable, Codable, Equatable {
+    var id: String { "\(entryId.uuidString)-\(paragraphId ?? "record")" }
+    var entryId: UUID
+    var paragraphId: String?
+    var title: String
+    var source: String
+    var quote: String
+}
+
+struct StandingAnswer: Codable, Equatable {
+    var text: String
+    var citations: [Citation]
+    var scope: String?
+    var questionId: UUID?
+    var points: [String]?
+    var knowledge: [KnowledgeCitation]?
+}
+
+struct KnowledgeCitation: Identifiable, Codable, Equatable {
+    let id: Int
+    let title: String
+    let path: String
+    let quote: String
+}
+
+enum KnowledgeTarget: String, CaseIterable, Codable {
+    case obsidian, basicMemory = "basic_memory"
+    var label: String { self == .obsidian ? "Obsidian" : "Basic Memory" }
+}
+
+struct KnowledgeMatch: Identifiable, Equatable {
+    let target: KnowledgeTarget
+    let title: String
+    let path: String
+    let snippet: String
+
+    var id: String { target.rawValue + ":" + path }
+}
+
+struct Excerpt: Identifiable, Codable, Equatable {
+    var id: UUID = UUID()
+    var text: String
+    var citations: [Citation]
+    var target: KnowledgeTarget
+    var destination: String?
+    var error: String?
+    var preview: String?
+    var hash: String?
+    var version: Int?
+    var status: String?
+    var writeStatus: String?
+    var questionId: UUID?
+}
+
+struct WireRequest: Codable, Equatable {
+    var method: String
+    var path: String
+    var body: Data?
+}
+
+struct Intent: Codable, Identifiable, Equatable {
+    enum Action: String, Codable { case upsert, analyze, reply, publish, cancelExcerpt, retry, exitSkill, reviewAction }
+    var id: UUID = UUID()
+    var action: Action
+    var entryId: UUID
+    var entry: Entry?
+    var message: Message?
+    var excerpt: Excerpt?
+    var skill: Skill?
+    var previous: Entry?
+    var wire: WireRequest?
+    var selectedParagraph: String?
+    var selectedSnapshot: String?
+    var reviewAction: String?
+    var error: String?
+}
+
+enum ThemeMode: String, Codable, CaseIterable {
+    case system, light, dark
+    var label: String {
+        switch self {
+        case .system: "跟随系统"
+        case .light: "浅色"
+        case .dark: "深色"
+        }
+    }
+}
+
+struct Settings: Codable, Equatable {
+    static let localServer = "http://127.0.0.1:18741"
+    var server = localServer
+    var deviceId: UUID?
+    var cursor: String?
+    var serverId: String?
+    var isPrimary: Bool?
+    var lastReportedPermission: String?
+    var lastSync: Date?
+    var hotKeyCode: UInt32 = 49
+    var hotKeyModifiers: UInt32 = 2048
+    var hotKeyEnabled = true
+    var showReview = true
+    var localNotifications = false
+    var reviewOpenedAt: Date?
+    var skippedAssociationUntil: Date?
+    var themeMode: ThemeMode?
+
+    var resolvedThemeMode: ThemeMode { themeMode ?? .system }
+}
+
+struct Library: Codable, Equatable {
+    var entries: [Entry] = []
+    var intents: [Intent] = []
+    var conflicts: [String: Entry] = [:]
+    var failedIntents: [Intent] = []
+    var excerpts: [Excerpt] = []
+    var settings = Settings()
+    var remoteEntries: [Entry] = []
+    var notifiedPlans: [String: String] = [:]
+    var dailyReview: DailyReview?
+}
+
+struct DailyReview: Codable, Equatable {
+    var date: Date
+    let timezone: String
+    var cards: [ReviewCard]
+}
+
+enum LocalSearch {
+    static func tokens(_ text: String) -> Set<String> {
+        let tokenizer = NLTokenizer(unit: .word)
+        tokenizer.string = text.lowercased()
+        var result: Set<String> = []
+        guard let normalized = tokenizer.string else { return [] }
+        tokenizer.enumerateTokens(in: normalized.startIndex..<normalized.endIndex) { range, _ in
+            let token = String(normalized[range])
+            if token.count > 1 { result.insert(token) }
+            return true
+        }
+        return result
+    }
+
+    static func citations(for query: String, entries: [Entry]) -> [Citation] {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let terms = tokens(query)
+        guard !query.isEmpty else { return [] }
+        return entries.filter { !$0.deleted }.compactMap { entry -> (Int, Citation)? in
+            var candidates = entry.paragraphs.map { ($0.id as String?, $0.text) }
+            if !entry.originalText.isEmpty { candidates.append((nil, entry.originalText)) }
+            candidates += entry.messages.map { ("message-\($0.id.uuidString)" as String?, $0.text) }
+            return candidates.compactMap { anchor, quote -> (Int, Citation)? in
+                let haystack = [entry.title, quote].joined(separator: " ").lowercased()
+                let score = haystack.contains(query) ? 100 : terms.filter { haystack.contains($0) }.count
+                guard score > 0 else { return nil }
+                return (score, Citation(entryId: entry.id, paragraphId: anchor, title: entry.title,
+                                        source: entry.source.label, quote: String(quote.prefix(520))))
+            }.max { $0.0 < $1.0 }
+        }.sorted { $0.0 > $1.0 }.prefix(5).map(\.1)
+    }
+}

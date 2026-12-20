@@ -1,0 +1,224 @@
+{
+  "name": "17_voice_transcribed",
+  "title": "录音上传并转写后的条目",
+  "contract_version": "1.0",
+  "notes": [
+    "录音二进制上传步骤未收录，格式见 07。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "81ea7115-6821-578b-813f-a459d4181236"
+        },
+        "body": {
+          "timezone": "Asia/Taipei",
+          "id": "71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+          "text": "",
+          "captured_at": "2026-12-19T02:40:00Z",
+          "attachments": [
+            {
+              "id": "3a974284-a599-530a-9c68-9017bf9cfef6",
+              "kind": "audio",
+              "filename": "voice.m4a",
+              "mime_type": "audio/mp4",
+              "byte_size": 34290,
+              "sha256": "555033cdf2f2170cf0738ce4ef3dd711f00db760e145a1cbd5389e431a74bd51",
+              "duration_ms": 3000
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+            "version": 1,
+            "type": "idea",
+            "type_source": "auto",
+            "title": "语音记录",
+            "raw_text": "",
+            "body_text": "",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": {
+              "text": null,
+              "error": null,
+              "state": "pending",
+              "language": null,
+              "provider": null
+            },
+            "captured_at": "2026-12-19T02:40:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+            "created_at": "2026-12-19T19:36:06Z",
+            "updated_at": "2026-12-19T19:36:06Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "source": {
+              "kind": "voice",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [
+              {
+                "id": "3a974284-a599-530a-9c68-9017bf9cfef6",
+                "item_id": "71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+                "kind": "audio",
+                "filename": "voice.m4a",
+                "mime_type": "audio/mp4",
+                "byte_size": 34290,
+                "sha256": "555033cdf2f2170cf0738ce4ef3dd711f00db760e145a1cbd5389e431a74bd51",
+                "duration_ms": 3000,
+                "uploaded_bytes": 0,
+                "state": "pending",
+                "created_at": "2026-12-19T19:36:06Z"
+              }
+            ],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items/71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+          "version": 1,
+          "type": "task",
+          "type_source": "auto",
+          "title": "和对视产清单",
+          "raw_text": "",
+          "body_text": "明天下午三点提醒我和对视产清单。",
+          "note": "",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "source": {
+            "kind": "voice",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null,
+            "error": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "coverage": "none",
+            "snapshot_id": null,
+            "manual": false,
+            "message": null,
+            "error_code": null
+          },
+          "analysis": null,
+          "transcription": {
+            "state": "succeeded",
+            "text": "明天下午三点提醒我和对视产清单。",
+            "language": "zh",
+            "provider": "whisper_cpp/ggml-base",
+            "error": null
+          },
+          "task": {
+            "status": "open",
+            "completed_at": null,
+            "candidate": {
+              "remind_at": "2026-12-20T07:00:00Z",
+              "timezone": "Asia/Taipei",
+              "source_text": "明天下午三点",
+              "needs_confirmation": true,
+              "explanation": "“明天下午三点”按 12 月 20 日 15:00 理解，请确认。"
+            },
+            "reminder": null
+          },
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [
+            {
+              "id": "3a974284-a599-530a-9c68-9017bf9cfef6",
+              "item_id": "71ed13c6-de4b-5cae-a2da-4878c2dd82ea",
+              "kind": "audio",
+              "filename": "voice.m4a",
+              "mime_type": "audio/mp4",
+              "byte_size": 34290,
+              "sha256": "555033cdf2f2170cf0738ce4ef3dd711f00db760e145a1cbd5389e431a74bd51",
+              "duration_ms": 3000,
+              "uploaded_bytes": 34290,
+              "state": "ready",
+              "created_at": "2026-12-19T19:36:06Z"
+            }
+          ],
+          "conflicts": [],
+          "captured_at": "2026-12-19T02:40:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+          "created_at": "2026-12-19T19:36:06Z",
+          "updated_at": "2026-12-19T19:36:07Z",
+          "deleted_at": null,
+          "purge_at": null
+        }
+      }
+    }
+  ]
+}

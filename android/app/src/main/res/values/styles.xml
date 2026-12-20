@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Shiye" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#FCFBF6</item>
+        <item name="android:colorAccent">#143E35</item>
+    </style>
+</resources>

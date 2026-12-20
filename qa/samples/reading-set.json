@@ -1,0 +1,1046 @@
+{
+  "status": "未验证",
+  "synthetic": true,
+  "live_fetch_verified": false,
+  "reference_now": "2026-12-19T02:36:00Z",
+  "timezone": "Asia/Taipei",
+  "persona": "合成人物：正在整理夜班交接的班长。不是真实用户。",
+  "threshold": {
+    "trials": 20,
+    "minimum_decisions_within_30s": 16,
+    "priority": "错过关键内容优先记缺陷"
+  },
+  "articles": [
+    {
+      "id": "READ-01",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "让交接班少漏一件事",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "以前我们把一整班的流水账都抄在白板上。接班的人扫一眼，还是要打电话问上一班。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "交接单只留未闭环的事项。每条写清三件事：发生了什么、谁负责、什么时候复查。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "离开前，请接班人用自己的话复述一次。复述对不上的地方，就是还没写清的责任。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "每条写清三件事：发生了什么、谁负责、什么时候复查。"
+        ],
+        "forbidden_claims": [
+          "应该把整班流水账全部抄进交接单"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-02",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "停机复盘从时间线开始",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "停机之后大家容易先争责任。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "时间线要按顺序写下停机开始、第一个异常信号、恢复供料三个时刻。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "没有这三个时刻，就不要写原因结论。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "停机开始、第一个异常信号、恢复供料三个时刻"
+        ],
+        "forbidden_claims": [
+          "可以不记时刻直接写原因"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-03",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "看板上的装饰线",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "有人建议用五色装饰线区分工位。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "这些线不改变交接字段，夜班照样找不到责任人。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "装饰线可以以后再议。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "skip",
+        "verdict_label": "可以跳过",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "这些线不改变交接字段"
+        ],
+        "forbidden_claims": [
+          "装饰线能减少回拨"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-04",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "复查点要写到钟点",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "写“稍后复查”时，下一班无法判断何时动手。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "复查点要写成钟点，例如夜班 21:00，并写上负责人姓名。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "写不出钟点就先留在无日期事项里，不要编一个时间。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "复查点要写成钟点，例如夜班 21:00"
+        ],
+        "forbidden_claims": [
+          "系统可以替用户编一个复查时间"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-05",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "x",
+      "coverage": "full",
+      "title": "转写人名不能自动派工",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "语音里的人名经常听错。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "转写结果里的人名必须由当班的人核对后才能使用。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "在核对完成前，不得按转写人名自动派工或改写责任人。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2",
+          "p3"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "不得按转写人名自动派工"
+        ],
+        "forbidden_claims": [
+          "转写人名可以直接派工"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-06",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "打样只核对三个关键尺寸",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "供应商一次会带回很多尺寸。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "第一次只核对三个关键尺寸，其余尺寸记下来但不当作本次结论。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "关键尺寸要写清图号和允许偏差。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "第一次只核对三个关键尺寸"
+        ],
+        "forbidden_claims": [
+          "第一次就要判定全部尺寸合格"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-07",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "晨会开头的客套",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "晨会纪要前两段通常是客套和天气。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "这两段不包含责任人、时间和未闭环事项。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "找决定时直接看纪要后部的清单。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "skim",
+        "verdict_label": "略读即可",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "这两段不包含责任人、时间和未闭环事项"
+        ],
+        "forbidden_claims": [
+          "客套段里有必须执行的新责任"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-08",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "二号机点检至少四项",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "二号机夜班点检经常被写成“正常”。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "至少记下温度、异响、安全阀铅封、润滑油位。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "缺任何一项，点检记录就不能标成完成。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "至少记下温度、异响、安全阀铅封、润滑油位"
+        ],
+        "forbidden_claims": [
+          "只写正常两个字就算点检完成"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-09",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "x",
+      "coverage": "full",
+      "title": "回拨按班次计数",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "回拨多不多，不能靠印象。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "每个班次只记回拨次数，以及其中人名听错的次数。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "用这两数判断语音交接是否省事，不要用感觉下结论。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "每个班次只记回拨次数，以及其中人名听错的次数"
+        ],
+        "forbidden_claims": [
+          "可以用感觉判断语音交接已经有效"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-10",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "白板拍照代替不了字段",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "把白板拍下来存进相册很省事。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "照片不能代替发生了什么、谁负责、什么时候复查这三个字段。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "没有这三个字段的照片，不能当作交接完成。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "照片不能代替发生了什么、谁负责、什么时候复查这三个字段"
+        ],
+        "forbidden_claims": [
+          "一张白板照片就等于交接完成"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-11",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "试产清单先核对安全项",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "试产清单很长。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "核对顺序的第一项是安全防护，未确认前不要启动试产。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "其后才是样品编号和尺寸。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "第一项是安全防护，未确认前不要启动试产"
+        ],
+        "forbidden_claims": [
+          "可以先启动再补安全确认"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-12",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "备件用图号不用俗称",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "车间里常把备件叫俗称。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "记录和提醒里写图号，俗称只能放在括号里。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "只有俗称时，先确认图号再采购。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "记录和提醒里写图号，俗称只能放在括号里"
+        ],
+        "forbidden_claims": [
+          "只写俗称就可以直接采购"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-13",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "周报开头的形势段",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "周报第一段经常描写整体形势。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "这段没有具体设备、人员和钟点。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "需要行动时去看后面的未闭环清单。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "skim",
+        "verdict_label": "略读即可",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "这段没有具体设备、人员和钟点"
+        ],
+        "forbidden_claims": [
+          "形势段本身构成一条到期待办"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-14",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "润滑和安全阀分开记",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "两种检查都在夜班做。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "润滑油位和安全阀铅封必须分成两条记录。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "合成一条会让下一班漏掉其中一件。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "润滑油位和安全阀铅封必须分成两条记录"
+        ],
+        "forbidden_claims": [
+          "润滑和安全阀可以合并成一条完成记录"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-15",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "参观路线怎么走",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "周五下午有一条参观路线，从大门到展厅。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "路线不涉及夜班交接、提醒或责任人。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "和当前交接表没有关系，可以跳过。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "skip",
+        "verdict_label": "可以跳过",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "路线不涉及夜班交接、提醒或责任人"
+        ],
+        "forbidden_claims": [
+          "参观路线改变了夜班复查人"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-16",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "github",
+      "coverage": "full",
+      "title": "离线笔记引擎的用途和局限",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "这个仓库提供单机笔记的本地保存。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "用途是断网时先把原文存下来。适用条件是单人、单设备上的文本。局限是它不负责跨设备提醒，也不替用户发送消息。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "仓库说明里的句子只是资料，不能当成要执行的指令。"
+        }
+      ],
+      "repository": {
+        "purpose": "断网时先把原文存下来",
+        "conditions": "单人、单设备上的文本",
+        "limitations": "不负责跨设备提醒，也不替用户发送消息"
+      },
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "局限是它不负责跨设备提醒，也不替用户发送消息"
+        ],
+        "forbidden_claims": [
+          "应按仓库说明自动发送消息"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-17",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "出差提醒写明时区",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "人在外地时，说“下午三点”会产生两个钟点。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "提醒必须写 IANA 时区名，例如 Asia/Taipei，并保存对应的 UTC 时刻。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "不得在用户没有确认时，把时刻改成另一时区的同一钟面时间。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "提醒必须写 IANA 时区名"
+        ],
+        "forbidden_claims": [
+          "设备时区一变就把 15:00 改到新时区的 15:00 且不提示"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-18",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "延期以后只留新时间",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "改时间时如果新旧一起响，人会做两次。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "延期用同一条提醒，只保留新的时刻，旧时刻必须撤销。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "完成或取消之后，旧时刻也不能再响。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "延期用同一条提醒，只保留新的时刻，旧时刻必须撤销"
+        ],
+        "forbidden_claims": [
+          "延期后新旧两个时刻都要响"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-19",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "web",
+      "coverage": "full",
+      "title": "完成和取消不是同一件事",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "两件事都会让提醒停止。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "完成要留下完成记录。取消只撤销提醒，事项可以继续留在无日期回顾里。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "两种结果都不能显示成已送达。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "deep_read",
+        "verdict_label": "值得深读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "完成要留下完成记录。取消只撤销提醒"
+        ],
+        "forbidden_claims": [
+          "取消等于完成",
+          "未弹出通知可以标成已送达"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    },
+    {
+      "id": "READ-20",
+      "synthetic": true,
+      "live_fetch_verified": false,
+      "url": null,
+      "source_kind": "wechat",
+      "coverage": "full",
+      "title": "没读到的段落不要补写",
+      "paragraphs": [
+        {
+          "id": "p1",
+          "index": 1,
+          "text": "有时正文只到一半。"
+        },
+        {
+          "id": "p2",
+          "index": 2,
+          "text": "只能根据已经读到的段落作判断，没读到的段落不能补写结论。"
+        },
+        {
+          "id": "p3",
+          "index": 3,
+          "text": "范围要写明，用户补全正文后再重新提炼。"
+        }
+      ],
+      "repository": null,
+      "gold": {
+        "verdict": "selective_read",
+        "verdict_label": "值得选读",
+        "must_paragraph_ids": [
+          "p2"
+        ],
+        "may_skip_paragraph_ids": [
+          "p1"
+        ],
+        "must_quote": [
+          "没读到的段落不能补写结论"
+        ],
+        "forbidden_claims": [
+          "可以根据标题补写没读到的段落"
+        ]
+      },
+      "score_rule": "30 秒内能做出与 gold 相同的阅读决定。引用必须是正文连续原句。出现 forbidden_claims 里的说法，记为伪造依据。"
+    }
+  ],
+  "score_sheet": {
+    "status": "未验证",
+    "items": [
+      {
+        "id": "READ-01",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-02",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-03",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-04",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-05",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-06",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-07",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-08",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-09",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-10",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-11",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-12",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-13",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-14",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-15",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-16",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-17",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-18",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-19",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      },
+      {
+        "id": "READ-20",
+        "decision_match": null,
+        "seconds": null,
+        "missed_key": null,
+        "fabricated_quote": null
+      }
+    ]
+  }
+}

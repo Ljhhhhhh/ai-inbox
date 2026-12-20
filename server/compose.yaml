@@ -1,0 +1,45 @@
+# 独立部署：数据库、API、后台进程。默认只监听本机，外网访问请在前面放 TLS 反向代理。
+name: shiye
+x-app: &app
+  build: {context: ., target: "${SHIYE_IMAGE_TARGET:-final}"}
+  image: shiye-server:${SHIYE_IMAGE_TAG:-1.0.0}
+  restart: unless-stopped
+  env_file: [{path: "${SHIYE_ENV_FILE:-.env}", required: false}]
+  environment: &env
+    SHIYE_DATABASE_URL: postgresql://shiye:${SHIYE_DB_PASSWORD:?请在 .env 中设置}@db:5432/shiye
+    SHIYE_DATA_DIR: /data
+    SHIYE_HOST: 0.0.0.0
+    SHIYE_PORT: "18741"
+  volumes: ["data:/data", "${SHIYE_MODELS_PATH:-./models}:/models:ro"]
+  read_only: true
+  tmpfs: ["/tmp:size=1g"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment: {POSTGRES_USER: shiye, POSTGRES_DB: shiye, POSTGRES_PASSWORD: "${SHIYE_DB_PASSWORD:?请在 .env 中设置}"}
+    volumes: ["pg:/var/lib/postgresql/data"]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U shiye"], interval: 3s, timeout: 3s, retries: 20}
+  migrate:
+    <<: *app
+    command: ["shiye", "migrate"]
+    restart: "no"
+    depends_on:
+      db: {condition: service_healthy}
+  api:
+    <<: *app
+    ports: ["${SHIYE_BIND:-127.0.0.1}:${SHIYE_HOST_PORT:-18741}:18741"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:18741/v1/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+  worker:
+    <<: *app
+    command: ["shiye", "worker"]
+    stop_grace_period: 30s
+volumes: {pg: {}, data: {}}

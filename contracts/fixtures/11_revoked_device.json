@@ -1,0 +1,61 @@
+{
+  "name": "11_revoked_device",
+  "title": "撤销设备后立即失去访问权",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "DELETE",
+        "path": "/v1/devices/6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "f431b814-96b0-5fce-819b-143796849e12"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+          "name": "示例 Mac",
+          "platform": "macos",
+          "app_version": "1.0.0",
+          "timezone": "Asia/Taipei",
+          "is_primary_reminder": false,
+          "notification_permission": "unknown",
+          "paired_at": "2026-12-19T19:32:54Z",
+          "last_seen_at": "2026-12-19T19:32:54Z",
+          "revoked_at": "2026-12-19T19:32:54Z",
+          "is_current": false
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "device_revoked",
+            "message": "这台设备已被撤销，请重新配对。",
+            "retryable": false,
+            "details": {},
+            "request_id": "9ffb126f-fc74-4fc8-99b0-d3d9593af5e7"
+          }
+        }
+      }
+    }
+  ]
+}

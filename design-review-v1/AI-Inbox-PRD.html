@@ -1,0 +1,297 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾页 · AI 收件箱产品需求文档</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf0f5;color:#1e263b;font:15px/1.78 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif}main{max-width:885px;margin:28px auto}section{background:white;padding:54px 66px;margin:22px 0;box-shadow:0 4px 25px #27355a0b}header,footer{display:flex;align-items:center;justify-content:space-between;letter-spacing:.08em;font-size:12px;color:#646c81}header{border-bottom:1px solid #dbe0ea;padding-bottom:16px}header b{color:#5446bf}footer{margin-top:36px;border-top:1px solid #dbe0ea;padding-top:15px}h1{font-size:35px;letter-spacing:-.03em;margin:28px 0 0}h1+p{color:#626881;font-size:13px;margin:4px 0 25px}h2{font-size:26px;margin:24px 0 14px;line-height:1.5}h3{font-size:18px;margin:23px 0 8px;color:#423799}blockquote{background:#f4f3ff;border-left:3px solid #7365da;padding:12px 18px;margin:13px 0 20px;color:#39346d;font-weight:500}blockquote p{margin:0}p,ul,ol{margin:8px 0}ul,ol{padding-left:1.45em}li{margin:6px 0}li::marker{color:#6352c8;font-weight:700}table{width:100%;border-collapse:collapse;text-align:left;line-height:1.6;font-size:14px}td,th{border-bottom:1px solid #dfe2eb;padding:9px 10px;vertical-align:top}th{background:#eff1f8}td:first-child{width:23%;color:#363e5c;font-weight:600}table:has(th:nth-child(3)) td:nth-child(2){width:33%}section:last-child td:first-child{width:9%}section:last-child td:nth-child(2){width:36%}strong{color:#333760}
+@media(max-width:650px){main,section{margin:0}section{padding:23px 16px}h1{font-size:24px}h2{font-size:21px}td,th{padding:6px 5px;font-size:13px}footer,header{font-size:10px}}
+@page{size:A4;margin:15mm 16mm}
+@media print{*{print-color-adjust:exact;-webkit-print-color-adjust:exact}body{background:#fff;font-size:10.5pt;line-height:1.65}section,main{margin:0;padding:0;box-shadow:none}section+section{break-before:page}h1{font-size:23pt;margin-top:17px}h2{font-size:18pt;margin:17px 0 10px}h3{font-size:12.5pt;margin:15px 0 5px}td,th{font-size:9.8pt;padding:6px 8px}tr,blockquote{break-inside:avoid}footer{margin-top:20px}blockquote{margin:10px 0 14px}}
+@media print{section:last-child td,section:last-child th{padding:4px 6px;line-height:1.47;font-size:9.5pt}section:last-child table td:nth-child(2){width:36%}}</style><main><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h1 id="ai-收件箱-产品需求文档">AI 收件箱 · 产品需求文档</h1>
+<p>评审稿 01　/　2026.12.19　/　Android 与 macOS　/　「拾页」为提议名称</p>
+<h2 id="先收下再决定下一步">01　先收下，再决定下一步</h2>
+<blockquote>
+<p>在车间看到一段经验、路上冒出一个念头、离开会议室想起一件事。收下它只需要一次分享或一句话。等有空再打开时，还能接着上次的问题往下想。</p>
+</blockquote>
+<h3 id="要解决的问题">要解决的问题</h3>
+<p>收藏夹里只剩标题，决定要不要读还得从头看。临时想法容易被一大段自动分析打断。口头承诺混在聊天记录里，时间模糊时尤其容易忘。这个独立于 todos 的个人收件箱，负责保留原始材料、帮助判断阅读价值，并把明确的承诺带回眼前。</p>
+<h3 id="已确认的首期范围">已确认的首期范围</h3>
+<ul>
+<li><strong>随手收录</strong>　接收公众号、网页、X、GitHub、语音和文字。聊天式输入，按列表整理，每条记录都有可持续的独立对话。</li>
+<li><strong>按内容处理</strong>　文章默认提炼并给出深读判断和推荐段落。想法默认静默保存，允许发送时主动思考或稍后选择可扩展 Skill。识别待办，确认提醒时间，支持延期、完成。</li>
+<li><strong>主动回顾</strong>　提醒用户回看无日期事项，展示关联发现。支持跨记录问答，按需读取上下文，原文单独保存，精选知识可同步至 Obsidian / Basic Memory。</li>
+<li><strong>双端连续使用</strong>　自有服务器集中保存，智能体常驻服务器。手机和 Mac 都有本地缓存，离线可收录，恢复连接后同步。Mac 关机不应影响服务器处理已收到的内容。</li>
+</ul>
+<h3 id="明确边界与提议">明确边界与提议</h3>
+<p><strong>已确认</strong>　首期不自动执行外部任务。识别“发给供应商”只形成待办，不发送消息、不操作业务系统。产品独立运行，不读写 todos。</p>
+<p><strong>本稿提议</strong>　首期按单人使用设计，暂缓多人协作、第三方日历双向同步、Skill 市场和全库批量导入。命名、界面布局、状态文案、筛选和确认细节均供评审。Pi、Grok 仅为候选，尚未选型。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>01　/　06</b></footer></section><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h2 id="信息架构与端侧入口">02　信息架构与端侧入口</h2>
+<blockquote>
+<p>用户看到的是同一批记录。切换设备、回看旧线索或从搜索结果进入，都回到原条目及其对话。</p>
+</blockquote>
+<h3 id="页面组织建议">页面组织建议</h3>
+<table>
+
+<thead>
+<tr>
+<th>入口</th>
+<th>用户在这里做什么</th>
+<th>离开后保留什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>收件箱</td>
+<td>分享、输入或语音收录，按全部、阅读、想法、待办筛选</td>
+<td>原始输入、来源、时间和处理状态</td>
+</tr>
+<tr>
+<td>单条详情</td>
+<td>对照原文、追问、调用 Skill、确认提醒、归档</td>
+<td>本条对话、所选段落、提醒版本和知识引用</td>
+</tr>
+<tr>
+<td>搜索与问答</td>
+<td>找到跨历史证据，查看本次读取范围，点引用回原条目</td>
+<td>本次问答与单条对话分开</td>
+</tr>
+<tr>
+<td>回顾</td>
+<td>处理无日期事项，查看两条材料为什么相关，暂时略过</td>
+<td>处理结果或下次出现时间</td>
+</tr>
+<tr>
+<td>归档</td>
+<td>检索、继续对话、恢复到收件箱</td>
+<td>原文、对话与关联均保留</td>
+</tr>
+<tr>
+<td>同步与权限</td>
+<td>查看待传、失败、提醒可用性和重试入口</td>
+<td>最近一次成功状态及未完成操作</td>
+</tr>
+</tbody>
+</table>
+<h3 id="两种设备一套内容">两种设备，一套内容</h3>
+<p><strong>Android</strong>　从其他应用的分享面板选中收件箱，先显示接收回执。应用内用底部输入框追加文字、粘贴链接或转写语音。详情返回保留列表筛选与位置。</p>
+<p><strong>Mac</strong>　建议采用侧栏、列表、详情三栏。菜单栏可随手记，建议全局快捷键 ⌥ 空格，允许改键以避开冲突。小窗默认保留当前工作场景，提交后可回到刚才的列表。Mac 不承担服务端调度。</p>
+<h3 id="数据归属与读取建议">数据归属与读取建议</h3>
+<p>每条记录分配稳定编号。来源地址、原文快照或用户输入独立保存，摘要、对话、提醒、知识摘录分别引用它。重提炼不替换原始材料。设备只缓存近期内容和本地待传队列，未缓存全文时明确告知。</p>
+<p>跨历史问题先从标题、索引和摘要找候选，再按问题读取必要片段。回答列出可点开的条目与段落，区分原句和推论。无证据时说明缺口。默认不拼接其他条目的完整聊天记录。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>02　/　06</b></footer></section><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h2 id="故事一-这篇文章值得精读吗">03　故事一　这篇文章值得精读吗</h2>
+<blockquote>
+<p>午休只剩五分钟。我在公众号读到《让交接班少漏一件事》，想先知道哪一段能帮我改进夜班交接。</p>
+</blockquote>
+<h3 id="主流程">主流程</h3>
+<ol type="1">
+<li>在 Android 选“分享文章”，从模拟分享面板选“拾页”。收件箱先保存来源、标题和接收时间，返回“已收下”，无需留在页面等待。</li>
+<li>服务器取得正文后默认提炼。详情先给判断“值得选读”，再说明文章建议只交接未闭环事项，每项写明负责人和复查点。开场背景可略读。</li>
+<li>推荐第 2 段“未闭环的三件事”和第 3 段“交班前复述”。前者给出可照抄的字段，后者解释如何发现理解偏差。点推荐可定位原文核查。</li>
+<li>用户可追问“怎么用于夜班？”，或直接归档。归档后仍可从历史搜索命中，恢复后沿用原对话。</li>
+</ol>
+<h3 id="状态与例外">状态与例外</h3>
+<table>
+
+<thead>
+<tr>
+<th>遇到的情况</th>
+<th>用户能看到什么</th>
+<th>恢复方式</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>分享时离线</td>
+<td>已存本机，待同步</td>
+<td>联网后先上传，再提取</td>
+</tr>
+<tr>
+<td>正文暂不可读</td>
+<td>只有来源和失败原因，无摘要、判断或推荐</td>
+<td>重试或补充可读正文，仍可归档</td>
+</tr>
+<tr>
+<td>只有部分正文</td>
+<td>已取得的范围及缺失提示</td>
+<td>只引用已读取部分，完整判断等补全后再给</td>
+</tr>
+<tr>
+<td>重复分享</td>
+<td>建议提示已有记录</td>
+<td>打开原记录，避免重复处理和覆盖旧讨论</td>
+</tr>
+</tbody>
+</table>
+<h3 id="如何判断输出有用">如何判断输出有用</h3>
+<p>判断应说明适合谁读、能解决哪一个具体问题，也允许“略读即可”。推荐理由必须对应可复核的原文。没有可靠正文时，不根据标题补写结论。</p>
+<p><strong>原型入口</strong>　点收件箱的“分享文章”。首页已置入同名样例，重复分享可打开原条目，也可选《停机复盘，从时间线开始》体验首次分享。打开“工位看板的五种布局”体验提取失败。示例正文为本稿编写，所有段落和回复均为本地演示。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>03　/　06</b></footer></section><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h2 id="故事二-先记住想法等我想聊再问">04　故事二　先记住想法，等我想聊再问</h2>
+<blockquote>
+<p>走出车间时我想到“用语音做夜班交接”。这会儿只想记下来，晚一点再想清楚，究竟谁会愿意用。</p>
+</blockquote>
+<h3 id="两种进入方式">两种进入方式</h3>
+<p><strong>默认路径</strong>　点输入框或麦克风，核对转写，发送。只出现已保存的记录，不自动展开分析。晚些时候打开同一条，选择 Grill Me。其他条目的聊天不受影响。</p>
+<p><strong>主动路径</strong>　在本次发送前选择“主动思考”。保存后给出简短的价值假设、可行性约束和一个验证问题。下次新建恢复为“仅保存”，避免沿用上一次的选择。</p>
+<h3 id="逐轮对话示例">逐轮对话示例</h3>
+<table>
+
+<thead>
+<tr>
+<th>回合</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Grill Me</td>
+<td>谁最常因为交接遗漏而返工？</td>
+</tr>
+<tr>
+<td>我</td>
+<td>接班的夜班班长，他常要回拨电话。</td>
+</tr>
+<tr>
+<td>Grill Me</td>
+<td>最近一次回拨，是为了确认哪条信息？</td>
+</tr>
+<tr>
+<td>我</td>
+<td>不知道谁负责复查停机设备。</td>
+</tr>
+<tr>
+<td>下一步</td>
+<td>从减少回拨衡量价值。先试一周语音转写加人工核对，观察噪声和人名误识别。</td>
+</tr>
+</tbody>
+</table>
+<p>每轮最多提出一个问题，等待回答后继续。用户可切换“价值与可行性”、退出追问，或离开后回到原记录。Skill 以可扩展能力呈现，首期建议先做上述两种，不承诺开放安装。</p>
+<h3 id="从一次讨论到可复用知识">从一次讨论到可复用知识</h3>
+<p>在“回顾”里并列展示这条想法与文章第 2 段，说明两者都指向复查责任人。用户也可搜索“夜班交接”，跨历史提问并打开证据。关联是建议，不能替用户认定结论。</p>
+<p><strong>建议的筛选与确认</strong>　优先推荐有明确结论、可复用且可追溯的片段。展示拟写入文字、来源、目标库，由用户编辑并逐次确认。取消不写入，失败保留草稿，同一版本重试不重复写入。默认不传整段私聊。筛选门槛、目标映射和更新策略待定。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>04　/　06</b></footer></section><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h2 id="故事三-把一句话变成可靠提醒">05　故事三　把一句话变成可靠提醒</h2>
+<blockquote>
+<p>我说“明天下午提醒我核对试产清单”。我希望能看懂具体是哪一天、几点，出差改期后也只收到一次有效提醒。</p>
+</blockquote>
+<h3 id="操作与状态">操作与状态</h3>
+<ol type="1">
+<li>识别为候选待办，原话始终保留。演示基准为 2026 年 12 月 19 日，台北时间。将“明天下午”建议为 12 月 20 日 15:00，明确标注待确认。</li>
+<li>用户核对日期、时区和时间，修改或确认。确认前不调度。没有日期或选择暂不设置时进入无日期列表，之后由回顾主动带回。</li>
+<li>服务器收到确认后安排提醒。到时显示事项，允许延期一小时或改到指定时间。延期沿用记录编号，新版本代替旧安排。完成后取消后续提醒，保留完成记录。</li>
+<li>回顾里还有“整理供应商打样反馈”。可以补时间、完成或稍后再看。建议延后一天再出现，不强行推送。</li>
+</ol>
+<h3 id="风险与恢复建议">风险与恢复建议</h3>
+<table>
+
+<thead>
+<tr>
+<th>风险</th>
+<th>表现与恢复</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>未授权通知</td>
+<td>显示站内提醒仍可用、系统通知关闭。允许稍后授权，禁止显示“已送达”</td>
+</tr>
+<tr>
+<td>断网确认或改期</td>
+<td>保存本地修改，显示尚未生效。旧安排可能仍会触发，联网核对版本</td>
+</tr>
+<tr>
+<td>跨端同时修改</td>
+<td>服务器比对版本。完成优先阻止旧提醒复活，其余冲突展示差异供选择</td>
+</tr>
+<tr>
+<td>服务或传输异常</td>
+<td>保留待传记录和原始时间，提供重试。以记录编号和操作版本去重</td>
+</tr>
+<tr>
+<td>到期时设备离线</td>
+<td>联网后显示逾期状态和原定时间，允许改期或完成，不重复补发</td>
+</tr>
+<tr>
+<td>转写不准确</td>
+<td>发送前可修改文字。失败时允许重新录入或改为打字</td>
+</tr>
+</tbody>
+</table>
+<h3 id="主动程度待评审">主动程度待评审</h3>
+<p>建议每日首次打开时合并展示无日期事项与高相关线索，可忽略或暂缓。回顾频率、静默时段、是否推送以及超时补发规则仍需确认。回顾只给建议，不替用户发送资料或联系第三方。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>05　/　06</b></footer></section><section><header><b>拾页　/　AI INBOX</b><span>产品需求文档　·　评审稿 01</span></header><h2 id="验收清单与评审决策">06　验收清单与评审决策</h2>
+<blockquote>
+<p>以下是产品实现后的验收条件。离线原型只用于核对页面、文案和状态变化，不能证明真实系统已经具备这些能力。</p>
+</blockquote>
+<h3 id="可逐项复核的条件">可逐项复核的条件</h3>
+<table>
+
+<thead>
+<tr>
+<th>编号</th>
+<th>输入与操作</th>
+<th>预期结果</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A1</td>
+<td>分别收录公众号、网页、X、GitHub、语音、文字</td>
+<td>每种均保留来源或输入，列表可进入对应独立对话</td>
+</tr>
+<tr>
+<td>A2</td>
+<td>分享可读文章，再试不可读链接</td>
+<td>前者有摘要、判断、可定位的理由，后者无虚构内容，可恢复</td>
+</tr>
+<tr>
+<td>A3</td>
+<td>默认发送想法，再主动思考一次</td>
+<td>首条无自动分析，次条展示分析，新建恢复默认</td>
+</tr>
+<tr>
+<td>A4</td>
+<td>Grill Me 回答两轮，切换记录再回来</td>
+<td>每轮最多一问，历史顺序正确，其他记录无串话</td>
+</tr>
+<tr>
+<td>A5</td>
+<td>输入模糊时间，确认后延期、完成</td>
+<td>确认前无调度，延期后仅新时间有效，完成后无提醒</td>
+</tr>
+<tr>
+<td>A6</td>
+<td>禁止通知，再恢复权限</td>
+<td>明示站内与系统状态，未授权不误报，恢复后无需重建事项</td>
+</tr>
+<tr>
+<td>A7</td>
+<td>无日期事项稍后再看，查看一条关联</td>
+<td>本轮移除，约定时间再出现，关联双方可打开核查</td>
+</tr>
+<tr>
+<td>A8</td>
+<td>跨历史提问，另问一个无关问题</td>
+<td>列出实际读取的引用，缺证据时说明，无整库内容外送</td>
+</tr>
+<tr>
+<td>A9</td>
+<td>精选片段，取消、确认、失败后重试</td>
+<td>取消零写入，目标库只出现一次确认内容，可追溯原条目</td>
+</tr>
+<tr>
+<td>A10</td>
+<td>双端分别断网收录，恢复时模拟中断</td>
+<td>本地不丢，跨端最终一致，无重复，原文与摘要分别可读</td>
+</tr>
+<tr>
+<td>A11</td>
+<td>关闭 Mac，再从手机提交并等待到期</td>
+<td>服务端仍处理文章和提醒，打开 Mac 后可补齐结果</td>
+</tr>
+<tr>
+<td>A12</td>
+<td>输入“把清单发给供应商”</td>
+<td>最多形成待确认事项，无对外发送或业务系统操作</td>
+</tr>
+</tbody>
+</table>
+<h3 id="建议衡量与待定项">建议衡量与待定项</h3>
+<p>首轮走查建议请 5 位使用者各完成三个故事，记录无需提示的完成人数、首次收录耗时和误触发次数。建议目标为每个故事至少 4 人独立完成，误执行、误写入和无依据摘要均为零。以上为建议目标，尚无实测结果。</p>
+<p>评审优先决定深读判断的依据、回顾频率、知识写入确认方式。工程评估再确定模型与运行框架、原文保留期限、缓存容量、语音保留策略、通知通道和冲突合并规则。</p>
+<footer><span>Android　+　macOS　　·　　2026.12.19</span><b>06　/　06</b></footer></section></main></html>

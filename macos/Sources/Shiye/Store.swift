@@ -1,0 +1,490 @@
+import Foundation
+import SwiftUI
+
+@MainActor
+final class Store: ObservableObject {
+    @Published private(set) var library = Library()
+    @Published var notice: String?
+    @Published var storageError: String?
+    @Published var syncStatus: String?
+    @Published var syncing = false
+    @Published var asking = false
+    @Published var route: Route = .inbox
+    @Published var filter: Kind?
+    @Published var selection: UUID?
+    @Published var tab: DetailTab = .reading
+    @Published var anchor: String?
+    @Published var excerptDraft: Excerpt?
+    @Published var notificationStatus = "站内提醒可用"
+    @Published var hotKeyStatus = ""
+    @Published var capabilities: ServerCapabilities?
+    @Published var searchAnswer: StandingAnswer?
+    @Published var searchQuery = ""
+    @Published var searchHits: [Citation] = []
+    @Published var knowledgeMatches: [KnowledgeMatch] = []
+    @Published var knowledgeUnavailable: [String] = []
+    @Published var searchedKnowledge = false
+    @Published var remoteQuestionIds: [UUID] = []
+    var authBlocked = false
+    var nextAutomaticSync = Date.distantPast
+    var retryDelay: TimeInterval = 2
+    var nextDeviceRefresh = Date.distantPast
+    var refreshingNotifications = false
+    var notificationsNeedRefresh = false
+    var readingPositions: [UUID: (DetailTab, String?)] = [:]
+    let directory: URL
+    let fixture: Bool
+    let isolated: Bool
+    var credentials: Credentials?
+    let notifications = ReminderNotifications()
+
+    enum Route: String, CaseIterable {
+        case inbox = "收件箱", review = "今日回顾", search = "搜索与问答", archive = "归档"
+        case links = "文章与链接", inputs = "语音与文字", settings = "同步与设置"
+        var icon: String {
+            switch self {
+            case .inbox: "tray"
+            case .review: "clock.arrow.circlepath"
+            case .search: "magnifyingglass"
+            case .archive: "archivebox"
+            case .links: "link"
+            case .inputs: "text.bubble"
+            case .settings: "arrow.triangle.2.circlepath"
+            }
+        }
+    }
+
+    enum DetailTab: String, CaseIterable {
+        case reading = "阅读", snapshot = "原文快照", discussion = "本条对话"
+    }
+
+    init(directory: URL, fixture: Bool = false, isolated: Bool = true) {
+        self.directory = directory
+        self.fixture = fixture
+        self.isolated = isolated
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: directory.appendingPathComponent("Audio"), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let file = directory.appendingPathComponent("library.json")
+            if FileManager.default.fileExists(atPath: file.path) {
+                do { library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: file)) }
+                catch {
+                    storageError = "本地资料库读取失败，写入已暂停。\(error.localizedDescription)"
+                    return
+                }
+            } else if fixture {
+                library.entries = Fixtures.entries()
+                try persist(library)
+            }
+            if let id = library.settings.deviceId {
+                credentials = try CredentialStorage.read(id: id, directory: isolated ? directory : nil)
+            }
+        } catch { storageError = "本地存储初始化失败。\(error.localizedDescription)" }
+        selection = visibleEntries.first?.id
+    }
+
+    var entries: [Entry] { library.entries.filter { !$0.deleted } }
+    var visibleEntries: [Entry] {
+        entries.filter { entry in
+            switch route {
+            case .archive: return entry.archived
+            case .links: return !entry.archived && entry.sourceUrl != nil
+            case .inputs: return !entry.archived && entry.sourceUrl == nil
+            default: return !entry.archived && (filter == nil || filter == entry.kind)
+            }
+        }.sorted { $0.createdAt > $1.createdAt }
+    }
+    var current: Entry? { visibleEntries.first { $0.id == selection } ?? visibleEntries.first }
+
+    var pendingEntries: [Entry] {
+        let ids = Set(library.intents.map(\.entryId))
+        return entries.filter { ids.contains($0.id) }
+    }
+
+    var reviewEntries: [Entry] {
+        return entries.filter {
+            guard $0.kind == .task, $0.reminder?.status != .completed else { return false }
+            if $0.reminder?.status == .scheduled { return ($0.reminder?.date ?? .distantFuture) <= Date() }
+            return library.settings.showReview && !$0.archived && ($0.snoozedUntil ?? .distantPast) <= Date()
+        }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    var todaysReview: DailyReview? {
+        guard let review = library.dailyReview, review.timezone == TimeZone.current.identifier,
+              Calendar.current.isDateInToday(review.date) else { return nil }
+        return review
+    }
+
+    var remoteReview: [ReviewCard] {
+        guard library.settings.showReview else { return [] }
+        let available = Set(entries.filter { !$0.archived }.map(\.id))
+        return (todaysReview?.cards ?? []).filter { card in
+            card.items.allSatisfy { item in
+                guard available.contains(item.entryId) else { return false }
+                guard ["undated_task", "unconfirmed_task"].contains(card.kind) else { return true }
+                return reviewEntries.contains { $0.id == item.entryId && $0.reminder?.status != .scheduled }
+            }
+        }
+    }
+
+    var localReviewCards: [Entry] {
+        reviewEntries.filter { $0.reminder?.status != .scheduled && (library.settings.serverId == nil || $0.version == 0) }
+    }
+
+    var reviewCount: Int {
+        let due = reviewEntries.count { $0.reminder?.status == .scheduled }
+        return due + min(3, localReviewCards.count + remoteReview.count + (association == nil ? 0 : 1))
+    }
+
+    var association: (Entry, Entry, Citation)? {
+        guard library.settings.showReview, library.settings.serverId == nil,
+              (library.settings.skippedAssociationUntil ?? .distantPast) <= Date() else { return nil }
+        let active = entries.filter { !$0.archived }
+        for idea in active where idea.kind == .idea {
+            let articles = active.filter { $0.kind == .article && !$0.paragraphs.isEmpty }
+            let ideaTokens = LocalSearch.tokens(idea.title + " " + idea.originalText)
+            for article in articles {
+                if let paragraph = article.paragraphs.first(where: {
+                    !LocalSearch.tokens($0.title + " " + $0.text).intersection(ideaTokens).isEmpty
+                }) {
+                    return (idea, article, Citation(entryId: article.id, paragraphId: paragraph.id,
+                                                  title: article.title, source: article.source.label, quote: paragraph.text))
+                }
+            }
+        }
+        return nil
+    }
+
+    func open(_ id: UUID, tab: DetailTab = .reading, anchor: String? = nil) {
+        preserveReadingPosition()
+        guard let entry = entries.first(where: { $0.id == id }) else { return }
+        route = entry.archived ? .archive : .inbox
+        filter = nil
+        selection = id
+        self.tab = tab
+        self.anchor = anchor
+    }
+
+    func navigate(_ destination: Route) {
+        preserveReadingPosition()
+        route = destination
+        filter = nil
+        anchor = nil
+    }
+
+    func select(_ id: UUID) {
+        preserveReadingPosition()
+        selection = id
+        tab = readingPositions[id]?.0 ?? .reading
+        anchor = readingPositions[id]?.1
+    }
+
+    private func preserveReadingPosition() {
+        if let id = current?.id { readingPositions[id] = (tab, anchor) }
+    }
+
+    func audioURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("Audio").appendingPathComponent("\(id.uuidString.lowercased()).m4a")
+    }
+
+    private func persist(_ snapshot: Library) throws {
+        let file = directory.appendingPathComponent("library.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(snapshot).write(to: file, options: .atomic)
+    }
+
+    @discardableResult
+    func transaction(_ change: (inout Library) -> Void) -> Bool {
+        guard storageError == nil else {
+            notice = storageError
+            return false
+        }
+        var snapshot = library
+        change(&snapshot)
+        do {
+            try persist(snapshot)
+            library = snapshot
+            return true
+        } catch {
+            notice = "保存失败。\(error.localizedDescription)"
+            return false
+        }
+    }
+
+    @discardableResult
+    func capture(_ text: String, kind: Kind?, audioId: UUID?, thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
+        let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let submitted = blankBody ? "" : text
+        guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil else { return false }
+        if let audioId, !FileManager.default.fileExists(atPath: audioURL(audioId).path) {
+            notice = "录音文件不可用。"
+            return false
+        }
+        var record = Entry.capture(submitted, kind: kind, audioId: audioId)
+        let analyze = record.kind == .article || (record.kind == .idea && thoughtful)
+        record.processingPending = analyze
+        record.captureMode = thoughtful && record.kind == .idea ? "think" : "save_only"
+        if thoughtful && record.kind == .idea { record.skill = .feasibility }
+        if submitted.unicodeScalars.contains(where: { $0.value == 0 }) {
+            let error = "原始输入含空字符 U+0000，已完整保存在本机。请复制原文或修正后同步。"
+            guard transaction({ db in
+                db.entries.append(record)
+                db.failedIntents.append(Intent(action: .upsert, entryId: record.id, entry: record, error: error))
+            }) else { return false }
+            open(record.id)
+            notice = error
+            return true
+        }
+        if let url = record.sourceUrl, record.kind == .article,
+           let existing = entries.first(where: { $0.sourceUrl == url && $0.kind == .article }) {
+            if existing.originalText != record.originalText || record.audioId != nil {
+                // The prior source and its discussion stay intact. The new input remains a separate note.
+                record.kind = .note
+                record.autoKind = false
+                if !put(record) { return false }
+            }
+            notice = existing.originalText == submitted ? "已打开之前收录的链接。" : "已打开之前收录的链接，本次输入已另存为笔记。"
+            open(existing.id)
+            return true
+        }
+        if blankBody {
+            guard let patch = try? API.wire("PATCH", "/items/\(record.id.wire)", ["base_version": 1, "body_text": ""]) else {
+                notice = "保存失败。"
+                return false
+            }
+            record.bodyText = ""
+            var patched = record
+            patched.version = 1
+            var prior = record
+            prior.bodyText = nil
+            prior.version = 1
+            guard transaction({ db in
+                db.entries.append(record)
+                db.intents.append(Intent(action: .upsert, entryId: record.id, entry: record, previous: nil))
+                db.intents.append(Intent(action: .upsert, entryId: record.id, entry: patched, previous: prior, wire: patch))
+            }) else { return false }
+            notice = "已存本机，等待同步。"
+            open(record.id)
+            return true
+        }
+        guard put(record) else { return false }
+        notice = "已存本机，等待同步。"
+        open(record.id)
+        return true
+    }
+
+    @discardableResult
+    func put(_ entry: Entry, analyze: Bool = false) -> Bool {
+        let stored = transaction { db in
+            let previous = db.entries.first { $0.id == entry.id }
+            if let index = db.entries.firstIndex(where: { $0.id == entry.id }) { db.entries[index] = entry }
+            else { db.entries.append(entry) }
+            if previous != entry { db.intents.append(Intent(action: .upsert, entryId: entry.id, entry: entry, previous: previous)) }
+            if analyze { db.intents.append(Intent(action: .analyze, entryId: entry.id, skill: entry.skill)) }
+        }
+        return stored
+    }
+
+    /// 菜单和弹窗持有的是打开时的副本，修改要落在最新记录上，否则同步刚带来的内容会被当成用户改动发回去。
+    private func latest(_ entry: Entry) -> Entry { entries.first { $0.id == entry.id } ?? entry }
+
+    func toggleBookmark(_ entry: Entry) {
+        var edited = latest(entry)
+        edited.bookmarked = !(edited.bookmarked ?? false)
+        _ = put(edited)
+    }
+
+    func correctKind(_ entry: Entry, _ kind: Kind) {
+        var edited = latest(entry)
+        edited.kind = kind
+        edited.autoKind = false
+        if kind == .task, edited.reminder == nil {
+            let date = Entry.proposedDate(in: entry.originalText, now: Date(), calendar: .current)
+            edited.reminder = Reminder(status: date == nil ? .undated : .proposed, date: date)
+        }
+        if kind != .task { edited.reminder = nil }
+        edited.processingPending = kind == .article && edited.reading == nil
+        if put(edited, analyze: edited.processingPending) {
+            open(edited.id)
+            Task { await refreshNotifications() }
+        }
+    }
+
+    @discardableResult
+    func correctFailedCapture(_ entry: Entry, text: String) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !text.unicodeScalars.contains(where: { $0.value == 0 }),
+              library.remoteEntries.contains(where: { $0.id == entry.id }) == false else { return false }
+        guard library.failedIntents.contains(where: { $0.entryId == entry.id && $0.previous == nil && $0.action == .upsert }) else { return false }
+        var corrected = Entry.capture(text, kind: entry.autoKind == true ? nil : entry.kind, audioId: entry.audioId)
+        corrected.id = entry.id
+        corrected.originalBeforeCorrection = entry.originalBeforeCorrection ?? entry.originalText
+        corrected.createdAt = entry.createdAt
+        corrected.timezone = entry.timezone
+        corrected.archived = entry.archived
+        corrected.messages = entry.messages
+        corrected.captureMode = entry.captureMode
+        corrected.processingPending = entry.kind == .article || entry.captureMode == "think"
+        return transaction { db in
+            guard let row = db.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+            db.entries[row] = corrected
+            db.failedIntents.removeAll { $0.entryId == entry.id && $0.previous == nil && $0.action == .upsert }
+            db.intents.insert(Intent(action: .upsert, entryId: entry.id, entry: corrected), at: 0)
+        }
+    }
+
+    @discardableResult
+    func supplement(_ entry: Entry, with text: String, partial: Bool) -> Bool {
+        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            notice = "正文含空字符 U+0000，请修正后保存。原输入仍在编辑框中。"
+            return false
+        }
+        var edited = latest(entry)
+        edited.paragraphs = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }.enumerated().map { Paragraph(id: String($0.offset + 1), title: "第 \($0.offset + 1) 段", text: $0.element) }
+        guard !edited.paragraphs.isEmpty else { return false }
+        edited.reading = nil
+        edited.processingError = nil
+        edited.processingPending = true
+        edited.supplementalText = text
+        edited.coverage = partial ? "partial" : "full"
+        return put(edited)
+    }
+
+    func requestAnalysis(_ entry: Entry, skill: Skill) {
+        var edited = latest(entry)
+        edited.skill = skill
+        edited.processingError = nil
+        edited.processingPending = true
+        _ = put(edited, analyze: true)
+    }
+
+    @discardableResult
+    func reply(_ entry: Entry, text: String) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
+            notice = "问题含空字符 U+0000，请修正后发送。原输入仍在编辑框中。"
+            return false
+        }
+        var edited = entry
+        let message = Message(role: .user, text: text, skill: entry.skill)
+        edited.messages.append(message)
+        return transaction { db in
+            guard let index = db.entries.firstIndex(where: { $0.id == entry.id }) else { return }
+            db.entries[index] = edited
+            db.intents.append(Intent(action: .reply, entryId: entry.id, message: message, skill: entry.skill,
+                                     selectedParagraph: anchor, selectedSnapshot: entry.snapshotId))
+        }
+    }
+
+    func setReminder(_ entry: Entry, status: Reminder.Status, date: Date? = nil) {
+        guard var edited = entries.first(where: { $0.id == entry.id }),
+              edited.kind == .task, edited.reminder?.status != .completed else { return }
+        if status == .scheduled, (date ?? .distantPast) <= Date() {
+            notice = "请选择未来的提醒时间。"
+            return
+        }
+        if status == .completed { confirmAsTask(&edited) }
+        var reminder = edited.reminder ?? Reminder()
+        let previous = reminder.status
+        if previous == .proposed, status == .undated { edited.dismissedProposal = reminder.date }
+        reminder.status = status
+        reminder.date = date ?? (status == .completed ? reminder.date : nil)
+        if status == .scheduled { reminder.timezone = TimeZone.current.identifier }
+        let action: String
+        switch status {
+        case .completed: action = "标为完成"
+        case .scheduled: action = (previous == .scheduled ? "改期至 " : "确认 ") + (date.map { displayDate($0, timezone: reminder.timezone) } ?? "")
+        case .undated: action = "暂不设置时间"
+        case .proposed: action = "建议时间待确认"
+        }
+        reminder.history.append("\(displayDate(Date())) · \(action)")
+        edited.reminder = reminder
+        if put(edited) { Task { await refreshNotifications() } }
+    }
+
+    /// 只有待办能标为完成。首次同步前服务端可能识别成别的类型，先在创建之后明确提交类型。
+    private func confirmAsTask(_ entry: inout Entry) {
+        guard entry.version == 0, entry.autoKind == true,
+              let patch = try? API.wire("PATCH", "/items/\(entry.id.wire)", ["base_version": 1, "type": "task"]) else { return }
+        entry.autoKind = false
+        var sent = entry
+        sent.version = 1
+        transaction { $0.intents.append(Intent(action: .upsert, entryId: sent.id, entry: sent, previous: sent, wire: patch)) }
+    }
+
+    func snoozeReview(_ entry: Entry) {
+        var edited = latest(entry)
+        edited.snoozedUntil = Calendar.current.date(byAdding: .day, value: 1, to: Date())
+        _ = put(edited)
+    }
+
+    func skipAssociation() {
+        transaction { $0.settings.skippedAssociationUntil = Calendar.current.date(byAdding: .day, value: 1, to: Date()) }
+    }
+
+    func archive(_ entry: Entry) {
+        var edited = latest(entry)
+        edited.archived.toggle()
+        if put(edited) { selectIfMissing() }
+    }
+
+    func delete(_ entry: Entry) {
+        if library.failedIntents.contains(where: { $0.entryId == entry.id && $0.action == .upsert && $0.previous == nil }),
+           !library.remoteEntries.contains(where: { $0.id == entry.id }) {
+            if transaction({ Self.tombstone(entry.id, in: &$0) }) {
+                removeTombstoneAudio()
+                selectIfMissing()
+            }
+            return
+        }
+        var edited = latest(entry)
+        edited.deleted = true
+        if put(edited) {
+            selectIfMissing()
+            Task { await refreshNotifications() }
+        }
+    }
+
+    func selectIfMissing() {
+        if current?.id != selection { selection = current?.id; tab = .reading; anchor = nil }
+    }
+
+    @discardableResult
+    func confirm(_ excerpt: Excerpt) -> Bool {
+        guard !excerpt.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !excerpt.text.unicodeScalars.contains(where: { $0.value == 0 }),
+              excerpt.version != nil, excerpt.hash != nil, excerpt.error == nil,
+              let record = excerpt.citations.first?.entryId else { return false }
+        if let existing = library.excerpts.first(where: { $0.id == excerpt.id }), existing.status != "needs_preview" { return true }
+        return transaction { db in
+            db.excerpts.removeAll { $0.id == excerpt.id }
+            db.failedIntents.removeAll { $0.excerpt?.id == excerpt.id }
+            db.excerpts.append(excerpt)
+            db.intents.append(Intent(action: .publish, entryId: record, excerpt: excerpt))
+        }
+    }
+
+    func updateSettings(_ change: (inout Settings) -> Void) {
+        transaction { change(&$0.settings) }
+    }
+
+    func isPending(_ id: UUID) -> Bool {
+        library.intents.contains { $0.entryId == id && $0.action == .upsert }
+    }
+
+    func isProcessing(_ id: UUID) -> Bool {
+        library.intents.contains { $0.entryId == id && ($0.action == .reply || $0.action == .analyze) }
+    }
+}
+
+func displayDate(_ date: Date, timezone: String = TimeZone.current.identifier) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "zh_Hans")
+    formatter.timeZone = TimeZone(identifier: timezone)
+    formatter.dateFormat = "M 月 d 日 HH:mm"
+    return formatter.string(from: date)
+}

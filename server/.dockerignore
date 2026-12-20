@@ -1,0 +1,5 @@
+.venv
+.run
+.env
+tests
+**/__pycache__

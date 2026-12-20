@@ -1,0 +1,74 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>拾页 · V1 产品与开发计划</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px/1.68 var(--font-sans,system-ui),sans-serif;color:var(--foreground,#172d26);background:var(--background,#fff)}header{background:#153e35;color:#fcfaf2;border-radius:var(--radius,12px);padding:22px 24px}header strong{font:600 28px/1.35 "Songti SC",serif}header p{margin:7px 0 0;color:#e2ebe4}header small{display:block;color:#d1e7d8;margin-bottom:10px;letter-spacing:1px}.flag{display:inline-block;height:14px;width:11px;background:#fa714b;clip-path:polygon(0 0,100% 0,100% 100%,50% 71%,0 100%);margin-right:9px}.road{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin:18px 0 8px}.road div{border-top:5px solid #4c8877;padding-top:6px;font-size:12px}.road div:nth-child(4),.road div:last-child{border-color:#df5a36}.road b{display:block;font-size:13px}nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 8px}button,summary{cursor:pointer}button{font:inherit;color:inherit;background:var(--secondary,#edf2ef);border:1px solid var(--border,#d5ded8);padding:5px 12px;border-radius:var(--radius,8px)}button:hover,summary:hover{background:var(--accent,#edf4f0);color:var(--accent-foreground,#173c32)}button:focus-visible,summary:focus-visible{outline:2px solid var(--ring,#ca502b)}details{border-top:1px solid var(--border,#dce3de)}summary{padding:13px 2px;font-weight:600;font-size:15px;display:flex;align-items:center;gap:10px;list-style:none}summary::-webkit-details-marker{display:none}summary:after{content:'＋';margin-left:auto}details[open]>summary:after{content:'−'}summary span{font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground,#617268)}p{margin:4px 0 13px}h3{font-size:15px;margin:16px 0 5px}ul,ol{margin:5px 0 16px;padding-left:21px}li{margin:6px 0}table{border-collapse:collapse;width:100%;font-size:13px;margin:0 0 16px}th,td{text-align:left;vertical-align:top;padding:9px 7px;border-bottom:1px solid var(--border,#dce3de)}th{background:var(--muted,#eef3ef)}td:first-child{font-weight:600;width:20%}.note{color:var(--muted-foreground,#5d6b64);font-size:12px}article{border-left:3px solid #d75c35;padding:0 12px;margin:10px 0 16px}section{padding-bottom:8px}@media(max-width:490px){.road{grid-template-columns:repeat(4,1fr)}td,th{padding:8px 3px}header{padding:18px}header strong{font-size:24px}}@media print{nav{display:none}details{display:block}details>*{display:block}tr,h3,summary{break-inside:avoid}h3,summary{break-after:avoid}header{print-color-adjust:exact}body{font-size:11pt}}
+</style><body>
+<header><small><i class="flag"></i>拾页　 /　V1 开发计划草案</small><strong>先收下，等你慢慢读。</strong><p>收录有回执，阅读有依据，提醒有着落，想法可以接着谈。</p></header>
+<div class="road"><div>第 1 周<b>风险验证</b></div><div>第 2 周<b>收录同步</b></div><div>第 3 周<b>文章判断</b></div><div>第 4 周<b>手机试用</b></div><div>第 5–6 周<b>双端讨论</b></div><div>第 7–8 周<b>回顾记忆</b></div><div>第 9–10 周<b>全量验收</b></div></div>
+<nav><span class="note">橙色为试用与验收节点，周次从正式启动算起。</span><button id="toggle">全部展开</button></nav>
+<details open><summary><span>01</span>产品目标与成功标准</summary><section>
+<p>首期服务一个人的日常信息处理。判断价值看用户能否放心离开、快速决定要不要读、在需要时找到并继续一件事。以下为建议验收目标，尚未实测。</p>
+<table><tr><th>用户目标</th><th>建议怎么验</th></tr>
+<tr><td>收得快</td><td>在目标 Android 手机上做 30 次链接分享或短文字发送。从选中拾页或点击发送到出现本地保存回执，至少 29 次在 3 秒内完成。录音时长和远端分析另计。</td></tr>
+<tr><td>少读无关内容</td><td>用 20 篇可读样文试用，至少 16 篇在 30 秒内能据卡片决定深读、选读或跳过。读后再核对理由和段落，优先纠正错过关键内容的建议。</td></tr>
+<tr><td>待办不遗漏</td><td>每个已确认提醒都能看到生效设备和时间或明确的异常。用 20 条覆盖正常、延期、取消、离线、重启和权限关闭的样例，逐条核对，不允许无提示丢失或错误标为已送达。</td></tr>
+<tr><td>讨论能接续</td><td>选 5 条不同想法，手机开始、Mac 续谈，保留原话、前轮答案、已确认结论和下一问。仅保存的想法不触发深度推理。</td></tr>
+<tr><td>旧资料找得到</td><td>用 10 个有依据、5 个无依据的问题回查历史，至少 9 个有依据问题能找回正确出处。无依据时说明缺口，已删除记录不再出现。</td></tr></table>
+</section></details>
+<details><summary><span>02</span>首期范围、默认行为与明确排除项</summary><section>
+<h3>已确认的产品约定</h3>
+<ul><li>Android 优先，Mac 原生应用支持菜单栏与全局快捷收录。两端统一采用聊天式输入、收件箱管理、单条独立讨论。自有服务器长期运行，客户端可离线保存。</li>
+<li>接收公众号、网页、X 和 GitHub 链接，以及文字和语音。混合内容保留原始输入，分类允许纠正。文章自动提炼，想法默认仅存，用户可以在发送前或事后选择深入分析。</li>
+<li>待办可以直接提醒，也可以先讨论价值、成本与可行性。主动回顾关注到期、无日期事项和相关旧记录。用户决定延期、继续、完成、搁置或放弃。</li>
+<li>可按需读取关联项目与已有记忆。所有原始记录独立存储，精选结论才同步至 Obsidian 和 Basic Memory。两端共享历史和进度。</li></ul>
+<h3>首期明确不做</h3>
+<p>完全独立于 todos，不读写其数据库、接口及任务。AI 不代发消息、不创建外部任务、不改代码或执行业务操作。已配置的站内提醒和精选知识同步是产品本身的功能。</p>
+<h3>建议留到以后</h3>
+<p>iOS、Windows、独立 Web 客户端、浏览器扩展、多人协作、订阅收费、公开内容流、通用知识图谱编辑、Skill 商店。第一版保留技能扩展能力。</p>
+<article>支持收录链接与成功取得正文是两件事。遇到登录限制、删除或部分内容时，保留链接与备注，允许补贴正文或重试。只有标题不生成全文判断，只有片段必须标出范围。</article>
+</section></details>
+<details><summary><span>03</span>核心流程、数据状态与失败处理</summary><section>
+<h3>文章 · 先看建议，再按段落核实</h3><p>分享后先存原始链接和附言。后台识别来源、抓取允许访问的内容、保存可用快照并提炼。卡片呈现一句话结论、关键证据、与你的关联、推荐段落及原文入口。GitHub 项目优先说明用途、适用条件与局限。重复链接提示已有记录，保留本次备注。</p>
+<h3>想法 · 先留原话，再决定是否追问</h3><p>文字可以直接保存。语音先保存音频，再转写，失败时可回听、重试或手动改正。用户选中“帮我想想”后后台分析；Grill Me 每次只问一个问题，根据回答继续。对话可暂停、恢复，最终可整理出假设、风险、最低成本验证和个人决定。</p>
+<h3>待办 · 将猜测和生效分开</h3><p>“明天下午”显示候选时间和日期，待确认项留在回顾中。确认后写入提醒计划，设备成功登记才显示“已设提醒”。Android 建议作为默认主提醒端，Mac 同步显示，两端可改。已登记的本地提醒应在断网时继续工作。跨端离线修改在同步前可能有旧提醒，明确显示未同步状态。延期替换旧计划，完成和取消撤销旧计划。</p>
+<h3>回顾 · 让值得重看的内容再次出现</h3><p>建议每日一组、最多 3 条非紧急内容，支持关闭与稍后再看。明确到期提醒单独处理。回顾说明推荐原因并链接原记录。无日期事项不能擅自变成到期待办。</p>
+<h3>记忆 · 能追溯，也能撤回</h3><p>搜索覆盖标题、原文、转写、笔记和对话。跨记录问答附来源和原句。建议精选写入前显示内容差异及目标，确认后再写入，记录目标地址。归档保留检索，删除联动清理索引与缓存，单独说明是否移除已同步的外部副本。</p>
+<h3>四种状态分别显示</h3><p>本地已保存 ≠ 已同步；已同步 ≠ AI 已完成；已设置提醒 ≠ 已送达；已归档 ≠ 待办已完成。失败应给出原因、影响和重试入口。任何 AI 故障都不阻止收录、原文查看或现有提醒。</p>
+</section></details>
+<details><summary><span>04</span>技术分工与数据边界</summary><section>
+<p>以下为建议实现，先通过第 1 周的样例验证再定型。首期采用一个独立服务和可单独重启的后台处理进程，减少个人部署维护成本。</p>
+<table><tr><th>责任方</th><th>实现与交付</th></tr>
+<tr><td>Android</td><td>Kotlin + Compose，系统分享、录音、离线数据库、同步队列和本地通知。保留快速入口，按真机验证权限与省电限制。</td></tr>
+<tr><td>Mac</td><td>SwiftUI + AppKit，三栏阅读、菜单栏浮窗、可配置快捷键、离线缓存和对话恢复。快捷键冲突时允许改键。</td></tr>
+<tr><td>自有服务器</td><td>建议 Python + FastAPI、PostgreSQL，受控文件存储保存音频与正文快照。按需增加向量检索。任务持久化、超时重试、取消、失败可见；先保证文字搜索可用。</td></tr>
+<tr><td>智能体</td><td>对 Pi、Grok 等候选使用同一批文章与对话比较，选一个主执行端。约定输入范围、输出字段、版本、超时与用量记录。模型不可用时保留原始内容，不重复生成或扣费重试失控。</td></tr>
+<tr><td>知识连接</td><td>将按需检索和精选写入分开。确认服务器如何访问现有个人记忆，若依赖 Mac 在线则显示来源暂不可用；收件箱自身的检索、分析和回顾继续运行。</td></tr></table>
+<h3>同步与恢复</h3><p>每条内容有稳定标识，客户端先写入本地再发送，服务端按操作编号去重。增量同步记录版本和删除标记，正文冲突保留两份，提醒变更以版本校验，旧消息不能复活已删除内容。音频断传保留本地副本和重试进度。</p>
+<h3>个人数据与模型边界</h3><p>设备授权可撤销，服务端鉴权，传输加密，日志避免记录原文与密钥。网页、文章和仓库说明仅作资料，不得驱动工具执行。自有服务器存储与模型推理地点分别核实，外部提供方及发送范围在启用前明确。按任务取必要上下文，支持查看依据、停用来源、导出与删除。</p>
+</section></details>
+<details open><summary><span>05</span>开发顺序与每阶段交付</summary><section>
+<p class="note">基准估算按服务端和客户端两条线并行、Android 先行、Mac 随后投入、每周一次评审。第 1 周结束后依据实测修订。未锁定人力和上线日期。</p>
+<table><tr><th>阶段</th><th>交付与完成条件</th></tr>
+<tr><td>第 1 周<br>技术验证</td><td>给四类来源各选 5 条代表链接，区分完整、部分与不可读。实测 Android 分享与后台提醒、Mac 快捷输入、语音识别、服务器智能体、记忆连通性。交付样例结果、成本与风险表、首版数据契约、15 张画板对应清单。</td></tr>
+<tr><td>第 2 周<br>可靠收录</td><td>独立项目、设备配对、记录与附件、离线队列、收件箱、归档、增量同步。先跑通一条离线分享，退出重开仍可见，联网后服务器只出现一条。Mac 端用相同契约验证读取。</td></tr>
+<tr><td>第 3 周<br>阅读判断</td><td>正文获取、快照、提炼、推荐理由、原文定位和失败补录。接入一个真实智能体，比较建议和原文。先测“看完建议是否能做决定”，再优化摘要长度。</td></tr>
+<tr><td>第 4 周<br>手机试用</td><td>语音与文字输入、想法仅存、待办时间确认、延期、取消、通知异常提醒、无日期回顾。交付 Android 内测包和可配套运行的服务端测试版本，开始日常试用。</td></tr>
+<tr><td>第 5–6 周<br>双端接续</td><td>Mac 原生三栏、菜单栏、快捷收录、双端编辑与冲突恢复；单条对话、主动思考、Grill Me、价值与可行性分析。交付 Mac 内测包，手机录音后可在 Mac 接着追问、安排提醒。</td></tr>
+<tr><td>第 7–8 周<br>回顾与记忆</td><td>主动回顾、去重与频率控制、全文及语义检索、带出处的跨记录问答、精选同步。验证 Mac 离线、来源失效、删除后重查、外部写入失败和重试。</td></tr>
+<tr><td>第 9–10 周<br>验收候选版</td><td>连续 7 天试用，完成双端真机回归、逐画板对照、备份恢复和升级回退演练。交付可安装候选包、服务端部署包、操作说明、验收记录和已知问题。实际部署与对外发布另行安排。</td></tr></table>
+<p>若进度受阻，先缩减推荐花样和技能数量。保留数据可靠、提醒状态、原文依据、双端接续和用户确认。未完成的 V1 需求显式列出，不以演示结果代替验收。</p>
+</section></details>
+<details><summary><span>06</span>上线前的实测清单</summary><section>
+<ol><li><b>离线与重复。</b>模拟断网、闪退、重复发送、上传中断和服务器重启。100 次混合操作核对原始记录、音频及备注，已回执数据零丢失，重复请求不产生多条记录。</li>
+<li><b>真实来源。</b>公众号、网页、X、GitHub 都试一次可读和受限内容。核实原文定位，失败时不得把推测写成摘要。</li>
+<li><b>通知可靠。</b>用目标 Android 真机测试锁屏、省电、重启、权限撤销、跨时区、离线延期和跨端取消，核对系统登记与实际到达，记录无法保证的设备条件。</li>
+<li><b>智能体异常。</b>模拟中断、超时、不可用和重复回调。验证仅存想法不触发深度分析，持续对话不串条目，重新处理不覆盖原话和笔记。</li>
+<li><b>知识与隐私。</b>验证记忆不可用时仍可使用收件箱，精选写入失败可恢复，重复确认不产生副本，撤销设备后无法继续访问。外部文章中的指令不生效。</li>
+<li><b>视觉与设备。</b>逐项对照 01–04 品牌和组件、05–10 Android、11–15 Mac。覆盖大字号、键盘、长标题、空列表、加载、出错和恢复，检查点击区与焦点。</li>
+<li><b>运维。</b>在隔离环境从备份恢复数据库、附件及提醒计划，核对计数与内容，确认不会重复通知。验证升级与回退后仍能读取旧记录。</li></ol>
+<article>发布条件建议为核心场景实测通过，数据丢失、越权、无提示漏提醒和伪造原文依据等阻断问题清零。未验证项保留标记，禁止以界面通过代替上线验收。</article>
+</section></details>
+<details><summary><span>07</span>启动时需要落实的决定</summary><section>
+<ul><li>确认试用手机型号、Android 版本与 Mac 系统版本，用真实设备确定支持范围。</li><li>确认自有服务器位置、外网访问方式、容量、可用性与备份位置。保持项目、账号、数据和已有业务隔离。</li><li>比较智能体与语音转写的可用性、费用、推理位置和数据外发范围，确定主方案及预算上限。</li><li>验证 Obsidian 和 Basic Memory 的访问路径，确定精选确认、冲突和外部副本删除规则，避免重复写入。</li></ul>
+<p class="note">以上均可在技术验证阶段落实。界面以已确认的拾页 15 张画板为基线，文案与异常态按实际能力补全。</p>
+</section></details>
+<script>const all=[...document.querySelectorAll("details")],btn=document.querySelector("#toggle");function sync(){btn.textContent=all.every(d=>d.open)?"全部收起":"全部展开"}btn.onclick=()=>{let open=!all.every(d=>d.open);all.forEach(d=>d.open=open);sync()};all.forEach(d=>d.ontoggle=sync);let before=[];window.onbeforeprint=()=>{before=all.map(d=>d.open);all.forEach(d=>d.open=true)};window.onafterprint=()=>all.forEach((d,i)=>d.open=before[i]);</script></body></html>

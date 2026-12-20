@@ -1,0 +1,2851 @@
+{
+  "api_version": {
+    "version": "1.0.0",
+    "contract_version": "1.0"
+  },
+  "checks": {
+    "01_pairing": {
+      "result": "pass",
+      "evidence": "201/201 same identity and token rotation; cross-claim 403; old and missing token 401; two devices"
+    },
+    "02_idempotency": {
+      "result": "pass",
+      "evidence": "201 replay with identical JSON; same item/new operation → exists; changed payload with same key → 409"
+    },
+    "03_link_merge": {
+      "result": "pass",
+      "evidence": "canonical tracking URL merged; alias tombstone and exactly one cross-device capture note"
+    },
+    "04_stale_postpone": {
+      "result": "pass",
+      "evidence": "candidate inert; registration plan 1; Mac postpones to plan 2; stale write/delivery both 409"
+    },
+    "05_done_wins": {
+      "result": "pass",
+      "evidence": "completion retires plan 2; stale version and current-version replan both rejected"
+    },
+    "cancel_offline": {
+      "result": "pass",
+      "evidence": "same original plan offline postponement and registration rejected after cancellation; task open"
+    },
+    "06_conflict": {
+      "result": "pass",
+      "evidence": "non-overlapping stale edit merged; same-field 409 kept both originals; repeat kept one copy; resolved"
+    },
+    "07_partial_audio": {
+      "result": "pass",
+      "evidence": {
+        "partial_bytes": 1001,
+        "total_bytes": 4044,
+        "offset_replay": 409
+      }
+    },
+    "registered_before_restart": {
+      "result": "pass",
+      "evidence": "future scheduled task registered on primary device before restart"
+    },
+    "restart_lost_response": {
+      "result": "pass",
+      "evidence": "API, worker and PostgreSQL restarted; old device tokens/cursor valid; lost response with same key and saved registration recovered"
+    },
+    "07_resume_verify": {
+      "result": "pass",
+      "evidence": {
+        "bytes": 4044,
+        "sha256": "e2b0119f344654e7a8d9e86bc3b093b7bbc42675dd14da7c403e3c4f9ac783aa",
+        "range": [
+          12,
+          39
+        ],
+        "offset_after_restart": 1001,
+        "checksum_mismatch": 422
+      }
+    },
+    "08_delete": {
+      "result": "pass",
+      "evidence": "delete replay identical; late edit, recreate, reschedule, report and audio append all 410; trash preserves text"
+    },
+    "concurrent": {
+      "result": "pass",
+      "evidence": {
+        "same_key_concurrent": 8,
+        "replays": 7,
+        "same_field_outcomes": [
+          200,
+          409
+        ]
+      }
+    },
+    "mixed_batch": {
+      "result": "pass",
+      "evidence": {
+        "text_captures": 24,
+        "audio_captures": 4,
+        "edits": 96,
+        "deletes": 6,
+        "restores": 3,
+        "chunks": 8
+      }
+    },
+    "source_snapshot": {
+      "result": "pass",
+      "evidence": {
+        "manual_paragraphs_per_device": 2,
+        "text_sha256": "f1262227ebed0728d38abf22f1593027b145ce1babf77783180d89be46187448"
+      }
+    },
+    "09_pagination_epoch": {
+      "result": "failure",
+      "evidence": "GET /v1/sync/changes expected 410/cursor_expired, got 401/device_revoked"
+    },
+    "10_fixture_reference_only": {
+      "result": "failure",
+      "evidence": "TypeError"
+    },
+    "final_model_and_bytes": {
+      "result": "failure",
+      "evidence": "GET /v1/sync/changes expected 200/None, got 401/device_revoked"
+    },
+    "raw_nul_loss": {
+      "result": "failure",
+      "evidence": "POST /v1/items expected 201/None, got 401/device_revoked"
+    },
+    "11_revoke": {
+      "result": "failure",
+      "evidence": "DELETE /v1/devices/af8de699-2fd0-4e48-a5ba-7e48dfd75cc7 expected 200/None, got 401/device_revoked"
+    }
+  },
+  "counts": {
+    "http_attempts": 263,
+    "write_attempts": 224,
+    "item_attachment_reminder_write_attempts": 217,
+    "device_scoped_idempotency_keys": 190,
+    "write_by_case": {
+      "01_pairing": 6,
+      "02_idempotency": 4,
+      "03_link_merge": 3,
+      "04_stale_postpone": 7,
+      "05_done_wins": 3,
+      "cancel_offline": 6,
+      "06_conflict": 7,
+      "07_partial_audio": 3,
+      "registered_before_restart": 3,
+      "restart_lost_response": 3,
+      "07_resume_verify": 4,
+      "08_delete": 10,
+      "concurrent": 10,
+      "mixed_batch": 141,
+      "source_snapshot": 1,
+      "09_pagination_epoch": 9,
+      "raw_nul_loss": 3,
+      "11_revoke": 1
+    },
+    "write_by_status": {
+      "201": 52,
+      "403": 1,
+      "200": 149,
+      "409": 11,
+      "discarded_before_read": 1,
+      "422": 1,
+      "410": 5,
+      "401": 4
+    }
+  },
+  "requests": [
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "GET",
+      "route": "/v1/ready",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "GET",
+      "route": "/v1/health",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "POST",
+      "route": "/v1/pairing/claim",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "POST",
+      "route": "/v1/pairing/claim",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/devices",
+      "status": 401,
+      "code": "unauthorized",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "POST",
+      "route": "/v1/pairing/claim",
+      "status": 403,
+      "code": "pairing_code_invalid",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/pairing/codes",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "POST",
+      "route": "/v1/pairing/claim",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "-",
+      "method": "GET",
+      "route": "/v1/devices",
+      "status": 401,
+      "code": "unauthorized",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "01_pairing",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/devices/me",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "02_idempotency",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "02_idempotency",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "02_idempotency",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "02_idempotency",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 409,
+      "code": "idempotency_key_reused",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "03_link_merge",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "03_link_merge",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "03_link_merge",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "B",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 409,
+      "code": "stale_plan",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "04_stale_postpone",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "05_done_wins",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items/{id}/task-status",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "05_done_wins",
+      "device": "B",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "05_done_wins",
+      "device": "B",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 409,
+      "code": "invalid_state",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 409,
+      "code": "stale_plan",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "cancel_offline",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/reminders",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "06_conflict",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items/{id}/conflicts/{id}/resolve",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_partial_audio",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_partial_audio",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_partial_audio",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 409,
+      "code": "offset_mismatch",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "registered_before_restart",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "registered_before_restart",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "registered_before_restart",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "response": "discarded_before_read"
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 404,
+      "code": "not_found",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "-",
+      "method": "GET",
+      "route": "/v1/ready",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "-",
+      "method": "GET",
+      "route": "/v1/health",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "restart_lost_response",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/attachments/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 422,
+      "code": "checksum_mismatch",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "07_resume_verify",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/attachments/{id}/content",
+      "status": 206,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "B",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 410,
+      "code": "item_deleted",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 410,
+      "code": "item_deleted",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/reminder",
+      "status": 410,
+      "code": "item_deleted",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/reminders/{id}/deliveries",
+      "status": 410,
+      "code": "item_deleted",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 410,
+      "code": "item_deleted",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "08_delete",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": true,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 409,
+      "code": "version_conflict",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "concurrent",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items/{id}/restore",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items/{id}/restore",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items/{id}/restore",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/attachments/{id}/content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "DELETE",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "A",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "mixed_batch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "source_snapshot",
+      "device": "A",
+      "method": "PUT",
+      "route": "/v1/items/{id}/manual-content",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "source_snapshot",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/items/{id}/snapshot",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "source_snapshot",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/items/{id}/snapshot",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "source_snapshot",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "source_snapshot",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "PATCH",
+      "route": "/v1/items/{id}",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 201,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "B",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 200,
+      "code": null,
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "09_pagination_epoch",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "final_model_and_bytes",
+      "device": "A",
+      "method": "GET",
+      "route": "/v1/sync/changes",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "raw_nul_loss",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "raw_nul_loss",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "raw_nul_loss",
+      "device": "A",
+      "method": "POST",
+      "route": "/v1/items",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    },
+    {
+      "case": "11_revoke",
+      "device": "A",
+      "method": "DELETE",
+      "route": "/v1/devices/{id}",
+      "status": 401,
+      "code": "device_revoked",
+      "replay": false,
+      "request_id_present": true
+    }
+  ],
+  "source_hashes_at_start": {
+    "server_source": {
+      "server/pyproject.toml": "4df78015ff371129723cc6fcd6f0a2343bde49a4fe32275709bb211800eb71fd",
+      "server/scripts/dev.sh": "628f35710c413da174a3c028b3d83acc879fa7bf8c532330ee87c2b697ce274d",
+      "server/shiye/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "server/shiye/api.py": "abc5b2e575eabf0a0f0cdc114c3d62d74528b76b840da1bc3b96483b09bcdc1d",
+      "server/shiye/api_ai.py": "75326d4acf7641f1415e43c0cfa25cc12bfa97d79cf61ddb7be748cb4b8015d7",
+      "server/shiye/auth.py": "6f1057754c902cb2844fb72531aa9ccf7297b7b5d6a5e68b64de41d8361e81bb",
+      "server/shiye/cli.py": "2a634241e530e85295dbc5f703836c689d9f50f7574715652cf3c6040ed16998",
+      "server/shiye/config.py": "ad422d225a01e99716252a4aceb84a97cf715280ebe26f8bf83ad31948b57ab4",
+      "server/shiye/conversation.py": "613329dff63986f9b2a3b83900202f98c09dddfc870428a529db98231273405a",
+      "server/shiye/db.py": "e38a47963d8d6f7808176228b355f3d0439a42dca2b1a9b58ce3731b407510b6",
+      "server/shiye/errors.py": "085023db9a6b279becc0fcc01190c8be3ee0335919246996d9acbc3d275a4d4a",
+      "server/shiye/extract.py": "649b2a3b3370bbc02e39d1534d7261b9897a8f8af47d89c536c396cf7f71e894",
+      "server/shiye/fetch.py": "c1fca6952902e0728e661c1e11396f7bf19a871c94fa5056875b0e58b45cf94e",
+      "server/shiye/items.py": "122d174a90efebed53e955c9b7f5e95e4c3da4eeb69f76fd1e3e42c2cfa7efcf",
+      "server/shiye/jobs.py": "36ef05b94fae0a3d93c71bcf497908d542c7eeb47b8c06572c15865e5aba1e76",
+      "server/shiye/knowledge.py": "aa07b8b303c2f144f046cccbe11cfa577ee36d73a80d271e5a2018b4ff3f1dca",
+      "server/shiye/llm.py": "4c122e937a405eb591bf4d8b6c3dfa70f324dd5ec2d48502b4041fc30e57ee85",
+      "server/shiye/main.py": "677d29a49fe8511577132347f58350dcd602b0c5ee0cb4b836b7d7349b815f2a",
+      "server/shiye/migrations/0001_core.sql": "f59525a153d235eb3903f6a462cf2e3a417deb010edd76ad7baf065bc7885952",
+      "server/shiye/migrations/0002_knowledge.sql": "e80ce195e864a37cf8f562584825a5122a662efc47c3ca1ef35f1c3b571b3aea",
+      "server/shiye/migrations/0003_ai_usage.sql": "e8589da44843d1fb6ec6e71528e5264236431edce6589c57decfb99a1a727667",
+      "server/shiye/migrations/0004_pairing_issuer.sql": "37337a263004c86b022b3ecc2bff02ef9f48a48e89ae00789ad0d6fbc09730f9",
+      "server/shiye/models.py": "e3a522a848c45b829c8062e5e41bf1ff3ec9310284424b3d8f86ec3a26271e2f",
+      "server/shiye/proc.py": "785b9ed5b078944b80ea367a145c06f92a9649ff909d6259541377215c5bae6e",
+      "server/shiye/processing.py": "c577b77d6281dc2970b398fd6db3df44374c191919fa3446702ac4d3aa709e6d",
+      "server/shiye/recovery.py": "d245892adaf6399de4f13a5b14172b0bff5ac347aa67e25f2c5af1bedba62343",
+      "server/shiye/review.py": "e6e394c6f544f39414b42cedea72937d658ee12dddcd592acd359b21f2eef301",
+      "server/shiye/search.py": "e5cd361ba3e6125c86bde7cfdcd167f8257e9198ae54bb911e91a55271c1ef90",
+      "server/shiye/store.py": "0a790367e975e95076ea1c0ae0294166196c8f9a73c87e77b8bc356fd7b88ad7",
+      "server/shiye/textindex.py": "21d2fbe6e1b65835d82ce102432b2cbdec03d671478b51a437b10e5e7cd28d23",
+      "server/shiye/timeparse.py": "c21d487a1ca9eb9f52781ba350bd8729140ec5322f71dc65b112d7b4f9dfe54c",
+      "server/shiye/transcribe.py": "2943174104f6998cf7befbf365dcf67d34852d46215f648aee16add0d8d05d9f",
+      "server/shiye/urls.py": "3feccab4102ab1c16de7a5e1276097693053f4b70d9e8d9f5b38ba07ff603739",
+      "server/shiye/util.py": "fb36fd5c6409ad5d532d828fd13d3a061ff5852e63c1a8ab7ff52e547773c35e",
+      "server/shiye/web.py": "e074554b6321e59c6290c1305be2b1d6e318e439446f278e2e74e0f57e52784c",
+      "server/shiye/worker.py": "bccffb34acc4f739d7a700f79eb477f99f2a7dba082b1099fb085eb4fe90c5a5",
+      "server/uv.lock": "4c0b4925af8b9b56a6422f37e4fbcf8255bae2ec7cf562a30ecc8485be8d7c35"
+    },
+    "contract": {
+      "contracts/v1.md": "1133488d7c09172ec4ea62869e1d196feff9867554be7ebdb33ed8ed9394675d"
+    },
+    "fixtures": {
+      "contracts/fixtures/01_pairing.json": "ba6efd95afeb021aa80fc87f7bcf5e53b12015fa885a741b3ebf6fd75d5cf391",
+      "contracts/fixtures/02_offline_retry_dedup.json": "bfb8b609d8e8059048986b44b8fdd0e782655a372c077284074343f7702d5414",
+      "contracts/fixtures/03_duplicate_link.json": "13a0ed51981e38c7ee5eacd59e0e41807c14cdbcd7ee9903bab0ed8c10409938",
+      "contracts/fixtures/04_reminder_stale_postpone.json": "b94c62ca4c4aabc06c1e372b18dd5cb526c3bad05aafdd9d94ec39ebb9f4e78f",
+      "contracts/fixtures/05_done_wins.json": "e87a1b6a6051785688c0ada35387a304c0e5c045ae186b71a939d5a29b4293c4",
+      "contracts/fixtures/06_edit_conflict.json": "aab80de193c46b04e309cc27fa9c4c47457c6c64e8fcac5373b74ee3c6bb39bc",
+      "contracts/fixtures/07_resumable_upload.json": "4e028dcdc5309203923a2770f5effba9c6ef52d2661305fa959b5429ea7d9c31",
+      "contracts/fixtures/08_delete_tombstone.json": "482f067b55e6aff32cfe64ecebbec4ca8813a243b081db2816c0f7ee63c05ad6",
+      "contracts/fixtures/09_sync_pagination.json": "a3d7be5ba3f32c2806c243d906fe1f2e37620060f18df25a3885aa37ba57410d",
+      "contracts/fixtures/10_unknown_fields.json": "2937033e1454248dbc5fdbb1a8c7aabbfea3af2308471677469d16a2cf1b6af9",
+      "contracts/fixtures/11_revoked_device.json": "3f552bc6e68c915b1d58feb727d66d3d2f18eeab591057dfac7ee646a29ffe4b",
+      "contracts/fixtures/12_processed_article.json": "ebea20490a26d8f4172003c954f87802f272ecd1cb9987f41b350473145b6076",
+      "contracts/fixtures/13_conversation.json": "403bee0d2568f89e2cf7808298c11592ccc337f10688dfba30b451e8d046c299",
+      "contracts/fixtures/14_question_search.json": "8ab102e6236c798fdb4c677bc64fbd75922508fea858df8e94b721e9f9c0f507",
+      "contracts/fixtures/15_review.json": "45db3337e9ad5a454f11bec55aa3ea6ce1a4290a45cf764e8186306760ac5315",
+      "contracts/fixtures/16_knowledge.json": "78583bc3c42d1a6468292d54013ab9539b191593ad14224b5efba84d5bf54c3d",
+      "contracts/fixtures/17_voice_transcribed.json": "2131b7392b92ba8da95fc4ee6fa3a8173d3e61922ffdf9f60c0dc8ac4fba7b61"
+    },
+    "matrix": {
+      "qa/acceptance-matrix.html": "f463561779b587c5edf362386851c39b3bd7edcf74fa47e0d7538229aed5869f",
+      "qa/plan-v1.html": "7b50691a0ede69c966533f05e6c9605323e0149879d42e19ea87ccf4e6349e8b"
+    }
+  },
+  "source_hashes_changed_during_run": []
+}

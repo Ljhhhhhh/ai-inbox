@@ -1,0 +1,74 @@
+[
+  {
+    "id": "K11",
+    "locked": true,
+    "metric": "local_receipt_within_3s",
+    "trials": 30,
+    "minimum_success": 29,
+    "excludes": "录音时长和远端分析",
+    "status": "未验证"
+  },
+  {
+    "id": "K12",
+    "locked": true,
+    "metric": "decision_within_30s",
+    "trials": 20,
+    "minimum_success": 16,
+    "status": "未验证"
+  },
+  {
+    "id": "K13",
+    "locked": true,
+    "metric": "reminder_silent_loss",
+    "trials": 20,
+    "maximum_failures": 0,
+    "status": "未验证"
+  },
+  {
+    "id": "K13B",
+    "locked": true,
+    "metric": "false_delivered",
+    "trials": 20,
+    "maximum_failures": 0,
+    "status": "未验证"
+  },
+  {
+    "id": "K14",
+    "locked": true,
+    "metric": "conversation_continuity",
+    "trials": 5,
+    "minimum_success": 5,
+    "status": "未验证"
+  },
+  {
+    "id": "K15",
+    "locked": true,
+    "metric": "grounded_search",
+    "trials": 10,
+    "minimum_success": 9,
+    "status": "未验证"
+  },
+  {
+    "id": "K15B",
+    "locked": true,
+    "metric": "ungrounded_gap",
+    "trials": 5,
+    "minimum_success": 5,
+    "status": "未验证"
+  },
+  {
+    "id": "K16",
+    "locked": true,
+    "metric": "receipted_loss_in_mixed_ops",
+    "trials": 100,
+    "maximum_failures": 0,
+    "status": "未验证"
+  },
+  {
+    "id": "K17",
+    "locked": false,
+    "metric": "five_person_walkthrough",
+    "note": "PRD 建议 5 人各走三个故事。计划写明尚未实测，不作为本包阻断门槛。",
+    "status": "未验证"
+  }
+]

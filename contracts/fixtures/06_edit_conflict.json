@@ -1,0 +1,334 @@
+{
+  "name": "06_edit_conflict",
+  "title": "不同字段自动合并，同一字段冲突保留两份后合并",
+  "contract_version": "1.0",
+  "notes": [],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/items/6040d87c-250c-59ef-94e1-bc3c67262628",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "e80e8592-d3de-5ba9-9251-6b196ae6a6b9"
+        },
+        "body": {
+          "base_version": 1,
+          "note": "手机写的补充"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "version": 2,
+          "type": "idea",
+          "type_source": "auto",
+          "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "note": "手机写的补充",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "error": null,
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "manual": false,
+            "message": null,
+            "coverage": "none",
+            "error_code": null,
+            "snapshot_id": null
+          },
+          "analysis": null,
+          "transcription": null,
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+          "created_at": "2026-12-19T19:32:54Z",
+          "updated_at": "2026-12-19T19:32:54Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "source": {
+            "kind": "text",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": []
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/items/6040d87c-250c-59ef-94e1-bc3c67262628",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "09f5f612-61e3-5d09-a518-c328c8541150"
+        },
+        "body": {
+          "base_version": 1,
+          "title": "用语音做夜班交接"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "version": 3,
+          "type": "idea",
+          "type_source": "auto",
+          "title": "用语音做夜班交接",
+          "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "note": "手机写的补充",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "error": null,
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "manual": false,
+            "message": null,
+            "coverage": "none",
+            "error_code": null,
+            "snapshot_id": null
+          },
+          "analysis": null,
+          "transcription": null,
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+          "created_at": "2026-12-19T19:32:54Z",
+          "updated_at": "2026-12-19T19:32:54Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "source": {
+            "kind": "text",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": []
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/items/6040d87c-250c-59ef-94e1-bc3c67262628",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "79d38ca1-c676-5f77-b4ee-6cf1e8e46b99"
+        },
+        "body": {
+          "base_version": 1,
+          "note": "Mac 写的补充"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "version_conflict",
+            "message": "这条记录已在另一台设备上修改。",
+            "retryable": false,
+            "details": {
+              "fields": [
+                "note"
+              ],
+              "conflict_ids": [
+                "3e347cb8-e9b1-4934-90dc-93ed136c5398"
+              ],
+              "current": {
+                "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+                "version": 3,
+                "type": "idea",
+                "type_source": "auto",
+                "title": "用语音做夜班交接",
+                "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+                "note": "手机写的补充",
+                "capture_notes": [],
+                "capture_mode": "save_only",
+                "archived": false,
+                "archived_at": null,
+                "bookmarked": false,
+                "read_paragraph_id": null,
+                "processing": {
+                  "error": null,
+                  "stage": null,
+                  "state": "idle",
+                  "attempts": 0,
+                  "next_retry_at": null
+                },
+                "extraction": {
+                  "state": "not_applicable",
+                  "manual": false,
+                  "message": null,
+                  "coverage": "none",
+                  "error_code": null,
+                  "snapshot_id": null
+                },
+                "analysis": null,
+                "transcription": null,
+                "captured_at": "2026-12-19T01:48:00Z",
+                "timezone": "Asia/Taipei",
+                "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+                "created_at": "2026-12-19T19:32:54Z",
+                "updated_at": "2026-12-19T19:32:54Z",
+                "deleted_at": null,
+                "purge_at": null,
+                "source": {
+                  "kind": "text",
+                  "url": null,
+                  "canonical_url": null,
+                  "site_name": null,
+                  "author": null,
+                  "published_at": null
+                },
+                "task": null,
+                "conversation": {
+                  "message_count": 0,
+                  "last_message_at": null,
+                  "active_skill": null
+                },
+                "attachments": [],
+                "conflicts": [
+                  {
+                    "id": "3e347cb8-e9b1-4934-90dc-93ed136c5398",
+                    "field": "note",
+                    "text": "Mac 写的补充",
+                    "base_version": 1,
+                    "device_id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+                    "created_at": "2026-12-19T19:32:54Z"
+                  }
+                ]
+              }
+            },
+            "request_id": "1dbbda3e-cbcb-49a0-ba36-09f8c1d27fd7"
+          }
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items/6040d87c-250c-59ef-94e1-bc3c67262628/conflicts/3e347cb8-e9b1-4934-90dc-93ed136c5398/resolve",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "b69cdd89-0fac-50e1-895d-247d032c4e44"
+        },
+        "body": {
+          "base_version": 3,
+          "choice": "merged",
+          "text": "手机写的补充\nMac 写的补充"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "version": 4,
+          "type": "idea",
+          "type_source": "auto",
+          "title": "用语音做夜班交接",
+          "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "note": "手机写的补充\nMac 写的补充",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "error": null,
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "manual": false,
+            "message": null,
+            "coverage": "none",
+            "error_code": null,
+            "snapshot_id": null
+          },
+          "analysis": null,
+          "transcription": null,
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+          "created_at": "2026-12-19T19:32:54Z",
+          "updated_at": "2026-12-19T19:32:54Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "source": {
+            "kind": "text",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": []
+        }
+      }
+    }
+  ]
+}

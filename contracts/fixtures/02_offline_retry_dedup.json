@@ -1,0 +1,315 @@
+{
+  "name": "02_offline_retry_dedup",
+  "title": "离线收录恢复后重发：同操作 ID 返回首次结果，同条目 ID 不会产生第二条",
+  "contract_version": "1.0",
+  "notes": [
+    "第 2 步带 Idempotent-Replay: true，响应体与第 1 步完全一致。",
+    "第 3 步是操作 ID 丢失后用同一条目 ID 重发，result 为 exists。",
+    "第 4 步同一操作 ID 配不同内容，属于客户端缺陷，不应重试。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "a70e48c1-1ce6-59c4-a80f-512cd613e266"
+        },
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "type": null,
+          "text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "url": null,
+          "title": null,
+          "note": "",
+          "capture_mode": "save_only",
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "allow_duplicate": false,
+          "attachments": []
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+            "version": 1,
+            "type": "idea",
+            "type_source": "auto",
+            "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": null,
+            "captured_at": "2026-12-19T01:48:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+            "created_at": "2026-12-19T19:32:54Z",
+            "updated_at": "2026-12-19T19:32:54Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "source": {
+              "kind": "text",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "a70e48c1-1ce6-59c4-a80f-512cd613e266"
+        },
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "type": null,
+          "text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "url": null,
+          "title": null,
+          "note": "",
+          "capture_mode": "save_only",
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "allow_duplicate": false,
+          "attachments": []
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "Idempotent-Replay": "true"
+        },
+        "body": {
+          "item": {
+            "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+            "note": "",
+            "task": null,
+            "type": "idea",
+            "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "source": {
+              "url": null,
+              "kind": "text",
+              "author": null,
+              "site_name": null,
+              "published_at": null,
+              "canonical_url": null
+            },
+            "version": 1,
+            "analysis": null,
+            "archived": false,
+            "purge_at": null,
+            "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "timezone": "Asia/Taipei",
+            "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "conflicts": [],
+            "bookmarked": false,
+            "created_at": "2026-12-19T19:32:54Z",
+            "deleted_at": null,
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "updated_at": "2026-12-19T19:32:54Z",
+            "archived_at": null,
+            "attachments": [],
+            "captured_at": "2026-12-19T01:48:00Z",
+            "type_source": "auto",
+            "capture_mode": "save_only",
+            "conversation": {
+              "active_skill": null,
+              "message_count": 0,
+              "last_message_at": null
+            },
+            "capture_notes": [],
+            "transcription": null,
+            "read_paragraph_id": null,
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f"
+          },
+          "result": "created",
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "0483385a-ee37-5a71-a160-5104eb1885f3"
+        },
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "type": null,
+          "text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+          "url": null,
+          "title": null,
+          "note": "",
+          "capture_mode": "save_only",
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "allow_duplicate": false,
+          "attachments": []
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "result": "exists",
+          "item": {
+            "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+            "version": 1,
+            "type": "idea",
+            "type_source": "auto",
+            "title": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "raw_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": null,
+            "captured_at": "2026-12-19T01:48:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "12ef6ce8-d47f-5f98-a937-e24570ced49f",
+            "created_at": "2026-12-19T19:32:54Z",
+            "updated_at": "2026-12-19T19:32:54Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "source": {
+              "kind": "text",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "a70e48c1-1ce6-59c4-a80f-512cd613e266"
+        },
+        "body": {
+          "id": "6040d87c-250c-59ef-94e1-bc3c67262628",
+          "type": null,
+          "text": "换了内容",
+          "url": null,
+          "title": null,
+          "note": "",
+          "capture_mode": "save_only",
+          "captured_at": "2026-12-19T01:48:00Z",
+          "timezone": "Asia/Taipei",
+          "allow_duplicate": false,
+          "attachments": []
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "idempotency_key_reused",
+            "message": "同一操作 ID 对应了不同的请求内容。",
+            "retryable": false,
+            "details": {},
+            "request_id": "8d95312b-3c91-43c8-991a-fc7666213a75"
+          }
+        }
+      }
+    }
+  ]
+}

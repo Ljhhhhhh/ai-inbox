@@ -1,0 +1,75 @@
+import argparse
+import json
+import logging
+import sys
+from pathlib import Path
+
+from .config import get_settings
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="shiye", description="拾页服务端")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate", help="执行数据库迁移")
+    sub.add_parser("api", help="启动 API")
+    sub.add_parser("worker", help="启动后台进程")
+    sub.add_parser("pair-code", help="生成一次性配对码")
+    sub.add_parser("devices", help="列出设备")
+    sub.add_parser("revoke", help="撤销设备").add_argument("device_id")
+    e = sub.add_parser("new-epoch", help="从备份恢复后执行，使客户端重新全量同步。默认撤销全部设备")
+    e.add_argument("--keep-devices", action="store_true", help="保留备份中的设备，仅在确认备份之后没有撤销过设备时使用")
+    e.add_argument("--version-floor", type=int, default=0, help="恢复前旧库对外发布的最大实体或提醒计划版本")
+    sub.add_parser("reindex", help="重建检索索引")
+    sub.add_parser("check-ai", help="用一句固定文本验证智能体可用")
+    o = sub.add_parser("openapi", help="导出 OpenAPI")
+    o.add_argument("path", type=Path)
+    a = p.parse_args()
+    s = get_settings()
+    logging.basicConfig(level=s.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    for noisy in ("httpx", "httpcore", "trafilatura"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    from . import db
+    if a.cmd == "migrate":
+        done = db.migrate()
+        print("已执行：" + ", ".join(done) if done else "数据库已是最新版本。")
+    elif a.cmd == "api":
+        import uvicorn
+        uvicorn.run("shiye.main:app", host=s.host, port=s.port, access_log=False, log_config=None)
+    elif a.cmd == "worker":
+        from .worker import main as run
+        run()
+    elif a.cmd == "openapi":
+        from .main import app
+        a.path.write_text(json.dumps(app.openapi(), ensure_ascii=False, indent=1) + "\n", "utf-8")
+    elif a.cmd == "check-ai":
+        from .llm import check
+        print(json.dumps(check(), ensure_ascii=False, indent=2))
+    else:
+        from . import auth
+        with db.write() as conn:
+            if a.cmd == "pair-code":
+                c = auth.new_code(conn)
+                print(f"{c['code']}\n有效至 {c['expires_at']}\n{c['pairing_uri']}")
+            elif a.cmd == "devices":
+                for d in conn.execute("SELECT * FROM devices ORDER BY paired_at"):
+                    print(d["id"], d["platform"], d["name"], "已撤销" if d["revoked_at"] else "有效")
+            elif a.cmd == "revoke":
+                print("已撤销" if auth.revoke(conn, a.device_id, {"id": None}) else "")
+            elif a.cmd == "new-epoch":
+                from .recovery import after_restore
+                left = after_restore(conn, a.keep_devices, a.version_floor)
+                print("已更新同步周期，客户端将重新全量同步。" + ("" if left else "全部设备需要重新配对。"))
+                for d in left:
+                    print("仍有效：", d["id"], d["platform"], d["name"])
+            elif a.cmd == "reindex":
+                from .store import reindex
+                ids = [r["id"] for r in conn.execute("SELECT id FROM items WHERE deleted_at IS NULL")]
+                for i in ids:
+                    reindex(conn, i)
+                print(f"已重建 {len(ids)} 条记录的索引。")
+    db.close_pool()
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
