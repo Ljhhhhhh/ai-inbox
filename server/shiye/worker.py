@@ -124,6 +124,8 @@ def tick() -> None:
         conn.execute("DELETE FROM idempotency WHERE created_at < now() - interval '90 days'")
         conn.execute("DELETE FROM jobs WHERE state NOT IN ('queued','running') AND finished_at < now() - interval '30 days'")
         conn.execute("DELETE FROM worker_heartbeat WHERE seen_at < now() - interval '1 day'")
+        conn.execute("DELETE FROM social_fetch_cache WHERE expires_at < now()")
+        conn.execute("DELETE FROM external_fetch_usage WHERE at < now() - interval '90 days'")
 
 
 def main() -> None:

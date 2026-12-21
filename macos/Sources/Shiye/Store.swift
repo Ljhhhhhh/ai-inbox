@@ -40,15 +40,13 @@ final class Store: ObservableObject {
 
     enum Route: String, CaseIterable {
         case inbox = "收件箱", review = "今日回顾", search = "搜索与问答", archive = "归档"
-        case links = "文章与链接", inputs = "语音与文字", settings = "同步与设置"
+        case settings = "同步与设置"
         var icon: String {
             switch self {
             case .inbox: "tray"
             case .review: "clock.arrow.circlepath"
             case .search: "magnifyingglass"
             case .archive: "archivebox"
-            case .links: "link"
-            case .inputs: "text.bubble"
             case .settings: "arrow.triangle.2.circlepath"
             }
         }
@@ -90,8 +88,6 @@ final class Store: ObservableObject {
         entries.filter { entry in
             switch route {
             case .archive: return entry.archived
-            case .links: return !entry.archived && entry.sourceUrl != nil
-            case .inputs: return !entry.archived && entry.sourceUrl == nil
             default: return !entry.archived && (filter == nil || filter == entry.kind)
             }
         }.sorted { $0.createdAt > $1.createdAt }

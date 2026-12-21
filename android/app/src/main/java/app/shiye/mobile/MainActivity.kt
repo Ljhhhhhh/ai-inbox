@@ -85,68 +85,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        val openRoute = intent.getStringExtra(EXTRA_OPEN_ROUTE).orEmpty()
+        if (openRoute.isNotBlank()) {
+            destination = openRoute
+            destinationCount++
+            return
+        }
         if (intent.action == Reminders.OPEN) {
             destination = "detail:" + intent.data?.lastPathSegment.orEmpty()
             destinationCount++
             return
         }
         if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
-        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
-        val title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
+        val input = ShareIntake.extract(this, intent)
         lifecycleScope.launch {
             runCatching {
                 val result = withContext(Dispatchers.IO) {
-                    var audio = ""
-                    val attachments = mutableListOf<DraftAttachment>()
-                    val uris: List<android.net.Uri> = when (intent.action) {
-                        Intent.ACTION_SEND -> {
-                            @Suppress("DEPRECATION")
-                            listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
-                        }
-                        Intent.ACTION_SEND_MULTIPLE -> {
-                            @Suppress("DEPRECATION")
-                            intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
-                        }
-                        else -> emptyList()
-                    }
-                    if (intent.type?.startsWith("audio/") == true && uris.size == 1) {
-                        val uri = uris.first()
-                        audio = uuid()
-                        val source = checkNotNull(contentResolver.openInputStream(uri))
-                        val output = store.audio(audio)
-                        try {
-                            source.use { input ->
-                                output.outputStream().use { target ->
-                                    val buffer = ByteArray(65536)
-                                    var size = 0L
-                                    while (true) {
-                                        val read = input.read(buffer)
-                                        if (read < 0) break
-                                        size += read
-                                        require(size <= 200L * 1024 * 1024) { "音频超过 200 MiB，无法收录。" }
-                                        target.write(buffer, 0, read)
-                                    }
-                                }
-                            }
-                        } catch (ex: Exception) {
-                            output.delete()
-                            throw ex
-                        }
-                    } else if (uris.isNotEmpty()) {
-                        val forceImg = intent.type?.startsWith("image/") == true
-                        uris.take(MediaImport.MAX_ATTACHMENTS).forEach { uri ->
-                            attachments.add(MediaImport.importUri(this@MainActivity, store, uri, forceImage = forceImg))
-                        }
-                    }
-                    require(text.isNotBlank() || audio.isNotEmpty() || attachments.isNotEmpty()) { "分享内容为空。" }
-                    val record = Capture.record(text, title, audio, false, Kind.idea, attachments)
-                    if (audio.isNotBlank()) record.put("audio_mime", intent.type)
-                    store.capture(record)
+                    ShareIntake.saveShared(this@MainActivity, store, input, "", input.defaultKind, false)
                 }
                 destination = "detail:" + result.first
                 destinationCount++
                 val message = when {
-                    containsNullCharacter(text) || containsNullCharacter(title) -> "已保留原文。内容含 U+0000，需修正同步稿。"
+                    containsNullCharacter(input.text) || containsNullCharacter(input.title) -> "已保留原文。内容含 U+0000，需修正同步稿。"
                     result.second -> "已收录，打开原记录"
                     else -> "已收下，保存在本机"
                 }
@@ -157,5 +117,9 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(this@MainActivity, it.message ?: "未能保存分享内容。", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    companion object {
+        const val EXTRA_OPEN_ROUTE = "app.shiye.mobile.OPEN_ROUTE"
     }
 }

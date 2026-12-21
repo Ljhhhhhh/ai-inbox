@@ -216,8 +216,11 @@ enum WireMapping {
         }
         entry.captureNotes = json.objects("capture_notes").compactMap { $0.string("text") }
         let source = json.object("source")
-        entry.source = source.string("kind").flatMap(Source.init(rawValue:)) ?? entry.source
-        entry.sourceUrl = source.string("url").flatMap(URL.init(string:))
+        let sourceUrl = source.string("url").flatMap(URL.init(string:))
+        if let rawKind = source.string("kind") {
+            entry.source = Source(rawValue: rawKind) ?? (sourceUrl != nil ? .web : entry.source)
+        }
+        entry.sourceUrl = sourceUrl
         entry.siteName = source.string("site_name")
         entry.archived = json.flag("archived")
         entry.bookmarked = json.flag("bookmarked")

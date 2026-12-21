@@ -11,8 +11,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
 internal val Kind.icon get() = when (this) {
@@ -40,41 +42,16 @@ internal fun recordSync(item: JSONObject, operations: List<Pending>, conflict: B
 }
 
 @Composable
-private fun Status(icon: Int, label: String, color: Color = ShiyePalette.quiet) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(painterResource(icon), null, Modifier.size(16.dp), tint = color)
-        Text(label, style = MaterialTheme.typography.bodySmall, color = color)
-    }
-}
-
-@Composable
-private fun SyncStatus(sync: RecordSync) {
+private fun SyncNotice(sync: RecordSync) {
     val colors = ShiyePalette
-    when (sync) {
-        RecordSync.Pending -> Status(R.drawable.shiye_cloud_upload, "待同步", colors.amber)
-        RecordSync.Failed -> Status(R.drawable.shiye_cloud_alert, "同步失败", colors.rust)
-        RecordSync.Synced -> Status(R.drawable.shiye_cloud_done, "已同步", colors.green)
-        RecordSync.Conflict -> Status(R.drawable.shiye_alert, "冲突待处理", colors.rust)
-        RecordSync.Local -> Status(R.drawable.shiye_device, "仅本机")
+    val (label, color) = when (sync) {
+        RecordSync.Pending -> "· 待同步" to colors.amber
+        RecordSync.Failed -> "· 同步失败" to colors.rust
+        RecordSync.Conflict -> "· 冲突待处理" to colors.rust
+        RecordSync.Local -> "· 仅本机" to colors.quiet
+        RecordSync.Synced -> return // 稳态已同步不刷屏
     }
-}
-
-@Composable
-private fun RecordStatus(item: JSONObject, kind: Kind) {
-    val state = recordState(item)
-    val colors = ShiyePalette
-    when {
-        state.isBlank() -> Unit
-        kind == Kind.task && item.str("reminder_state") == "completed" -> Status(R.drawable.shiye_task, state, colors.green)
-        kind == Kind.task -> Status(R.drawable.shiye_calendar, state, when (state) {
-            "待确认", "已到期" -> colors.rust
-            "已取消", "无日期" -> colors.quiet
-            else -> colors.blue
-        })
-        item.str("extraction_state") == "failed" -> Status(R.drawable.shiye_alert, state, colors.rust)
-        item.str("verdict").isBlank() -> Status(R.drawable.shiye_bookmark, state)
-        else -> Status(R.drawable.shiye_book, state, colors.green)
-    }
+    Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Medium)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,13 +61,37 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
     val colors = ShiyePalette
     val tint = kind.tint(colors)
     PressScale(Modifier.fillMaxWidth(), action = action) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Icon(painterResource(kind.icon), kind.label, Modifier.size(40.dp)
-                .background(tint.copy(alpha = .12f), RoundedCornerShape(13.dp)).padding(9.dp), tint = tint)
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 11.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                painterResource(kind.icon), kind.label,
+                Modifier.size(36.dp)
+                    .background(tint.copy(alpha = .12f), RoundedCornerShape(10.dp))
+                    .padding(8.dp),
+                tint = tint
+            )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
-                    Text(item.str("title"), Modifier.weight(1f), color = colors.pine, style = MaterialTheme.typography.titleMedium)
-                    Meta(displayTime(item.str("created_at"), pattern = "HH:mm"))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        item.str("title"),
+                        Modifier.weight(1f),
+                        color = colors.ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        displayTime(item.str("created_at"), pattern = "HH:mm"),
+                        fontSize = 11.sp,
+                        color = colors.quiet
+                    )
                 }
                 val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
                 val preview = rawPreview.ifBlank {
@@ -104,25 +105,48 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         else -> ""
                     }
                 }
-                if (preview.isNotBlank() && preview.trim() != item.str("title")) {
-                    Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.quiet)
+                if (preview.isNotBlank() && preview.trim() != item.str("title").trim() && !preview.trim().startsWith(item.str("title").trim())) {
+                    Text(
+                        preview,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        fontSize = 13.sp,
+                        color = colors.quiet
+                    )
                 }
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     if (recent) {
-                        Status(R.drawable.shiye_check, "已存本机", colors.green)
-                        if (item.str("processing_mode") == "think") Status(R.drawable.shiye_idea, "主动思考已开启", colors.amber)
+                        Text("已存本机", fontSize = 12.sp, color = colors.green, fontWeight = FontWeight.Medium)
+                        if (item.str("processing_mode") == "think") {
+                            Text("· 主动思考已开启", fontSize = 12.sp, color = colors.amber)
+                        }
                     } else {
                         val source = item.str("source_type")
-                        val icon = when (source) {
-                            "voice", "audio" -> R.drawable.shiye_mic
-                            "wechat", "github", "x", "web" -> R.drawable.shiye_link
-                            else -> R.drawable.shiye_text
+                        val sourceLabel = when (kind) {
+                            Kind.task -> "待办"
+                            Kind.article -> Capture.sourceLabel(source)
+                            Kind.note, Kind.idea -> {
+                                val src = Capture.sourceLabel(source)
+                                if (source.isBlank() || source == "text") kind.label else "${kind.label} · $src"
+                            }
                         }
-                        Status(icon, Capture.sourceLabel(source))
-                        RecordStatus(item, kind)
+                        Text(sourceLabel, fontSize = 12.sp, color = colors.quiet)
+                        val state = recordState(item)
+                        if (state.isNotBlank() && state != "仅保存") {
+                            val stateColor = when {
+                                item.str("extraction_state") == "failed" -> colors.rust
+                                state in listOf("待确认", "已到期") -> colors.rust
+                                state in listOf("已取消", "无日期") -> colors.quiet
+                                else -> colors.pine
+                            }
+                            Text("· $state", fontSize = 12.sp, color = stateColor, fontWeight = FontWeight.Medium)
+                        }
                     }
-                    SyncStatus(sync)
+                    SyncNotice(sync)
                 }
             }
         }

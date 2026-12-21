@@ -316,7 +316,7 @@ class DeviceList(Out):
 
 
 class Source(Out):
-    kind: Literal["wechat", "web", "x", "github", "voice", "text", "image", "file"]
+    kind: Literal["wechat", "web", "x", "github", "xiaohongshu", "douyin", "bilibili", "voice", "text", "image", "file"]
     url: str | None
     canonical_url: str | None
     site_name: str | None

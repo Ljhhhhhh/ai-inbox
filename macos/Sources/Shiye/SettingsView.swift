@@ -216,20 +216,35 @@ struct SettingsView: View {
                     .foregroundStyle(Palette.muted)
             }
 
-            HStack(spacing: 8) {
-                TextField("服务器地址", text: $server)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(store.credentials != nil && !store.authBlocked)
-                    .accessibilityIdentifier("server-url")
+            HStack(alignment: .bottom, spacing: 8) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("服务器地址")
+                        .font(Palette.sans(11))
+                        .foregroundStyle(Palette.muted)
+                    TextField("https://example.com", text: $server)
+                        .textFieldStyle(.roundedBorder)
+                        .disabled(store.credentials != nil && !store.authBlocked)
+                        .accessibilityIdentifier("server-url")
+                }
 
-                TextField("设备名称", text: $deviceName)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 112)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("设备名称")
+                        .font(Palette.sans(11))
+                        .foregroundStyle(Palette.muted)
+                    TextField("这台 Mac", text: $deviceName)
+                        .textFieldStyle(.roundedBorder)
+                }
+                .frame(width: 112)
 
-                SecureField("一次性配对码", text: $code)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 152)
-                    .accessibilityIdentifier("pairing-code")
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("一次性配对码")
+                        .font(Palette.sans(11))
+                        .foregroundStyle(Palette.muted)
+                    SecureField("例如 ABCD-1234", text: $code)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("pairing-code")
+                }
+                .frame(width: 152)
 
                 compactButton(title: store.syncing ? "正在配对…" : "配对此 Mac", style: .primary) {
                     let submitted = code
@@ -242,9 +257,10 @@ struct SettingsView: View {
     }
 
     private var offlineQueueStrip: some View {
-        let count = store.library.intents.count
+        let entryCount = store.pendingEntries.count
+        let opCount = store.library.intents.count
         let failedCount = failedOperations.count
-        let hasWarning = count > 0 || failedCount > 0
+        let hasWarning = opCount > 0 || failedCount > 0
 
         return HStack(spacing: 12) {
             HStack(spacing: 6) {
@@ -252,11 +268,14 @@ struct SettingsView: View {
                     .font(.system(size: 12.5))
                     .foregroundStyle(hasWarning ? Palette.orange : Palette.green)
                 if failedCount > 0 {
-                    Text("离线队列：\(failedCount) 项需处理，\(count) 项待传")
+                    Text("离线队列：\(failedCount) 项需处理，\(opCount) 项操作待传")
                         .font(Palette.sans(12).weight(.medium))
                         .foregroundStyle(Palette.ink)
-                } else if count > 0 {
-                    Text("离线队列：\(count) 项记录已存本机，连接后将自动同步")
+                } else if opCount > 0 {
+                    let summary = entryCount > 0 && entryCount != opCount
+                        ? "\(entryCount) 条记录 · \(opCount) 项操作已存本机，连接后将自动同步"
+                        : "\(opCount) 项操作已存本机，连接后将自动同步"
+                    Text("离线队列：\(summary)")
                         .font(Palette.sans(12))
                         .foregroundStyle(Palette.ink)
                 } else {
@@ -309,22 +328,46 @@ struct SettingsView: View {
     }
 
     private var offlineQueueList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let entryIds = Set(store.pendingEntries.map(\.id))
+        let orphanIntents = store.library.intents.filter { !entryIds.contains($0.entryId) }
+        return VStack(alignment: .leading, spacing: 8) {
             ForEach(store.pendingEntries) { entry in
-                HStack(spacing: 8) {
+                let ops = store.library.intents.filter { $0.entryId == entry.id }
+                let opSummary = ops.map(\.action.label).joined(separator: " · ")
+                HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "arrow.up.circle")
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
-                    Text(entry.title)
-                        .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.title)
+                            .font(Palette.sans(12.5))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if !ops.isEmpty {
+                            Text("\(ops.count) 项操作：\(opSummary)")
+                                .font(Palette.sans(11))
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(2)
+                        }
+                    }
                     Spacer()
                     Button("打开") { store.open(entry.id) }
                         .buttonStyle(.plain)
                         .font(Palette.sans(12).weight(.medium))
                         .foregroundStyle(Palette.green)
                         .pointer()
+                }
+            }
+            ForEach(orphanIntents) { intent in
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.up.circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.muted)
+                    Text("独立操作：\(intent.action.label)")
+                        .font(Palette.sans(12))
+                        .foregroundStyle(Palette.muted)
+                    Spacer()
                 }
             }
             ForEach(failedOperations) { operation in

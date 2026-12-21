@@ -483,11 +483,11 @@ struct CaptureView: View {
     private var modeSwitch: some View {
         HStack(spacing: 2) {
             modeOption("仅保存", selected: !draft.thoughtful) { draft.thoughtful = false }
-            modeOption("主动思考", selected: draft.thoughtful) { draft.thoughtful = true }
+            modeOption("保存并思考", selected: draft.thoughtful) { draft.thoughtful = true }
         }
         .padding(2)
         .background(Palette.parchment, in: Capsule())
-        .help("想法默认只保存，随时可回到原条目继续讨论")
+        .help("默认仅保存，选择「保存并思考」将在保存后自动展开 AI 思考")
     }
 
     private func modeOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

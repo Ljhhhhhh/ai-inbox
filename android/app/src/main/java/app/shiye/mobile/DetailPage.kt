@@ -5,8 +5,15 @@ import android.app.TimePickerDialog
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
@@ -15,15 +22,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -34,9 +47,10 @@ import java.time.ZoneId
 
 @Composable
 fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject, queue: List<Pending>, revision: Long,
-               show: (String) -> Unit, go: (String) -> Unit, sync: () -> Unit) {
+               show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val colors = ShiyePalette
     val id = record.str("id")
     val kind = Kind.from(record.str("type"))
     val pending = queue.filter { it.target == id }
@@ -45,6 +59,7 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
     var playing by remember(id) { mutableStateOf(false) }
     var loadingAudio by remember(id) { mutableStateOf(false) }
     var edit by rememberSaveable(id) { mutableStateOf(false) }
+    var menuOpen by remember(id) { mutableStateOf(false) }
     var draftTitle by rememberSaveable(id) { mutableStateOf(record.str("title")) }
     var draftType by rememberSaveable(id) { mutableStateOf(kind.name) }
     val transcript = record.str("transcript").ifBlank { record.str("local_transcript") }
@@ -59,18 +74,126 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
     val rejectedCreate = pending.firstOrNull { it.kind in listOf("create", "duplicate") &&
         store.get("pending_error:${it.id}") in listOf("validation_error", "unsupported_null_character") }
     DisposableEffect(id) { onDispose { voice.closePlayback() } }
-    ScrollPage {
-        Meta(Capture.sourceLabel(record.str("source_type")) + " · " + displayTime(record.str("created_at")))
-        Title(record.str("title"))
-        if (kind != Kind.article) {
-            if (recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
-                Text(recordText, style = MaterialTheme.typography.bodyLarge)
+
+    fun toggleEdit() {
+        draftTitle = record.str("title")
+        draftType = kind.name
+        draftBody = recordText
+        draftNote = record.str("note")
+        edit = !edit
+    }
+
+    Column(Modifier.fillMaxSize().background(colors.paper)) {
+        // 21B: Dedicated clean header with 编辑 + ⋯ overflow menu
+        Column(Modifier.background(colors.paper).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = colors.pine) }
+                Text(
+                    kind.label,
+                    Modifier.weight(1f),
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.ink
+                )
+                TextButton(onClick = ::toggleEdit) {
+                    Text(if (edit) "取消" else "编辑", color = colors.pine, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }
+                Box {
+                    IconButton({ menuOpen = true }) {
+                        Icon(Icons.Outlined.MoreVert, "更多操作", tint = colors.pine)
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = colors.elevated,
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) },
+                            text = { Text(if (edit) "取消编辑" else "编辑正文", color = colors.ink) },
+                            onClick = { menuOpen = false; toggleEdit() }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(painterResource(R.drawable.shiye_archive), null, Modifier.size(18.dp), tint = colors.ink) },
+                            text = { Text(if (record.optBoolean("archived")) "恢复到收件箱" else "归档记录", color = colors.ink) },
+                            onClick = {
+                                menuOpen = false
+                                val archived = !record.optBoolean("archived")
+                                store.save(record.copy().put("archived", archived))
+                                sync()
+                                show(if (archived) "已归档，可从搜索找到。" else "已恢复到收件箱。")
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) },
+                            text = { Text("精选到知识库", color = colors.ink) },
+                            onClick = { menuOpen = false; go("memory:$id") }
+                        )
+                        HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = colors.rule)
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp), tint = colors.rust) },
+                            text = { Text("删除记录", color = colors.rust, fontWeight = FontWeight.Medium) },
+                            onClick = { menuOpen = false; deletePrompt = true }
+                        )
+                    }
+                }
             }
-            if (record.str("original_text").isNotBlank() && recordText != record.str("original_text")) {
+            Line()
+        }
+
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(top = 18.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            val rawTitle = record.str("title").trim()
+            val rawBody = recordText.trim()
+            val duplicatedShortText = kind != Kind.article && rawBody.isNotBlank() && (
+                rawTitle == rawBody || rawBody.startsWith(rawTitle) || rawTitle.startsWith(rawBody)
+            )
+            if (duplicatedShortText) {
+                Text(
+                    rawBody,
+                    fontSize = 18.sp,
+                    lineHeight = 29.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colors.ink
+                )
+            } else {
+                Title(record.str("title"))
+                if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
+                    Text(recordText, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
+            if (kind != Kind.article && record.str("original_text").isNotBlank() && recordText != record.str("original_text")) {
                 Meta("原始输入")
                 Text(record.str("original_text"))
             }
-        }
+
+            // Compact type badge + source & time metadata
+            val tint = kind.tint(colors)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                    Row(
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(painterResource(kind.icon), null, Modifier.size(12.dp), tint = tint)
+                        Text(kind.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint)
+                    }
+                }
+                Meta(Capture.sourceLabel(record.str("source_type")) + " · " + displayTime(record.str("created_at")))
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.7f))
         val preserved = record.str("local_original_text")
         if (record.str("input_warning").isNotBlank()) Meta(record.str("input_warning"), true)
         if (preserved.isNotBlank()) {
@@ -216,7 +339,6 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                     it.str("role") == "assistant" && it.str("skill_id") in listOf("think", "value_feasibility")
                 }.maxByOrNull { it.optLong("seq") }
                 val thinking = record.str("processing_mode") == "think" || record.str("capture_mode") == "think"
-                if (!thinking) Meta("仅保存")
                 if (thinking || latestAnalysis != null) Panel(latestAnalysis?.str("status") == "failed") {
                     Section("主动思考")
                     val answer = latestAnalysis?.str("text").orEmpty()
@@ -226,15 +348,73 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                         .ifBlank { "已保留原始想法，等待分析结果。" })
                     if (latestAnalysis != null) Secondary("查看分析与追问") { go("conversation:$id") }
                 }
-                Section("想继续聊聊吗？")
-                Meta("选择一个 Skill，只在本条记录中使用。")
-                SkillChoice("Grill Me", "每次追问一个问题，等你回答。") {
-                    startSkill(store, network, record, "grill_me"); sync(); go("conversation:$id")
+
+                // 21B: Grouped Skill Card with icons and right chevrons
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("想继续聊聊吗？", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
+                        Text("仅用于当前记录", fontSize = 11.sp, color = colors.quiet.copy(alpha = 0.78f))
+                    }
+                    Surface(
+                        color = colors.elevated,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.5.dp, colors.rule),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            SkillCardRow(
+                                iconRes = R.drawable.shiye_sparkle,
+                                iconBg = colors.moss,
+                                iconTint = colors.pine,
+                                title = "Grill Me",
+                                description = "每次追问一个关键问题，帮你理清思路"
+                            ) {
+                                startSkill(store, network, record, "grill_me"); sync(); go("conversation:$id")
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.6f))
+                            SkillCardRow(
+                                iconRes = R.drawable.shiye_idea,
+                                iconBg = colors.warm,
+                                iconTint = colors.amber,
+                                title = "价值与可行性",
+                                description = "看看谁会受益，能不能小范围先试用"
+                            ) {
+                                startSkill(store, network, record, "value_feasibility"); sync(); go("conversation:$id")
+                            }
+                        }
+                    }
                 }
-                SkillChoice("价值与可行性", "看看谁会受益，能不能小范围试用。") {
-                    startSkill(store, network, record, "value_feasibility"); sync(); go("conversation:$id")
+
+                // 21B: Balanced Primary + Secondary CTA Row
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { go("conversation:$id") },
+                        shape = RoundedCornerShape(23.dp),
+                        modifier = Modifier.weight(1f).height(46.dp)
+                    ) {
+                        Text("继续这条对话", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = { go("memory:$id") },
+                        shape = RoundedCornerShape(23.dp),
+                        border = BorderStroke(0.5.dp, colors.rule),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.elevated, contentColor = colors.pine),
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        modifier = Modifier.height(46.dp)
+                    ) {
+                        Icon(Icons.Outlined.Star, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("精选", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
-                Primary("继续这条对话…") { go("conversation:$id") }
             }
         }
         if (record.str("note").isNotBlank() && !edit) {
@@ -281,23 +461,6 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 }
             }
         }
-        Line()
-        Actions {
-            Secondary(if (record.optBoolean("archived")) "恢复到收件箱" else "归档") {
-                val archived = !record.optBoolean("archived")
-                store.save(record.copy().put("archived", archived))
-                sync()
-                show(if (archived) "已归档，可从搜索找到。" else "已恢复到收件箱。")
-            }
-            Secondary(if (edit) "取消编辑" else "编辑") {
-                draftTitle = record.str("title")
-                draftType = kind.name
-                draftBody = recordText
-                draftNote = record.str("note")
-                edit = !edit
-            }
-            Secondary("精选到知识库") { go("memory:$id") }
-            TextButton({ deletePrompt = true }, Modifier.heightIn(min = 48.dp)) { Text("删除", color = ShiyePalette.rust) }
         }
     }
     if (deletePrompt) AlertDialog(
@@ -371,12 +534,50 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
 }
 
 @Composable
-fun SkillChoice(title: String, description: String, action: () -> Unit) {
+private fun SkillCardRow(
+    iconRes: Int,
+    iconBg: androidx.compose.ui.graphics.Color,
+    iconTint: androidx.compose.ui.graphics.Color,
+    title: String,
+    description: String,
+    action: () -> Unit
+) {
+    val colors = ShiyePalette
     PressScale(Modifier.fillMaxWidth(), action = action) {
-        Column(Modifier.fillMaxWidth().animateContentSize()
-            .heightIn(min = 52.dp).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Section(title)
-            if (description.isNotBlank()) Meta(description)
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(iconBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(painterResource(iconRes), null, Modifier.size(18.dp), tint = iconTint)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+                Text(description, fontSize = 12.sp, color = colors.quiet)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet.copy(alpha = 0.7f))
+        }
+    }
+}
+
+@Composable
+fun SkillChoice(title: String, description: String, action: () -> Unit) {
+    val colors = ShiyePalette
+    PressScale(Modifier.fillMaxWidth(), action = action) {
+        Row(
+            Modifier.fillMaxWidth().animateContentSize().heightIn(min = 52.dp).padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Section(title)
+                if (description.isNotBlank()) Meta(description)
+            }
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet.copy(alpha = 0.7f))
         }
     }
     Line()

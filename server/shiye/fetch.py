@@ -1,14 +1,19 @@
 """链接抓取。只发出无凭据的 GET，固定到校验过的公网地址，限制跳转、端口、时长与体积。"""
 import ipaddress
 import json
+import os
 import re
 import socket
 import ssl
+import threading
 import time
 import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
 from urllib.parse import quote, unquote, urljoin, urlsplit
+from uuid import uuid4
 
 import httpcore
 import httpx
@@ -16,10 +21,14 @@ from lxml import html as lhtml
 
 from .config import get_settings
 from .extract import blocks_from_article, numbered, paragraphs_from_text
-from .jobs import JobError
-from .urls import source_kind
+from .jobs import JobError, Superseded
+from .urls import is_short_link, source_kind
 
 UA = "Mozilla/5.0 (compatible; ShiyeReader/1.0; personal use)"
+META_REFRESH_RE = re.compile(
+    r"""<meta[^>]+http-equiv\s*=\s*["']?refresh["']?[^>]+content\s*=\s*["'][^"']*?url\s*=\s*([^"'\s>]+)""",
+    re.I,
+)
 
 
 @dataclass
@@ -32,6 +41,16 @@ class Fetched:
     coverage: str = "full"
     note: str | None = None
     extra: dict = field(default_factory=dict)
+    final_url: str | None = None
+    resolved_kind: str | None = None
+    provider: str | None = None
+    media_images: list[str] = field(default_factory=list)
+    media_audio: str | None = None
+    media_duration_seconds: int | None = None
+    media_headers: dict[str, str] = field(default_factory=dict)
+    has_subtitles: bool = False
+    base_markdown: str | None = None
+    base_note: str | None = None
 
 
 def _allowed_private() -> set[str]:
@@ -98,9 +117,25 @@ class _PinnedBackend(httpcore.NetworkBackend):
         raise last or httpcore.ConnectError("no address")
 
 
-def _client(host: str) -> httpx.Client:
+def ensure_public_dns(url: str) -> None:
+    """在调用外部子进程前强制校验目标域名解析到的全部 IP 均为公网地址。"""
+    p = urlsplit(url)
+    host = (p.hostname or "").lower()
+    port = p.port or (443 if p.scheme.lower() == "https" else 80)
+    if f"{host}:{port}" in _allowed_private():
+        return
+    try:
+        ips = list(dict.fromkeys(a[4][0] for a in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)))
+    except socket.gaierror:
+        raise JobError("network_error", "暂时无法解析目标网站地址。", retryable=True) from None
+    if not ips or not all(_public(ip) for ip in ips):
+        raise _blocked()
+
+
+def _client(host: str, *, timeout: float | None = None) -> httpx.Client:
     s = get_settings()
-    kw = {"timeout": httpx.Timeout(s.fetch_timeout_seconds, connect=10), "trust_env": False, "follow_redirects": False,
+    t_sec = s.fetch_timeout_seconds if timeout is None else timeout
+    kw = {"timeout": httpx.Timeout(t_sec, connect=min(10.0, t_sec)), "trust_env": False, "follow_redirects": False,
           "headers": {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.6",
                                                 "Accept-Encoding": "gzip"}}
     if s.fetch_proxy and host in {h.strip().lower() for h in s.fetch_proxy_hosts.split(",")}:
@@ -116,17 +151,21 @@ def _origin(url: str) -> tuple:
     return p.scheme.lower(), (p.hostname or "").lower(), p.port or (443 if p.scheme.lower() == "https" else 80)
 
 
-def get(url: str, headers: dict | None = None) -> tuple[int, httpx.Headers, bytes, str]:
+def _get(url: str, headers: dict | None = None, *, timeout: float | None = None,
+         cancelled: threading.Event | None = None) -> tuple[int, httpx.Headers, bytes, str]:
     s = get_settings()
-    deadline = time.monotonic() + s.fetch_timeout_seconds * 2
+    t_sec = s.fetch_timeout_seconds if timeout is None else timeout
+    deadline = time.monotonic() + t_sec * 2
     origin = _origin(url)
     for _ in range(6):
+        if cancelled is not None and cancelled.is_set():
+            raise Superseded
         check_url(url)
         host = (urlsplit(url).hostname or "").lower()
-        # 跳转到其他来源时不带附加请求头（可能含 GitHub 令牌），换端口或降级到 http 也算
+        # 跳转到其他来源时不带附加请求头（可能含 GitHub 或 TikHub 令牌），换端口或降级到 http 也算
         h = headers if _origin(url) == origin else None
         try:
-            with _client(host) as c, c.stream("GET", url, headers=h) as r:
+            with _client(host, timeout=t_sec) as c, c.stream("GET", url, headers=h) as r:
                 if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
                     url = urljoin(url, r.headers["location"])
                     continue
@@ -135,6 +174,8 @@ def get(url: str, headers: dict | None = None) -> tuple[int, httpx.Headers, byte
                     raise JobError("unsupported_content", "网站返回了不支持的压缩格式。可以补充正文。")
                 gz, buf = zlib.decompressobj(31) if enc.endswith("gzip") else None, bytearray()
                 for part in r.iter_raw(65536):
+                    if cancelled is not None and cancelled.is_set():
+                        raise Superseded
                     # 限量解压，压缩炸弹在展开前就会停下
                     buf += gz.decompress(part, s.fetch_max_bytes + 1 - len(buf)) if gz else part
                     if len(buf) > s.fetch_max_bytes:
@@ -149,6 +190,194 @@ def get(url: str, headers: dict | None = None) -> tuple[int, httpx.Headers, byte
         except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error):
             raise JobError("network_error", "暂时连接不上这个网站。", retryable=True) from None
     raise JobError("network_error", "页面跳转次数过多。")
+
+
+def get(url: str, headers: dict | None = None) -> tuple[int, httpx.Headers, bytes, str]:
+    return _get(url, headers)
+
+
+_default_get = get
+
+
+def get_with_options(url: str, headers: dict | None = None, *, timeout: float | None = None,
+                     cancelled: threading.Event | None = None) -> tuple[int, httpx.Headers, bytes, str]:
+    if cancelled is not None and cancelled.is_set():
+        raise Superseded
+    if get is not _default_get:
+        return get(url, headers)
+    return _get(url, headers, timeout=timeout, cancelled=cancelled)
+
+
+def post_json(url: str, payload: dict, headers: dict | None = None, *, timeout: float | None = None,
+              cancelled: threading.Event | None = None) -> tuple[int, httpx.Headers, bytes, str]:
+    """安全发出受限 JSON POST（用于聚合 API 的 POST 端点），同样执行公网 IP 校验、限体积与超时。"""
+    if cancelled is not None and cancelled.is_set():
+        raise Superseded
+    s = get_settings()
+    t_sec = s.fetch_timeout_seconds if timeout is None else timeout
+    deadline = time.monotonic() + t_sec * 2
+    check_url(url)
+    host = (urlsplit(url).hostname or "").lower()
+    req_headers = {"Content-Type": "application/json", **(headers or {})}
+    try:
+        with _client(host, timeout=t_sec) as c, c.stream("POST", url, headers=req_headers, json=payload) as r:
+            enc = r.headers.get("content-encoding", "").strip().lower()
+            if enc not in ("", "identity", "gzip", "x-gzip"):
+                raise JobError("unsupported_content", "网站返回了不支持的压缩格式。可以补充正文。")
+            gz, buf = zlib.decompressobj(31) if enc.endswith("gzip") else None, bytearray()
+            for part in r.iter_raw(65536):
+                if cancelled is not None and cancelled.is_set():
+                    raise Superseded
+                buf += gz.decompress(part, s.fetch_max_bytes + 1 - len(buf)) if gz else part
+                if len(buf) > s.fetch_max_bytes:
+                    raise JobError("unsupported_content", "页面过大，未抓取。可以补充正文。")
+                if time.monotonic() > deadline:
+                    raise JobError("timeout", "页面响应超时。", retryable=True)
+            if gz and buf and not gz.eof:
+                raise JobError("network_error", "页面内容传输不完整。", retryable=True)
+            return r.status_code, r.headers, bytes(buf), url
+    except httpx.TimeoutException:
+        raise JobError("timeout", "页面响应超时。", retryable=True) from None
+    except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error):
+        raise JobError("network_error", "暂时连接不上这个网站。", retryable=True) from None
+
+
+_SENSITIVE_HEADERS = {"authorization", "cookie", "proxy-authorization", "x-api-key"}
+_HLS_MIMES = {"application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl", "application/dash+xml"}
+
+
+def _detect_image_mime(head: bytes) -> str | None:
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if head.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def download_to_path(url: str, dst: Path, *, headers: dict[str, str] | None = None, max_bytes: int,
+                     timeout: float | None = None, kind: Literal["image", "audio"] = "image",
+                     cancelled: threading.Event | None = None) -> tuple[str, int]:
+    """安全流式下载社媒媒体到本地临时路径。每跳校验公网 IP、限体积、校验格式，fsync 后原子重命名。"""
+    s = get_settings()
+    t_sec = s.social_timeout_seconds if timeout is None else timeout
+    deadline = time.monotonic() + max(t_sec * 2, 60.0)
+    origin = _origin(url)
+    cur = url
+    for _ in range(6):
+        if cancelled is not None and cancelled.is_set():
+            raise Superseded
+        check_url(cur)
+        host = (urlsplit(cur).hostname or "").lower()
+        if headers:
+            if _origin(cur) == origin:
+                req_headers = dict(headers)
+            else:
+                req_headers = {k: v for k, v in headers.items() if k.lower() not in _SENSITIVE_HEADERS}
+        else:
+            req_headers = None
+
+        tmp = dst.parent / f".{dst.name}.{uuid4().hex}.tmp"
+        try:
+            with _client(host, timeout=t_sec) as c, c.stream("GET", cur, headers=req_headers) as r:
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                    cur = urljoin(cur, r.headers["location"])
+                    continue
+                if r.status_code >= 400:
+                    raise JobError("media_download_failed", "社媒媒体下载失败。", retryable=r.status_code >= 500 or r.status_code == 429)
+                cl = r.headers.get("content-length", "").strip()
+                if cl.isdigit() and int(cl) > max_bytes:
+                    raise JobError("media_too_large", "社媒媒体超过大小上限，已跳过。")
+                raw_ctype = r.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                if kind == "audio" and (raw_ctype in _HLS_MIMES or raw_ctype.startswith("text/")):
+                    raise JobError("media_download_failed", "暂不支持直接转写流媒体清单或非音视频链接。")
+
+                dst.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                total = 0
+                head = bytearray()
+                with open(tmp, "wb") as fh:
+                    for part in r.iter_bytes(65536):
+                        if cancelled is not None and cancelled.is_set():
+                            raise Superseded
+                        if not part:
+                            continue
+                        total += len(part)
+                        if total > max_bytes:
+                            raise JobError("media_too_large", "社媒媒体超过大小上限，已跳过。")
+                        if time.monotonic() > deadline:
+                            raise JobError("media_download_failed", "社媒媒体下载超时。", retryable=True)
+                        if len(head) < 64:
+                            head += part[:64 - len(head)]
+                        fh.write(part)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+
+                if kind == "image":
+                    detected = _detect_image_mime(bytes(head))
+                    if not detected:
+                        raise JobError("media_download_failed", "图片内容格式不受支持或无效。")
+                    mime = detected
+                else:
+                    h_low = bytes(head).lstrip().lower()
+                    if total < 256 or h_low.startswith((b"#extm3u", b"<!doctype", b"<html", b"<?xml")):
+                        raise JobError("media_download_failed", "音视频内容无效或为流媒体清单。")
+                    mime = raw_ctype or "application/octet-stream"
+
+                os.replace(tmp, dst)
+                return mime, total
+        except (JobError, Superseded):
+            tmp.unlink(missing_ok=True)
+            raise
+        except httpx.TimeoutException:
+            tmp.unlink(missing_ok=True)
+            raise JobError("media_download_failed", "社媒媒体下载超时。", retryable=True) from None
+        except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, OSError):
+            tmp.unlink(missing_ok=True)
+            raise JobError("media_download_failed", "社媒媒体下载失败。", retryable=True) from None
+    raise JobError("media_download_failed", "社媒媒体跳转次数过多。")
+
+
+def expand_url(url: str, *, max_hops: int = 8, cancelled: threading.Event | None = None) -> str:
+    """安全展开社媒短链。每跳校验公网 IP，仅追踪重定向或在短链页读取极小范围 meta refresh。"""
+    s = get_settings()
+    cur = url
+    for _ in range(max_hops):
+        if cancelled is not None and cancelled.is_set():
+            raise Superseded
+        check_url(cur)
+        host = (urlsplit(cur).hostname or "").lower()
+        try:
+            with _client(host, timeout=min(s.fetch_timeout_seconds, 15.0)) as c:
+                r = c.head(cur)
+                if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
+                    cur = urljoin(cur, r.headers["location"])
+                    continue
+                if r.status_code in (400, 403, 405, 501) or (r.status_code == 200 and is_short_link(cur)):
+                    with c.stream("GET", cur) as gr:
+                        if gr.status_code in (301, 302, 303, 307, 308) and gr.headers.get("location"):
+                            cur = urljoin(cur, gr.headers["location"])
+                            continue
+                        if gr.status_code == 200 and is_short_link(cur):
+                            buf = bytearray()
+                            for part in gr.iter_bytes(8192):
+                                buf += part
+                                if len(buf) >= 32768:
+                                    break
+                            m = META_REFRESH_RE.search(buf.decode("utf-8", "replace"))
+                            if m:
+                                target = urljoin(cur, m.group(1).strip().strip("'\""))
+                                if target != cur:
+                                    cur = target
+                                    continue
+                return cur
+        except httpx.TimeoutException:
+            raise JobError("timeout", "短链展开超时。", retryable=True) from None
+        except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError):
+            raise JobError("network_error", "暂时无法展开这个短链。", retryable=True) from None
+    raise JobError("network_error", "短链跳转次数过多。")
 
 
 def _status(code: int, headers: httpx.Headers) -> None:
@@ -167,8 +396,92 @@ def _status(code: int, headers: httpx.Headers) -> None:
     raise JobError("forbidden", "来源拒绝访问，暂时读不到正文。可以补充正文。")
 
 
-def fetch(url: str) -> Fetched:
-    return {"wechat": _wechat, "x": _x, "github": _github, "web": _web}[source_kind(url)](url)
+def _wechat_with_fallback(url: str, *, job_id=None, item_id=None, cancelled=None) -> Fetched:
+    from . import social
+
+    try:
+        return _wechat(url)
+    except JobError as e:
+        if e.code in ("verification_required", "empty_content", "forbidden", "rate_limited") and social.provider_available():
+            return social.fetch_via_provider("wechat", url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+        raise
+
+
+def _x_with_fallback(url: str, *, job_id=None, item_id=None, cancelled=None) -> Fetched:
+    from . import social
+
+    s = get_settings()
+    if s.social_fxtwitter_enabled:
+        try:
+            return social.fetch_x_fxtwitter(url, job_id=job_id, item_id=item_id, cancelled=cancelled).to_fetched(final_url=url)
+        except JobError as e:
+            if e.code == "unsupported_content":
+                raise
+            # FxTwitter 不可用、格式异常、受限时先退回 oEmbed，再按需降级 TikHub
+            fx_err = e
+    else:
+        fx_err = None
+
+    oembed_res: Fetched | None = None
+    oembed_err: JobError | None = None
+    try:
+        oembed_res = _x(url)
+        if oembed_res.coverage == "full":
+            return oembed_res
+    except JobError as e:
+        oembed_err = e
+
+    if social.provider_available():
+        try:
+            return social.fetch_via_provider("x", url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+        except JobError:
+            if oembed_res is not None:
+                return oembed_res
+            raise
+
+    if oembed_res is not None:
+        return oembed_res
+    raise oembed_err or fx_err or JobError("empty_content", "没有取得帖文正文。可以补充正文。")
+
+
+def fetch(url: str, *, job_id=None, item_id=None, cancelled: threading.Event | None = None) -> Fetched:
+    from . import social
+
+    if cancelled is not None and cancelled.is_set():
+        raise Superseded
+    final_url = expand_url(url, cancelled=cancelled) if is_short_link(url) else url
+    kind = source_kind(final_url)
+    if kind == "wechat":
+        res = _wechat_with_fallback(final_url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+    elif kind == "x":
+        res = _x_with_fallback(final_url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+    elif kind == "github":
+        res = _github(final_url)
+    elif kind == "bilibili":
+        res = social.fetch_bilibili(final_url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+    elif kind == "xiaohongshu":
+        res = social.fetch_xiaohongshu(final_url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+    elif kind == "douyin":
+        res = social.fetch_douyin(final_url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+    else:
+        res = _web(final_url)
+    if res.final_url is None:
+        res.final_url = final_url
+    if res.resolved_kind is None:
+        res.resolved_kind = kind
+    return res
+
+
+_default_fetch = fetch
+
+
+def fetch_for_job(url: str, *, job_id=None, item_id=None, cancelled: threading.Event | None = None) -> Fetched:
+    if fetch is not _default_fetch:
+        try:
+            return fetch(url, job_id=job_id, item_id=item_id, cancelled=cancelled)
+        except TypeError:
+            return fetch(url)
+    return _default_fetch(url, job_id=job_id, item_id=item_id, cancelled=cancelled)
 
 
 # ---------- 来源 ----------

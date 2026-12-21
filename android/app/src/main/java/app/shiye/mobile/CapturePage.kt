@@ -293,7 +293,7 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
 }
 
 @Composable
-fun SyncPage(store: Store, network: Network, queue: List<Pending>, conflicts: Set<String>, paired: Boolean, show: (String) -> Unit,
+fun SyncPage(store: Store, network: Network, updater: UpdateController, queue: List<Pending>, conflicts: Set<String>, paired: Boolean, show: (String) -> Unit,
              go: (String) -> Unit, sync: () -> Unit) {
     val scope = rememberCoroutineScope()
     val revision by store.changes.collectAsState()
@@ -304,8 +304,13 @@ fun SyncPage(store: Store, network: Network, queue: List<Pending>, conflicts: Se
     val grouped = queue.groupBy { it.target }
     val configuredBase = remember(revision) { network.configuredBase() }
     val needsRecovery = remember(revision, paired) { paired && network.needsServerRecovery }
+    val queueHeadline = when {
+        queue.isEmpty() -> "同步与缓存"
+        queue.size != grouped.size -> "还有 ${grouped.size} 条记录 · ${queue.size} 项操作待传"
+        else -> "还有 ${grouped.size} 条记录待传"
+    }
     ScrollPage {
-        Title(if (queue.isEmpty()) "同步与缓存" else "还有 ${grouped.size} 条记录或操作待传")
+        Title(queueHeadline)
         val last = remember(revision) { store.get("last_sync") }
         val syncError = remember(revision) { store.get("sync_error") }
         Panel(needsRecovery || syncError.isNotBlank()) {
@@ -351,6 +356,24 @@ fun SyncPage(store: Store, network: Network, queue: List<Pending>, conflicts: Se
                 Meta(message ?: "等待同步", message != null)
             } else {
                 ItemRow(record, recordSync(record, operations, id in conflicts)) { go("detail:$id") }
+                if (operations.isNotEmpty()) {
+                    val labels = operations.map { op ->
+                        when (op.kind) {
+                            "capture" -> "新增记录"
+                            "message" -> "发送追问"
+                            "message_retry" -> "重试回复"
+                            "skill" -> "启用 Skill"
+                            "skill_exit" -> "退出 Skill"
+                            "reminder" -> "提醒变更"
+                            "manual" -> "补充正文"
+                            "memory" -> "精选同步"
+                            "patch" -> "修改记录"
+                            "delete" -> "删除记录"
+                            else -> "待传操作"
+                        }
+                    }.distinct().joinToString(" · ")
+                    Meta("待传操作（${operations.size} 项）：$labels")
+                }
                 if (message != null) Meta(message, true)
                 if (operations.any { it.kind == "reminder" }) Meta("改期未同步，其他设备上的旧提醒仍可能响起。", true)
             }
@@ -360,7 +383,8 @@ fun SyncPage(store: Store, network: Network, queue: List<Pending>, conflicts: Se
             Section(if (needsRecovery) "恢复服务器连接" else "配对设备")
             if (needsRecovery) Reveal(busy) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (needsRecovery) Meta("设备令牌仍在，但启动后未能恢复服务器地址或配对信息。填入原服务器地址可先尝试恢复，也可使用新配对码重新配对，本机记录和待传队列均会保留。")
-            Field(base, { base = it }, "服务器地址")
+            else Meta("填写拾页服务器地址（如 https://example.com，不含 /v1），并在服务端运行 shiye pair-code 获取一次性配对码。")
+            Field(base, { base = it }, "服务器地址（HTTPS）")
             Field(code, { code = it }, if (needsRecovery) "一次性配对码（重新配对时填写）" else "一次性配对码", secret = true)
             Reveal(error.isNotBlank()) { Meta(error, true) }
             if (needsRecovery) {
@@ -434,6 +458,50 @@ fun SyncPage(store: Store, network: Network, queue: List<Pending>, conflicts: Se
                         }
                     }
                 }
+            }
+        }
+        Line()
+        Section("应用更新")
+        val autoCheck = remember(revision) { AppUpdater.autoCheckEnabled(store) }
+        val lastUpdateCheck = remember(revision) { store.get("update_last_check_at") }
+        val updateState = updater.state
+        Panel(updateState is UpdateState.Error) {
+            Text("当前版本 · v${updater.currentVersionName} (${updater.currentVersionCode})", style = MaterialTheme.typography.bodyMedium)
+            Meta(when (updateState) {
+                is UpdateState.Checking -> "正在检查新版本…"
+                is UpdateState.Available -> "发现新版本 v${updateState.manifest.versionName}（${formatByteSize(updateState.manifest.byteSize)}）"
+                is UpdateState.Downloading -> {
+                    val total = updateState.total.coerceAtLeast(1L)
+                    val pct = ((updateState.downloaded * 100L) / total).coerceIn(0L, 100L)
+                    "正在下载 v${updateState.manifest.versionName}（$pct%）…"
+                }
+                is UpdateState.PermissionRequired -> "v${updateState.manifest.versionName} 已下载，等待开启安装权限。"
+                is UpdateState.ReadyToInstall -> "v${updateState.manifest.versionName} 已准备就绪，可立即安装。"
+                is UpdateState.UpToDate -> "已是最新版本（最新 v${updateState.manifest.versionName}）。"
+                is UpdateState.Error -> updateState.message
+                is UpdateState.Idle -> if (lastUpdateCheck.isNotBlank()) "上次检查 · ${displayTime(lastUpdateCheck)}" else "将自动检查拾页新版本。"
+            }, updateState is UpdateState.Error)
+        }
+        Actions {
+            when (updateState) {
+                is UpdateState.Available -> Secondary("更新到 v${updateState.manifest.versionName}") {
+                    updater.openDialog()
+                }
+                is UpdateState.PermissionRequired -> Secondary("继续安装 v${updateState.manifest.versionName}") {
+                    updater.openDialog()
+                }
+                is UpdateState.ReadyToInstall -> Secondary("安装 v${updateState.manifest.versionName}") {
+                    updater.triggerInstall(updateState.manifest, updateState.apkFile)
+                }
+                else -> Secondary(
+                    if (updateState is UpdateState.Checking) "正在检查…" else "检查更新",
+                    enabled = updateState !is UpdateState.Checking && updateState !is UpdateState.Downloading
+                ) {
+                    updater.check(manual = true)
+                }
+            }
+            Secondary(if (autoCheck) "已开启自动检查" else "已关闭自动检查") {
+                store.set("auto_update_check", if (autoCheck) "false" else "true")
             }
         }
         Line()

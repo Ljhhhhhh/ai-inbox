@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
@@ -69,6 +70,9 @@ data class ShiyeColors(
     val quiet: Color,
     val moss: Color,
     val composerBar: Color,
+    val composerSurface: Color,
+    val composerChip: Color,
+    val composerBorder: Color,
     val elevated: Color,
     val rule: Color,
     val warm: Color,
@@ -88,6 +92,9 @@ val LightShiyeColors = ShiyeColors(
     quiet = Color(0xFF52665E),
     moss = Color(0xFFE3EEE6),
     composerBar = Color(0xFFEFF4F0),
+    composerSurface = Color(0xFFFFFFFF),
+    composerChip = Color(0xFFEFF3EE),
+    composerBorder = Color(0xFFD1DBD2),
     elevated = Color(0xFFFFFFFF),
     rule = Color(0xFFD1DBD2),
     warm = Color(0xFFF7EDE3),
@@ -105,6 +112,9 @@ val DarkShiyeColors = ShiyeColors(
     quiet = Color(0xFF94A8A0),
     moss = Color(0xFF1B2824),
     composerBar = Color(0xFF17221E),
+    composerSurface = Color(0xFF1D2A26),
+    composerChip = Color(0xFF283933),
+    composerBorder = Color(0xFF2F433C),
     elevated = Color(0xFF21302B),
     rule = Color(0xFF2A3B35),
     warm = Color(0xFF33201A),
@@ -178,11 +188,11 @@ fun ShiyeTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable 
         MaterialTheme(
             colorScheme = scheme,
             typography = Typography(
-                bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
-                bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 23.sp),
-                bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 20.sp),
-                titleMedium = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 24.sp),
-                labelLarge = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 25.sp),
+                bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 15.sp, lineHeight = 23.sp),
+                bodySmall = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 13.sp, lineHeight = 19.sp),
+                titleMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 15.sp, fontWeight = FontWeight.Medium, lineHeight = 22.sp),
+                labelLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             ),
             content = content
         )
@@ -334,11 +344,13 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var returning by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("") }
+    var searchPrefill by rememberSaveable { mutableStateOf("") }
     var banner by rememberSaveable { mutableStateOf("") }
     val inboxListState = rememberLazyListState()
     val archiveListState = rememberLazyListState()
     val notice = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
+    val updateScope = rememberCoroutineScope()
     var recentId by remember { mutableStateOf("") }
     val go: (String) -> Unit = { next ->
         if (route != next) {
@@ -359,6 +371,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         stack = stack.dropLast(1)
     }
     val show: (String) -> Unit = { banner = it }
+    val updater = remember(context, store) { UpdateController(context, store, updateScope, show) }
     val sync: () -> Unit = { SyncWorker.enqueue(context) }
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
@@ -386,6 +399,12 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         if (banner.isNotBlank()) {
             notice.showSnackbar(banner)
             banner = ""
+        }
+    }
+    LaunchedEffect(foreground) {
+        if (foreground) {
+            updater.onForegroundResumed()
+            updater.check(manual = false)
         }
     }
     LaunchedEffect(foreground, paired) {
@@ -422,19 +441,25 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         "memory" -> "精选知识"
         else -> "拾页"
     }
-    val voiceHold = remember { VoiceHoldState() }
+    val customTopBar = head in listOf("detail", "conversation")
     Box(Modifier.fillMaxSize()) {
-    Scaffold(containerColor = ShiyePalette.paper, snackbarHost = { SnackbarHost(notice) },
+    Scaffold(containerColor = ShiyePalette.paper,
         topBar = {
-            Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) {
-                Header(label, route, basePage, back, go)
+            if (!customTopBar) {
+                Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) {
+                    Header(label, route, basePage, back, go)
+                }
             }
-        },
-        bottomBar = {
-            if (route == "inbox") HomeComposer(quick, store, voice, voiceHold, show) { go("voice") }
         }
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+        val topPad = padding.calculateTopPadding()
+        val bottomPad = padding.calculateBottomPadding()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = topPad)
+                .then(if (route == "inbox" || head == "conversation") Modifier else Modifier.padding(bottom = bottomPad).consumeWindowInsets(padding).imePadding())
+        ) {
             AnimatedContent(
                 targetState = pageLayer(route),
                 transitionSpec = { pageTransition(pageMotion(initialState, targetState, returning)) },
@@ -449,9 +474,17 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                     when (targetHead) {
                         "inbox", "archive" -> {
                             val active = records.filter { it.optBoolean("archived") == (targetHead == "archive") && it.str("deleted_at").isBlank() }
-                            LazyColumn(state = if (targetHead == "archive") archiveListState else inboxListState,
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyColumn(
+                                state = if (targetHead == "archive") archiveListState else inboxListState,
+                                contentPadding = PaddingValues(
+                                    start = 24.dp,
+                                    end = 24.dp,
+                                    top = 12.dp,
+                                    bottom = if (targetHead == "inbox") bottomPad + 148.dp else 16.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxSize().then(if (targetHead == "inbox") Modifier.imePadding() else Modifier)
+                            ) {
                                 if (targetHead == "inbox") {
                                     item {
                                         FilterStrip(filter, active.size) { filter = it }
@@ -461,15 +494,29 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                             listOf("unscheduled", "proposed") }
                                         val due = active.count { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= System.currentTimeMillis() }
                                         val reviewCount = remember(revision) { cached(store, "review").objects("cards").count { it.str("kind") == "relation" } }
+                                        val totalReview = due + undated + reviewCount
                                         PressScale(Modifier.fillMaxWidth(), action = { go("review") }) {
-                                            Surface(color = ShiyePalette.moss, shape = shape, modifier = Modifier.fillMaxWidth()) {
-                                                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(androidx.compose.ui.res.painterResource(R.drawable.shiye_review), null, tint = ShiyePalette.pine)
-                                                    Spacer(Modifier.width(12.dp))
-                                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                                        Section(if (due > 0) "有 $due 件待办到期" else "今日回顾")
-                                                        Meta(if (undated + reviewCount > 0) "$undated 条无日期或待确认事项 · $reviewCount 个关联发现" else "查看待处理的事项和关联")
+                                            Surface(color = ShiyePalette.moss, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        Icon(androidx.compose.ui.res.painterResource(R.drawable.shiye_review), null, Modifier.size(18.dp),
+                                                            tint = if (due > 0) ShiyePalette.rust else ShiyePalette.pine)
+                                                        Text(
+                                                            if (due > 0) "有 $due 件待办到期" else "今日回顾",
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            color = if (due > 0) ShiyePalette.rust else ShiyePalette.pine
+                                                        )
+                                                        Text(
+                                                            if (totalReview > 0) "· $totalReview 项待看" else "· 查看待办与关联",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = ShiyePalette.quiet
+                                                        )
                                                     }
+                                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ShiyePalette.quiet)
                                                 }
                                             }
                                         }
@@ -504,27 +551,55 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                             if (route == targetRoute) go("detail:$newId")
                         }
                         "review" -> ReviewPage(store, network, records, show, go, sync)
-                        "search" -> SearchPage(store, network, records, revision, show, go, sync)
-                        "sync" -> SyncPage(store, network, queue, conflicts, paired, show, go, sync)
+                        "search" -> SearchPage(store, network, records, revision, show, go, sync, searchPrefill) { searchPrefill = "" }
+                        "sync" -> SyncPage(store, network, updater, queue, conflicts, paired, show, go, sync)
                         "settings" -> NotificationPage(records, sync)
-                        "detail" -> if (targetRecord != null) DetailPage(store, network, voice, targetRecord, queue, revision, show, go, sync)
-                            else ScrollPage { Meta("这条记录已删除，或尚未同步到本机。") }
+                        "detail" -> if (targetRecord != null) DetailPage(store, network, voice, targetRecord, queue, revision, show, go, back, sync)
+                            else Column(Modifier.fillMaxSize()) {
+                                Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) { Header(label, route, false, back, go) }
+                                ScrollPage { Meta("这条记录已删除，或尚未同步到本机。") }
+                            }
                         "snapshot" -> if (targetRecord != null) SnapshotPage(store, network, targetRecord, targetRoute.substringAfter('/', ""), show)
-                        "conversation" -> if (targetRecord != null) ConversationPage(store, network, targetRecord, queue, revision, show, go, sync)
+                        "conversation" -> if (targetRecord != null) ConversationPage(store, network, targetRecord, queue, revision, show, go, back, sync)
+                            else Column(Modifier.fillMaxSize()) {
+                                Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) { Header(label, route, false, back, go) }
+                                ScrollPage { Meta("这条记录已删除，或尚未同步到本机。") }
+                            }
                         "manual" -> if (targetRecord != null) ManualPage(store, targetRecord, show) { sync(); back() }
                         "memory" -> MemoryPage(store, network, targetRecord, targetId, targetRoute.substringAfter('/', ""), revision, show, sync, back)
                     }
                 }
             }
+
+            if (route == "inbox") {
+                HomeComposer(
+                    model = quick,
+                    store = store,
+                    show = show,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) { query ->
+                    searchPrefill = query
+                    go("search")
+                }
+            }
+
+            SnackbarHost(
+                hostState = notice,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(bottom = if (route == "inbox") 116.dp else if (head == "conversation") 86.dp else 16.dp)
+            )
         }
     }
-    VoiceHoldOverlay(voiceHold)
+    UpdateDialog(updater)
     }
 }
 
 @Composable
 fun FilterStrip(selected: String, total: Int, change: (String) -> Unit) =
-    FilterTabs(listOf("" to "全部 $total", "article" to "阅读", "idea" to "想法", "task" to "待办"),
+    FilterTabs(listOf("" to "全部 $total", "article" to "阅读", "idea" to "想法", "task" to "待办", "note" to "笔记"),
         selected, select = change)
 
 fun cached(store: Store, key: String): JSONObject =

@@ -2,4 +2,5 @@
 .tooling/
 .kotlin/
 local.properties
+signing.properties
 **/build/

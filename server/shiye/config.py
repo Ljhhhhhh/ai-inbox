@@ -66,10 +66,28 @@ class Settings(BaseSettings):
     fetch_timeout_seconds: float = 20
     fetch_max_bytes: int = 8 * 1024 * 1024
     fetch_proxy: str = ""  # 只对 fetch_proxy_hosts 中的主机使用，其余仍直连并校验 IP
-    fetch_proxy_hosts: str = "publish.x.com,publish.twitter.com,api.github.com"
+    fetch_proxy_hosts: str = "publish.x.com,publish.twitter.com,api.github.com,api.fxtwitter.com"
     fetch_allow_private_hosts: str = ""  # 逗号分隔的 host:port，仅用于本地测试夹具
     github_api_base: str = "https://api.github.com"
     github_token: SecretStr | None = None
+
+    # 社媒解析（免费直连优先 + TikHub 统一兜底）
+    social_fxtwitter_enabled: bool = True
+    social_fxtwitter_base_url: str = "https://api.fxtwitter.com"
+    social_ytdlp_enabled: bool = True
+    social_ytdlp_bin: str = "yt-dlp"
+    social_provider: str = "none"  # none / tikhub
+    tikhub_api_key: SecretStr | None = None
+    tikhub_base_url: str = "https://api.tikhub.io"
+    social_timeout_seconds: float = 25
+    social_max_calls_per_day: int = 100
+    social_cache_ttl_hours: int = 24
+    social_fetch_media: bool = True
+    social_max_images: int = 10
+    social_max_image_bytes: int = 10 * 1024 * 1024
+    social_max_audio_bytes: int = 100 * 1024 * 1024
+    social_max_audio_seconds: int = 1200
+    social_media_concurrency: int = 2
 
     # 知识库
     obsidian_vault: Path | None = None

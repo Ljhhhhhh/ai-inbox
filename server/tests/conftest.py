@@ -78,7 +78,7 @@ def http():
 def clean(http):
     from shiye import api, db
     with db.write() as c:
-        c.execute("TRUNCATE items, devices, pairing_codes, questions, review_cards, knowledge_drafts, jobs, ai_usage, worker_heartbeat CASCADE")
+        c.execute("TRUNCATE items, devices, pairing_codes, questions, review_cards, knowledge_drafts, jobs, ai_usage, worker_heartbeat, social_fetch_cache, external_fetch_quota, external_fetch_usage CASCADE")
         c.execute("DELETE FROM changes WHERE entity_type <> 'settings'")
         c.execute("UPDATE settings SET version = 1, ai_enabled = true, review_enabled = true, review_max_cards = 3, personal_context = ''")
     api._attempts.clear()

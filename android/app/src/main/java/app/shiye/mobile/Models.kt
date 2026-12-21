@@ -48,8 +48,11 @@ object Capture {
         val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
         return when {
             host == "mp.weixin.qq.com" -> "wechat"
-            host in listOf("twitter.com", "www.twitter.com", "mobile.twitter.com", "x.com", "www.x.com") -> "x"
+            host in listOf("twitter.com", "www.twitter.com", "mobile.twitter.com", "x.com", "www.x.com", "mobile.x.com", "t.co", "fxtwitter.com", "vxtwitter.com") -> "x"
             host in listOf("github.com", "www.github.com") -> "github"
+            host in listOf("xiaohongshu.com", "www.xiaohongshu.com", "xhslink.com", "xhslink.cn", "rednote.com", "www.rednote.com") -> "xiaohongshu"
+            host in listOf("douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com", "v.douyin.com") -> "douyin"
+            host in listOf("bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv") -> "bilibili"
             else -> "web"
         }
     }
@@ -58,6 +61,9 @@ object Capture {
         "wechat" -> "公众号"
         "x" -> "X"
         "github" -> "GitHub"
+        "xiaohongshu" -> "小红书"
+        "douyin" -> "抖音"
+        "bilibili" -> "B站"
         "web" -> "网页"
         "voice", "audio" -> "语音"
         "image" -> "图片"

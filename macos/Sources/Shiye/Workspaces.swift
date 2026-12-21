@@ -115,10 +115,10 @@ struct SearchView: View {
                     VStack(alignment: .leading, spacing: 23) {
                         HStack {
                             Image(systemName: "magnifyingglass").foregroundStyle(Palette.green)
-                            TextField("搜索记录，或提一个问题…", text: $query)
-                                .textFieldStyle(.plain).focused($focused).onSubmit { search(answer: true) }
+                            TextField("搜索记录，或点「问资料库」提问…", text: $query)
+                                .textFieldStyle(.plain).focused($focused).onSubmit { search(answer: false) }
                                 .accessibilityIdentifier("search-query")
-                            ActionButton(title: "提问", icon: "arrow.right", face: .quiet) { search(answer: true) }
+                            ActionButton(title: "搜索", icon: "arrow.right", face: .quiet) { search(answer: false) }
                                 .labelStyle(.iconOnly).disabled(blank || store.asking)
                         }
                         .padding(11).background(Palette.parchment, in: RoundedRectangle(cornerRadius: 12))
@@ -127,7 +127,8 @@ struct SearchView: View {
                                 .pointer().disabled(store.asking)
                         }
                         HStack {
-                            ActionButton(title: "查找记录", face: .line) { search(answer: false) }.disabled(blank || store.asking)
+                            ActionButton(title: "搜索记录", face: .line) { search(answer: false) }.disabled(blank || store.asking)
+                            ActionButton(title: "问资料库", face: .solid) { search(answer: true) }.disabled(blank || store.asking)
                             if store.api != nil {
                                 ActionButton(title: "查找知识库", face: .line) {
                                     Task { await store.retrieve(query, answer: false, externalKnowledge: true) }
@@ -151,7 +152,24 @@ struct SearchView: View {
                                 Text(point).lineSpacing(4).textSelection(.enabled)
                             }
                             Rectangle().fill(Palette.line).frame(height: 1)
-                            Text(answer.scope ?? "找到 \(evidence.count) 个片段。").font(Palette.sans(13)).foregroundStyle(Palette.muted)
+                            HStack {
+                                Text(answer.scope ?? "找到 \(evidence.count) 个片段。").font(Palette.sans(13)).foregroundStyle(Palette.muted)
+                                Spacer()
+                                if store.api == nil {
+                                    ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                                }
+                            }
+                            if store.api == nil && !evidence.isEmpty {
+                                ForEach(evidence) { citation in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Text(citation.source + " · " + citation.title).font(Palette.title(17))
+                                        Text(citation.quote).font(Palette.sans(13.5)).foregroundStyle(Palette.muted).lineSpacing(5)
+                                    }
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 10))
+                                }
+                            }
                             ActionButton(title: "精选到知识库", face: .solid) {
                                 let text = answer.questionId == nil ? evidence.map(\.quote).joined(separator: "\n\n") : answer.text
                                 store.stageExcerpt(text: text, citations: evidence, questionId: answer.questionId)
@@ -170,8 +188,22 @@ struct SearchView: View {
                                 Text(reason).foregroundStyle(Palette.muted)
                             }
                         } else if !store.searchQuery.isEmpty && !store.asking {
-                            Text(evidence.isEmpty ? "没有找到匹配的记录。" : "找到 \(evidence.count) 个匹配片段。")
+                            Text(evidence.isEmpty ? "没有找到匹配的记录。" : "找到 \(evidence.count) 个本机匹配片段。")
                                 .font(Palette.title(23))
+                            ForEach(evidence) { citation in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(citation.source).font(Palette.sans(11.5)).foregroundStyle(Palette.muted)
+                                    Text(citation.title).font(Palette.title(18))
+                                    Text(citation.quote).font(Palette.sans(13.5)).lineSpacing(5).textSelection(.enabled)
+                                    ActionButton(title: "打开记录", icon: "arrow.right", face: .quiet) {
+                                        let tab: Store.DetailTab = citation.paragraphId?.hasPrefix("message-") == true ? .discussion : citation.paragraphId == nil ? .reading : .snapshot
+                                        store.open(citation.entryId, tab: tab, anchor: citation.paragraphId)
+                                    }
+                                }
+                                .padding(14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 10))
+                            }
                         }
                     }.padding(28).frame(maxWidth: 620, alignment: .leading).frame(maxWidth: .infinity)
                 }
@@ -245,6 +277,20 @@ struct ExcerptView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("精选知识").font(Palette.title(29)).foregroundStyle(Palette.green)
+            if store.api == nil {
+                HStack(spacing: 10) {
+                    Text("当前仅本机模式：配对服务器后才可预览目标差异并写入外部知识库。")
+                        .font(Palette.sans(12.5))
+                        .foregroundStyle(Palette.orange)
+                    Spacer()
+                    ActionButton(title: "去配对", face: .line) {
+                        dismiss()
+                        store.navigate(.settings)
+                    }
+                }
+                .padding(10)
+                .background(Palette.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
             Text("拟写入的摘录").fontWeight(.semibold)
             TextEditor(text: $item.text).font(Palette.sans()).frame(height: 108).accessibilityLabel("拟写入的摘录")
             Text("来自 \(Set(item.citations.map(\.entryId)).count) 条记录 · " + item.citations.map(\.title).joined(separator: "、"))

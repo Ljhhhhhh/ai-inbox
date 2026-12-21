@@ -130,7 +130,13 @@ final class StoreTests: XCTestCase {
     @MainActor
     func testSourceTypesAndImmutableOriginalOnSupplement() async throws {
         let store = Store(directory: try profile())
-        for (host, source) in [("mp.weixin.qq.com", Source.wechat), ("example.org", .web), ("x.com", .x), ("github.com", .github)] {
+        let cases: [(String, Source)] = [
+            ("mp.weixin.qq.com", .wechat), ("example.org", .web), ("x.com", .x), ("t.co", .x),
+            ("github.com", .github), ("xiaohongshu.com", .xiaohongshu), ("xhslink.com", .xiaohongshu),
+            ("www.douyin.com", .douyin), ("v.douyin.com", .douyin),
+            ("www.bilibili.com", .bilibili), ("b23.tv", .bilibili),
+        ]
+        for (host, source) in cases {
             let text = "观察 https://\(host)/path"
             XCTAssertTrue(store.capture(text, kind: nil, audioId: nil, thoughtful: false))
             let entry = try XCTUnwrap(store.current)
@@ -142,6 +148,9 @@ final class StoreTests: XCTestCase {
             XCTAssertEqual(store.current?.originalText, text)
             XCTAssertEqual(store.current?.paragraphs.count, 2)
         }
+        // Unknown future source enum values must decode safely as .web instead of failing.
+        let unknown = try JSONDecoder().decode(Source.self, from: Data("\"future_platform\"".utf8))
+        XCTAssertEqual(unknown, .web)
         let id = UUID()
         try Data([1, 2, 3]).write(to: store.audioURL(id))
         XCTAssertTrue(store.capture("", kind: nil, audioId: id, thoughtful: false))

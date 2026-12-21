@@ -4,9 +4,11 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -126,28 +128,47 @@ internal fun BusyIndicator(visible: Boolean) {
 @Composable
 internal fun FilterTabs(entries: List<Pair<String, String>>, selected: String,
                        select: (String) -> Unit) {
-    val position by animateFloatAsState(entries.indexOfFirst { it.first == selected }.coerceAtLeast(0).toFloat(),
-        tween(ExpandMillis), label = "tab-position")
-    val color = ShiyePalette.orange
-    Row(Modifier.fillMaxWidth().selectableGroup().drawBehind {
-        val slot = size.width / entries.size
-        val index = if (layoutDirection == LayoutDirection.Rtl) entries.lastIndex - position else position
-        val width = minOf(slot, 42.dp.toPx())
-        val height = 3.dp.toPx()
-        val top = size.height - height
-        drawRoundRect(color, Offset((index + .5f) * slot - width / 2, top),
-            Size(width, height), CornerRadius(height / 2))
-    }, verticalAlignment = Alignment.CenterVertically) {
+    val indicator = ShiyePalette.orange
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         entries.forEach { (key, title) ->
             val active = key == selected
             val tint by animateColorAsState(if (active) ShiyePalette.pine else ShiyePalette.quiet,
                 tween(FeedbackMillis), label = "tab-color")
-            Box(Modifier.weight(1f)
-                .clip(RoundedCornerShape(10.dp))
-                .selectable(active, role = Role.Tab) { if (!active) select(key) }
-                .padding(bottom = 3.dp).heightIn(min = 48.dp),
-                contentAlignment = Alignment.Center) {
-                Text(title, color = tint, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .selectable(active, role = Role.Tab) { if (!active) select(key) }
+                    .drawBehind {
+                        if (active) {
+                            val width = minOf(size.width - 16.dp.toPx(), 36.dp.toPx()).coerceAtLeast(18.dp.toPx())
+                            val height = 3.dp.toPx()
+                            drawRoundRect(
+                                indicator,
+                                Offset((size.width - width) / 2f, size.height - height),
+                                Size(width, height),
+                                CornerRadius(height / 2f)
+                            )
+                        }
+                    }
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = 3.dp)
+                    .heightIn(min = 48.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    title,
+                    color = tint,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

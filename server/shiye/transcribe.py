@@ -24,16 +24,40 @@ def status() -> tuple[bool, str | None]:
     return False, "语音转写配置无效。"
 
 
-def transcribe(path: Path, cancelled=None) -> dict:
+def probe_duration(path: Path, cancelled=None) -> float | None:
+    """用 ffprobe 本地探测音视频时长（秒），仅允许 file/pipe 协议。探测失败时返回 None。"""
+    s = get_settings()
+    ffprobe_bin = s.stt_ffmpeg_bin[:-6] + "ffprobe" if s.stt_ffmpeg_bin.endswith("ffmpeg") else "ffprobe"
+    try:
+        code, out, _ = proc.run(
+            [ffprobe_bin, "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            timeout=15, cancelled=cancelled,
+        )
+    except (proc.ProcMissing, proc.ProcTimeout):
+        return None
+    except proc.ProcCancelled:
+        raise Superseded from None
+    if code != 0:
+        return None
+    try:
+        dur = float(out.strip())
+        return dur if dur > 0 else None
+    except ValueError:
+        return None
+
+
+def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200) -> dict:
     s = get_settings()
     ok, why = status()
     if not ok:
         raise JobError("transcription_unavailable", why)
+    limit_sec = str(max(1, int(max_seconds)))
     try:
         with tempfile.TemporaryDirectory(prefix="shiye-stt-") as d:
             wav = Path(d) / "a.wav"
             code, _, _ = proc.run([s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                                   "-i", str(path), "-t", "7200", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                                   "-i", str(path), "-t", limit_sec, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
                                    str(wav)], timeout=s.stt_timeout_seconds, cancelled=cancelled)
             if code != 0 or not wav.is_file() or wav.stat().st_size < 2000:
                 raise JobError("audio_invalid", "录音无法解码或时长过短。可以回听或手动输入。")

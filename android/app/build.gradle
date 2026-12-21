@@ -3,6 +3,33 @@ plugins {
     id 'org.jetbrains.kotlin.android'
     id 'org.jetbrains.kotlin.plugin.compose'
 }
+
+def versionProps = new Properties()
+def versionPropsFile = rootProject.file('version.properties')
+if (versionPropsFile.exists()) {
+    versionPropsFile.withInputStream { versionProps.load(it) }
+}
+def resolvedVersionCode = (project.findProperty('versionCode') ?: versionProps.getProperty('VERSION_CODE', '2')).toString().toInteger()
+def resolvedVersionName = (project.findProperty('versionName') ?: versionProps.getProperty('VERSION_NAME', '1.1.0')).toString()
+def resolvedUpdateManifestUrl = (project.findProperty('updateManifestUrl') ?: 'https://inbox.plusdoit.com/android/latest.json').toString()
+
+def signingProps = new Properties()
+def signingCandidates = [
+    rootProject.file('signing.properties'),
+    new File(System.getProperty('user.home'), '.config/shiye/android-signing.properties')
+]
+for (def candidate : signingCandidates) {
+    if (candidate.exists()) {
+        candidate.withInputStream { signingProps.load(it) }
+        break
+    }
+}
+def releaseStoreFilePath = System.getenv('SHIYE_KEYSTORE_FILE') ?: signingProps.getProperty('storeFile')
+def releaseStorePassword = System.getenv('SHIYE_KEYSTORE_PASSWORD') ?: signingProps.getProperty('storePassword')
+def releaseKeyAlias = System.getenv('SHIYE_KEY_ALIAS') ?: signingProps.getProperty('keyAlias')
+def releaseKeyPassword = System.getenv('SHIYE_KEY_PASSWORD') ?: signingProps.getProperty('keyPassword')
+def hasReleaseSigning = releaseStoreFilePath && file(releaseStoreFilePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
 android {
     namespace 'app.shiye.mobile'
     compileSdk 35
@@ -11,17 +38,60 @@ android {
         applicationId 'app.shiye.mobile'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode resolvedVersionCode
+        versionName resolvedVersionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        buildConfigField 'String', 'UPDATE_MANIFEST_URL', "\"${resolvedUpdateManifestUrl.replace('"', '\\"')}\""
     }
 
-    buildFeatures { compose true }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            shiye {
+                storeFile file(releaseStoreFilePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (hasReleaseSigning) {
+                // 统一与正式包使用同一持久签名，避免 debug/release 或 ANDROID_USER_HOME 漂移引发签名冲突
+                signingConfig signingConfigs.shiye
+            }
+        }
+        release {
+            minifyEnabled false
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.shiye
+            }
+        }
+    }
+
+    buildFeatures {
+        compose true
+        buildConfig true
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = '17' }
+}
+
+tasks.configureEach { task ->
+    if (task.name in ['assembleRelease', 'packageRelease', 'bundleRelease'] && !hasReleaseSigning) {
+        task.doFirst {
+            throw new GradleException(
+                '缺少持久化发布签名配置（~/.config/shiye/android-signing.properties、android/signing.properties 或 SHIYE_KEYSTORE_*），已阻止构建未签名或签名漂移的 Release 包。详见 docs/android-release-signing.md。'
+            )
+        }
+    }
 }
 dependencies {
     implementation platform('androidx.compose:compose-bom:2025.05.01')

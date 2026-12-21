@@ -37,7 +37,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 private const val KEY_ALIAS = "app.shiye.mobile.device"
-private const val DEFAULT_BASE_URL = "http://10.0.2.2:18741"
+private val DEFAULT_BASE_URL: String get() = if (BuildConfig.DEBUG) "http://10.0.2.2:18741" else ""
 private val LAST_WRITE_WINS_FIELDS = setOf("bookmarked", "read_paragraph_id")
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
@@ -769,7 +769,7 @@ class Network(private val context: Context) {
         val signature = "$state/$timezone"
         if (store.get("permission_report") == signature) return
         val response = call("PATCH", "/devices/me", json(
-            "notification_permission" to state, "timezone" to timezone, "app_version" to "1.0.0"
+            "notification_permission" to state, "timezone" to timezone, "app_version" to BuildConfig.VERSION_NAME
         ), uuid())
         store.set("device", response.toString())
         store.set("permission_report", signature)

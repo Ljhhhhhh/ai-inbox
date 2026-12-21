@@ -71,8 +71,15 @@ extension Store {
         }
         searchHits = LocalSearch.citations(for: question, entries: entries)
         guard let api else {
-            searchAnswer = StandingAnswer(text: searchHits.isEmpty ? "本机缓存中没有找到匹配的依据。" : "已找到本机缓存中的相关原句。",
-                                          citations: searchHits, scope: "联网后可继续跨记录问答。")
+            if answer {
+                searchAnswer = StandingAnswer(
+                    text: searchHits.isEmpty
+                        ? "当前未配对，未生成 AI 回答，且本机缓存中没有匹配的记录。"
+                        : "当前未配对，未生成 AI 回答。以下为本机缓存中的相关原句：",
+                    citations: searchHits,
+                    scope: "配对服务器后可进行跨记录 AI 问答。"
+                )
+            }
             return
         }
         do {

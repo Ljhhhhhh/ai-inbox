@@ -4,4 +4,5 @@
     <files-path name="audio" path="audio/" />
     <cache-path name="camera" path="camera/" />
     <cache-path name="open_attachments" path="open_attachments/" />
+    <cache-path name="updates" path="updates/" />
 </paths>

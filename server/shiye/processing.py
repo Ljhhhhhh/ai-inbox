@@ -10,13 +10,14 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
-from . import fetch, llm, media, search, transcribe
+from . import fetch, llm, media, search, social, transcribe
 from .config import get_settings
 from .conversation import skills, start_think
 from .db import J, tx, write
 from .items import blob_path, classify, make_snapshot, set_processing, start_stage
 from .jobs import JobError, Superseded, fence, finish
 from .store import messages_json, reindex, reminders_json, settings_row, touch, touch_item
+from .urls import canonicalize
 from .util import clean, clip, iso, now
 
 VERDICTS = {"deep_read": "值得深读", "selective_read": "值得选读", "skim": "略读即可", "skip": "可以跳过"}
@@ -184,21 +185,27 @@ def _when(v: str | None) -> datetime | None:
 def run_extract(job: dict, cancelled) -> None:
     with tx() as conn:
         it = _item(conn, job)
-    f = fetch.fetch(it["url"])
+    f = fetch.fetch_for_job(it["url"], job_id=job["id"], item_id=it["id"], cancelled=cancelled)
+    f = social.enrich_fetched(f, job_id=job["id"], cancelled=cancelled)
     if not f.paragraphs:
         raise JobError("empty_content", "没有取得可读的正文。可以重试或补充正文。")
     with write() as conn:
         fence(conn, job)
         it = _item(conn, job)
         title = clip(clean(f.title or ""), 200) or None
-        sid = make_snapshot(conn, it["id"], title=title, author=f.author, site_name=f.site_name, url=it["url"],
+        resolved_url = f.final_url or it["url"]
+        resolved_canonical = canonicalize(resolved_url) if f.final_url else it["canonical_url"]
+        resolved_kind = f.resolved_kind or it["source_kind"]
+        sid = make_snapshot(conn, it["id"], title=title, author=f.author, site_name=f.site_name, url=resolved_url,
                             coverage=f.coverage, note=f.note, manual=False, paragraphs=f.paragraphs)
         ext = {"state": "succeeded" if f.coverage == "full" else "partial", "coverage": f.coverage, "snapshot_id": sid,
                "manual": False, "message": f.note, "error_code": None}
         if sid != it["extraction"]["snapshot_id"]:  # 旧提炼不对应新正文
             conn.execute("UPDATE items SET analysis = NULL WHERE id = %s", (it["id"],))
-        conn.execute("UPDATE items SET extraction = %s, author = %s, site_name = %s WHERE id = %s",
-                     (J(ext), f.author, f.site_name, it["id"]))
+        conn.execute(
+            "UPDATE items SET extraction = %s, author = %s, site_name = %s, canonical_url = %s, source_kind = %s WHERE id = %s",
+            (J(ext), f.author, f.site_name, resolved_canonical, resolved_kind, it["id"]),
+        )
         if at := _when(f.published_at):
             conn.execute("UPDATE items SET published_at = %s WHERE id = %s", (at, it["id"]))
         if it["title_source"] == "auto":

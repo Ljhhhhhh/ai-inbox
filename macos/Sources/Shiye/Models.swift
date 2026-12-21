@@ -22,13 +22,16 @@ enum Kind: String, Codable, CaseIterable {
 }
 
 enum Source: String, Codable {
-    case wechat, web, x, github, voice, text, image, file
+    case wechat, web, x, github, xiaohongshu, douyin, bilibili, voice, text, image, file
     var label: String {
         switch self {
         case .wechat: "公众号"
         case .web: "网页"
         case .x: "X"
         case .github: "GitHub"
+        case .xiaohongshu: "小红书"
+        case .douyin: "抖音"
+        case .bilibili: "B站"
         case .voice: "语音"
         case .text: "文字"
         case .image: "图片"
@@ -36,11 +39,19 @@ enum Source: String, Codable {
         }
     }
 
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Source(rawValue: raw) ?? .web
+    }
+
     static func classify(_ url: URL) -> Self {
         switch url.host?.lowercased() {
         case "mp.weixin.qq.com": .wechat
-        case "x.com", "www.x.com", "twitter.com", "www.twitter.com": .x
+        case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co": .x
         case "github.com", "www.github.com": .github
+        case "xiaohongshu.com", "www.xiaohongshu.com", "xhslink.com": .xiaohongshu
+        case "douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com", "v.douyin.com": .douyin
+        case "bilibili.com", "www.bilibili.com", "m.bilibili.com", "b23.tv": .bilibili
         default: .web
         }
     }
@@ -354,7 +365,21 @@ struct WireRequest: Codable, Equatable {
 }
 
 struct Intent: Codable, Identifiable, Equatable {
-    enum Action: String, Codable { case upsert, analyze, reply, publish, cancelExcerpt, retry, exitSkill, reviewAction }
+    enum Action: String, Codable {
+        case upsert, analyze, reply, publish, cancelExcerpt, retry, exitSkill, reviewAction
+        var label: String {
+            switch self {
+            case .upsert: "新增/更新记录"
+            case .analyze: "主动思考"
+            case .reply: "发送追问"
+            case .publish: "精选同步"
+            case .cancelExcerpt: "取消精选"
+            case .retry: "重试操作"
+            case .exitSkill: "退出 Skill"
+            case .reviewAction: "回顾处理"
+            }
+        }
+    }
     var id: UUID = UUID()
     var action: Action
     var entryId: UUID

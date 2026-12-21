@@ -21,8 +21,18 @@ class ProtocolTest {
     @Test fun capturesOriginalTextAndRecognizesSources() {
         assertEquals("wechat", Capture.source("https://mp.weixin.qq.com/s/sample"))
         assertEquals("x", Capture.source("https://x.com/worker/status/101"))
+        assertEquals("x", Capture.source("https://t.co/abc123"))
         assertEquals("github", Capture.source("https://github.com/example/repo"))
+        assertEquals("xiaohongshu", Capture.source("https://www.xiaohongshu.com/explore/65abc"))
+        assertEquals("xiaohongshu", Capture.source("https://xhslink.com/a/xyz"))
+        assertEquals("douyin", Capture.source("https://v.douyin.com/iRNBho6/"))
+        assertEquals("bilibili", Capture.source("https://www.bilibili.com/video/BV1xx411c7mD"))
+        assertEquals("bilibili", Capture.source("https://b23.tv/abc123"))
         assertEquals("web", Capture.source("https://news.example.org/a"))
+        assertEquals("小红书", Capture.sourceLabel("xiaohongshu"))
+        assertEquals("抖音", Capture.sourceLabel("douyin"))
+        assertEquals("B站", Capture.sourceLabel("bilibili"))
+        assertEquals("文字", Capture.sourceLabel("future_platform"))
         assertEquals(Capture.dedupKey("https://example.org/a?ref=2&utm_source=chat#current"),
             Capture.dedupKey("https://example.org/a?ref=2"))
         val original = "补充一下 https://mp.weixin.qq.com/s/sample"

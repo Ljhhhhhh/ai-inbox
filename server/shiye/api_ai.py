@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import Depends, Query
 from fastapi.responses import StreamingResponse
 
-from . import conversation, knowledge, llm, review, search, transcribe
+from . import conversation, knowledge, llm, review, search, social, transcribe
 from . import models as m
 from .api import limits
 from .auth import current_device
@@ -32,6 +32,24 @@ def capabilities(_: dict = Depends(current_device)):
     stt, stt_why = transcribe.status()
     emb, emb_why = search.embed_status()
     remote = lambda p: "由服务器配置的地址" if p == "openai_compatible" else "本服务器"  # noqa: E731
+    social_ok, social_why, social_prov = social.provider_status()
+    wechat_note = "优先直连公开文章，触发验证时自动通过 TikHub 兜底" if social_ok else "公开文章可读，触发验证时需补录"
+    x_note = ("优先 FxTwitter，受限时自动通过 TikHub 兜底" if social_ok
+              else "优先 FxTwitter（免登录单条帖文与长帖），受限内容需补录" if s.social_fxtwitter_enabled
+              else "仅公开的单条帖文，受限内容和长帖全文需补录")
+    bili_status = "supported" if social_ok else ("best_effort" if s.social_ytdlp_enabled else "unavailable")
+    bili_stt_hint = "，无字幕短视频可自动转写" if (s.social_fetch_media and stt) else ""
+    bili_note = (f"优先提取视频简介与字幕，受限时通过 TikHub 兜底{bili_stt_hint}" if (s.social_ytdlp_enabled and social_ok)
+                 else f"提取视频简介与公开字幕{bili_stt_hint}，无字幕或风控时需补录" if s.social_ytdlp_enabled
+                 else f"通过 TikHub 提取视频简介与字幕{bili_stt_hint}" if social_ok
+                 else "未启用 B站解析，需补录正文")
+    xhs_dy_status = "supported" if social_ok else "unavailable"
+    xhs_note = (f"通过 {social_prov} 提取笔记文案，并自动识别配图文字" if (social_ok and s.social_fetch_media and vis)
+                else f"通过 {social_prov} 提取笔记文案（未开启多模态识图，不提取图中文字）" if social_ok
+                else (social_why or "未配置社媒解析服务，小红书需补录正文"))
+    dy_note = (f"通过 {social_prov} 提取作品文案，并自动转写短视频口播" if (social_ok and s.social_fetch_media and stt)
+               else f"通过 {social_prov} 提取作品文案（未开启语音转写，仅保留文案）" if social_ok
+               else (social_why or "未配置社媒解析服务，抖音需补录正文"))
     return {
         "ai": {"available": ai, "provider": s.ai_provider, "model": s.ai_model or None,
                "inference_location": (s.ai_inference_location or LOCATION.get(s.ai_provider)) if s.ai_provider != "none" else None,
@@ -47,10 +65,13 @@ def capabilities(_: dict = Depends(current_device)):
                             "inference_location": remote(s.embed_provider) if emb else None,
                             "data_sent": "记录片段和检索词" if emb and s.embed_provider == "openai_compatible" else None, "reason": emb_why},
         "knowledge": knowledge.capabilities(),
-        "sources": [{"kind": "wechat", "status": "best_effort", "note": "公开文章可读，触发验证时需补录"},
+        "sources": [{"kind": "wechat", "status": "supported" if social_ok else "best_effort", "note": wechat_note},
                     {"kind": "web", "status": "supported", "note": "需要登录或脚本渲染的页面需补录"},
-                    {"kind": "x", "status": "best_effort", "note": "仅公开的单条帖文，受限内容和长帖全文需补录"},
-                    {"kind": "github", "status": "supported", "note": "公开仓库、文件与议题"}],
+                    {"kind": "x", "status": "supported" if social_ok else "best_effort", "note": x_note},
+                    {"kind": "github", "status": "supported", "note": "公开仓库、文件与议题"},
+                    {"kind": "xiaohongshu", "status": xhs_dy_status, "note": xhs_note},
+                    {"kind": "douyin", "status": xhs_dy_status, "note": dy_note},
+                    {"kind": "bilibili", "status": bili_status, "note": bili_note}],
         "limits": limits()}
 
 

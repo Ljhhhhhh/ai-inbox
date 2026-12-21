@@ -250,6 +250,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let view = NSMenu(title: "显示")
         add("搜索与问答", action: #selector(openSearch), key: "f", to: view, target: self)
         add("今日回顾", action: #selector(openReview), key: "2", to: view, target: self)
+        add("已归档记录", action: #selector(openArchive), key: "3", to: view, target: self)
         viewItem.submenu = view
         menu.addItem(viewItem)
 
@@ -272,6 +273,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openSettings() { showMain(); store.navigate(.settings) }
     @objc func openSearch() { showMain(); store.navigate(.search) }
     @objc func openReview() { showMain(); store.navigate(.review) }
+    @objc func openArchive() { showMain(); store.navigate(.archive) }
 
     private func runNativePairSmokeTest() {
         guard store.fixture, let server = environment["SHIYE_NATIVE_PAIR_SERVER"],

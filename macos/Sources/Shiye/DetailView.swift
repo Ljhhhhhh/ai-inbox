@@ -423,7 +423,14 @@ struct DetailView: View {
     @FocusState private var composerFocused: Bool
 
     var waitingForReply: Bool {
-        store.isProcessing(entry.id) || entry.messages.contains { ["queued", "running"].contains($0.status ?? "") }
+        store.api != nil && (store.isProcessing(entry.id) || entry.messages.contains { ["queued", "running"].contains($0.status ?? "") })
+    }
+
+    private var hasOfflineQueuedReply: Bool {
+        store.api == nil && (
+            store.library.intents.contains { $0.entryId == entry.id && ($0.action == .reply || $0.action == .analyze) }
+            || entry.messages.contains { ["queued", "running"].contains($0.status ?? "") }
+        )
     }
 
     private var canSendReply: Bool {
@@ -857,9 +864,22 @@ struct DetailView: View {
                             .foregroundStyle(message.role == .user ? Palette.muted : Palette.green)
                     }
                     if message.text.isEmpty && (message.attachments?.isEmpty ?? true) {
-                        Text(message.status == "failed" ? "这次回复失败。" : "正在思考…")
-                            .font(Palette.sans(14.5))
-                            .foregroundStyle(Palette.muted)
+                        if message.status == "failed" {
+                            Text("这次回复失败。")
+                                .font(Palette.sans(14.5))
+                                .foregroundStyle(Palette.muted)
+                        } else if store.api == nil {
+                            HStack(spacing: 10) {
+                                Text("已存本机，配对后自动发送并生成回复")
+                                    .font(Palette.sans(13.5))
+                                    .foregroundStyle(Palette.muted)
+                                ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                            }
+                        } else {
+                            Text("正在思考…")
+                                .font(Palette.sans(14.5))
+                                .foregroundStyle(Palette.muted)
+                        }
                     } else if !message.text.isEmpty {
                         if message.role == .assistant {
                             FormattedMessageView(text: message.text)
@@ -907,6 +927,21 @@ struct DetailView: View {
                         .padding(.top, 2)
                     }
                 }.id("message-\(message.id.uuidString)")
+            }
+            if hasOfflineQueuedReply, !(entry.messages.last?.role == .assistant && (entry.messages.last?.text.isEmpty ?? true)) {
+                HStack(spacing: 10) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.orange)
+                    Text("已存本机，配对后自动发送")
+                        .font(Palette.sans(13))
+                        .foregroundStyle(Palette.muted)
+                    Spacer()
+                    ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             Color.clear.frame(height: 1).id("thread-end")
         }
