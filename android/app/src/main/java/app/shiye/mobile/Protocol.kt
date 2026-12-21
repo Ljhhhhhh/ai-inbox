@@ -179,7 +179,10 @@ object Protocol {
             if (status in listOf("completed", "cancelled")) put("remind_at", "")
         }
 
-    fun create(record: JSONObject, attachment: JSONObject?): JSONObject = json(
+    fun create(record: JSONObject, attachment: JSONObject?): JSONObject =
+        create(record, listOfNotNull(attachment))
+
+    fun create(record: JSONObject, attachments: List<JSONObject>): JSONObject = json(
         "id" to record.str("id"),
         "type" to record.str("type").takeIf { record.str("type_source") == "user" },
         "text" to record.str("original_text"),
@@ -189,7 +192,7 @@ object Protocol {
         "capture_mode" to if (record.str("processing_mode") == "think") "think" else "save_only",
         "captured_at" to record.str("created_at"),
         "timezone" to record.str("timezone"),
-        "attachments" to JSONArray().apply { if (attachment != null) put(attachment) }
+        "attachments" to JSONArray().apply { attachments.forEach(::put) }
     )
 }
 
@@ -378,32 +381,77 @@ class Network(private val context: Context) {
         }
     }
 
-    private fun attachment(record: JSONObject): JSONObject? {
-        val id = record.str("audio_id")
-        if (id.isBlank()) return null
-        val file = store.audio(id)
-        if (!file.isFile || file.length() == 0L) {
-            throw ApiError(422, json("error" to json("code" to "validation_error",
-                "message" to "本机录音文件不可读。请回听检查或重新收录。", "retryable" to false)))
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val bytes = ByteArray(65536)
-            while (true) {
-                val size = input.read(bytes)
-                if (size < 0) break
-                digest.update(bytes, 0, size)
+    suspend fun downloadAttachment(id: String) = withContext(Dispatchers.IO) {
+        val file = store.attachment(id)
+        if (file.isFile) return@withContext file
+        val temp = java.io.File.createTempFile(id, ".part", file.parentFile)
+        try {
+            http.newCall(request("GET", "/attachments/$id/content", null, null, false, requireConfiguredBase())).execute().use { response ->
+                check(response.isSuccessful) { "附件下载失败 (HTTP ${response.code})" }
+                val body = checkNotNull(response.body)
+                body.byteStream().use { input -> temp.outputStream().use { input.copyTo(it) } }
             }
+            check(temp.renameTo(file)) { "附件无法保存到本机。" }
+            file
+        } finally {
+            temp.delete()
         }
-        return json("id" to id, "kind" to "audio", "filename" to "$id.m4a", "mime_type" to record.str("audio_mime").ifBlank { "audio/mp4" },
-            "byte_size" to file.length(), "sha256" to digest.digest().joinToString("") { "%02x".format(it) },
-            "duration_ms" to record.optLong("voice_duration").takeIf { it > 0 })
+    }
+
+    suspend fun downloadThumbnail(id: String) = withContext(Dispatchers.IO) {
+        val file = store.thumbnail(id)
+        if (file.isFile) return@withContext file
+        val temp = java.io.File.createTempFile(id, ".part", file.parentFile)
+        try {
+            http.newCall(request("GET", "/attachments/$id/thumbnail?max_px=480", null, null, false, requireConfiguredBase())).execute().use { response ->
+                check(response.isSuccessful) { "缩略图下载失败 (HTTP ${response.code})" }
+                val body = checkNotNull(response.body)
+                body.byteStream().use { input -> temp.outputStream().use { input.copyTo(it) } }
+            }
+            check(temp.renameTo(file)) { "缩略图无法保存到本机。" }
+            file
+        } finally {
+            temp.delete()
+        }
+    }
+
+    private fun attachments(record: JSONObject): List<JSONObject> {
+        val out = mutableListOf<JSONObject>()
+        val audioId = record.str("audio_id")
+        if (audioId.isNotBlank()) {
+            val file = store.audio(audioId)
+            if (!file.isFile || file.length() == 0L) {
+                throw ApiError(422, json("error" to json("code" to "validation_error",
+                    "message" to "本机录音文件不可读。请回听检查或重新收录。", "retryable" to false)))
+            }
+            out.add(json(
+                "id" to audioId, "kind" to "audio", "filename" to "$audioId.m4a",
+                "mime_type" to record.str("audio_mime").ifBlank { "audio/mp4" },
+                "byte_size" to file.length(), "sha256" to MediaImport.sha256(file),
+                "duration_ms" to record.optLong("voice_duration").takeIf { it > 0 }
+            ))
+        }
+        record.objects("attachments").forEach { att ->
+            val id = att.str("id")
+            if (id.isBlank() || id == audioId) return@forEach
+            val file = store.attachmentFile(id)
+            if (!file.isFile || file.length() == 0L) {
+                throw ApiError(422, json("error" to json("code" to "validation_error",
+                    "message" to "本机附件「${att.str("filename")}」不可读，请重新添加。", "retryable" to false)))
+            }
+            out.add(json(
+                "id" to id, "kind" to att.str("kind"), "filename" to att.str("filename"),
+                "mime_type" to att.str("mime_type"), "byte_size" to file.length(),
+                "sha256" to att.str("sha256").ifBlank { MediaImport.sha256(file) }
+            ))
+        }
+        return out
     }
 
     private fun upload(id: String) {
         val state = call("GET", "/attachments/$id")
         if (state.str("state") == "ready") return
-        RandomAccessFile(store.audio(id), "r").use { file ->
+        RandomAccessFile(store.attachmentFile(id), "r").use { file ->
             var offset = state.optLong("uploaded_bytes")
             var recovered = 0
             require(offset in 0..file.length()) { "服务端附件偏移量无效。" }
@@ -442,7 +490,7 @@ class Network(private val context: Context) {
         val requestBody: JSONObject?
         when (op.kind) {
             "create", "duplicate" -> {
-                method = "POST"; path = "/items"; requestBody = Protocol.create(body, attachment(body))
+                method = "POST"; path = "/items"; requestBody = Protocol.create(body, attachments(body))
             }
             "record" -> {
                 method = "PATCH"; path = item
@@ -489,9 +537,12 @@ class Network(private val context: Context) {
             result.has("raw_text") -> result
             else -> null
         }
-        val first = wire.optJSONObject("body")?.objects("attachments")?.firstOrNull()
-        if (first != null && result.str("result") in listOf("created", "exists")) {
-            upload(first.str("id"))
+        val queuedAttachments = wire.optJSONObject("body")?.objects("attachments").orEmpty()
+        if (queuedAttachments.isNotEmpty() && (op.kind == "message" || result.str("result") in listOf("created", "exists"))) {
+            queuedAttachments.forEach { att ->
+                val attId = att.str("id")
+                if (attId.isNotBlank()) upload(attId)
+            }
         }
         if (op.kind == "message" || op.kind == "skill" || op.kind == "message_retry") {
             (listOfNotNull(result.optJSONObject("message"), result.optJSONObject("reply")) +

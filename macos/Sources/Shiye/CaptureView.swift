@@ -1,11 +1,13 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class CaptureDraft: ObservableObject {
     @Published var text = ""
     @Published var thoughtful = false
-    @Published var kind: Kind?
+    @Published var kind: Kind = .idea
+    @Published var attachments: [Attachment] = []
     @Published private(set) var clearedBlank = false
 
     var keepBlankBody: Bool {
@@ -37,8 +39,99 @@ final class CaptureDraft: ObservableObject {
     func reset() {
         text = ""
         thoughtful = false
-        kind = nil
+        kind = .idea
+        attachments = []
         clearedBlank = false
+    }
+}
+
+private struct CaptureEditorBridge: NSViewRepresentable {
+    var onSubmit: () -> Void
+    var onPasteImage: (NSImage) -> Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(onSubmit: onSubmit, onPasteImage: onPasteImage) }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        context.coordinator.onSubmit = onSubmit
+        context.coordinator.onPasteImage = onPasteImage
+        nsView.coordinator = context.coordinator
+        nsView.configureScrollViews()
+    }
+
+    final class Coordinator {
+        var onSubmit: () -> Void
+        var onPasteImage: (NSImage) -> Bool
+        init(onSubmit: @escaping () -> Void, onPasteImage: @escaping (NSImage) -> Bool) {
+            self.onSubmit = onSubmit
+            self.onPasteImage = onPasteImage
+        }
+    }
+
+    final class BridgeView: NSView {
+        weak var coordinator: Coordinator?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            configureScrollViews()
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let win = self.window, event.window === win else { return event }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                // Cmd+V: paste screenshot/image if pasteboard holds image without plain text
+                if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
+                    let pb = NSPasteboard.general
+                    if pb.string(forType: .string) == nil, let img = NSImage(pasteboard: pb) {
+                        if self.coordinator?.onPasteImage(img) == true { return nil }
+                    }
+                    return event
+                }
+                guard event.keyCode == 36 || event.keyCode == 76 else { return event }
+                // Shift+Return or Option+Return inserts a newline
+                if flags.contains(.shift) || flags.contains(.option) || flags.contains(.control) {
+                    return event
+                }
+                // Let IME commit marked text instead of sending
+                if let textView = win.firstResponder as? NSTextView, textView.hasMarkedText() {
+                    return event
+                }
+                self.coordinator?.onSubmit()
+                return nil
+            }
+        }
+
+        func configureScrollViews() {
+            DispatchQueue.main.async { [weak self] in
+                guard let root = self?.window?.contentView else { return }
+                func strip(_ view: NSView) {
+                    if let scroll = view as? NSScrollView {
+                        scroll.drawsBackground = false
+                        scroll.hasVerticalScroller = false
+                        scroll.hasHorizontalScroller = false
+                        scroll.autohidesScrollers = true
+                        scroll.scrollerStyle = .overlay
+                    }
+                    for child in view.subviews { strip(child) }
+                }
+                strip(root)
+            }
+        }
+
+        private func removeMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        deinit { removeMonitor() }
     }
 }
 
@@ -51,6 +144,101 @@ private struct WindowDragRegion: NSViewRepresentable {
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func mouseDown(with event: NSEvent) {
             window?.performDrag(with: event)
+        }
+    }
+}
+
+private struct KindOptionRow: View {
+    let icon: String
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(selected ? Palette.green : Palette.muted)
+                    .frame(width: 16)
+                Text(title)
+                    .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Palette.green : Palette.ink)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Palette.green)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Palette.selected : hovering ? Palette.parchment : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointer()
+    }
+}
+
+private struct KindPickerPopover: View {
+    @Binding var selection: Kind
+    @State private var open = false
+    @State private var hovering = false
+
+    private var isCustom: Bool { selection != .idea }
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { open.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: selection.icon)
+                    .font(.system(size: 11, weight: .medium))
+                Text(selection.label)
+                    .font(Palette.sans(12).weight(isCustom ? .medium : .regular))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .animation(.snappy(duration: 0.18), value: open)
+            }
+            .foregroundStyle(isCustom ? Palette.green : (hovering || open ? Palette.ink : Palette.muted))
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(
+                Capsule().fill(
+                    isCustom ? Palette.selected : (hovering || open ? Palette.parchment : .clear)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    open ? Palette.line : (isCustom ? Palette.green.opacity(0.18) : .clear),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointer()
+        .help("选择内容分类")
+        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Kind.allCases, id: \.self) { kind in
+                    KindOptionRow(icon: kind.icon, title: kind.label, selected: selection == kind) {
+                        selection = kind
+                        open = false
+                    }
+                }
+            }
+            .padding(6)
+            .frame(width: 146)
+            .background(Palette.paper)
         }
     }
 }
@@ -89,10 +277,11 @@ struct CaptureView: View {
     let close: () -> Void
     let showInbox: () -> Void
     @FocusState private var focused: Bool
+    @State private var dropTargeted = false
 
     private var canSend: Bool {
         !voice.recording && !voice.transcribing &&
-        (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil)
+        (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil || !draft.attachments.isEmpty)
     }
 
     var body: some View {
@@ -108,6 +297,12 @@ struct CaptureView: View {
 
             if voice.recording || voice.audioId != nil {
                 audioStrip
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
+
+            if !draft.attachments.isEmpty {
+                DraftAttachmentsStrip(attachments: $draft.attachments, store: store)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
             }
@@ -149,6 +344,18 @@ struct CaptureView: View {
             Palette.paper
                 .overlay(WindowDragRegion())
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Palette.green, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                .opacity(dropTargeted ? 0.85 : 0)
+                .padding(4)
+                .allowsHitTesting(false)
+        )
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            MediaImport.handleDrop(providers: providers, into: store, maxRemaining: max(0, 20 - draft.attachments.count)) { added in
+                draft.attachments.append(contentsOf: added)
+            }
+        }
         .tint(Palette.green)
         .font(Palette.sans())
         .preferredColorScheme(store.library.settings.resolvedThemeMode.colorScheme)
@@ -156,31 +363,17 @@ struct CaptureView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 7) {
-                BrandMark(size: 18)
-                Text("随手记")
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-            }
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .contentShape(Rectangle())
-            .overlay(WindowDragRegion())
-
-            if !store.hotKeyStatus.isEmpty && store.library.settings.hotKeyEnabled {
-                Text(GlobalShortcut.display(store.library.settings))
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            }
-            CaptureIconButton(title: "打开收件箱", icon: "tray", action: showInbox)
-            CaptureIconButton(title: "关闭", icon: "xmark", action: close)
-                .keyboardShortcut(.cancelAction)
+        HStack(spacing: 7) {
+            BrandMark(size: 18)
+            Text("随手记")
+                .font(Palette.sans(14).weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
         }
+        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+        .contentShape(Rectangle())
+        .overlay(WindowDragRegion())
     }
 
     private var editor: some View {
@@ -195,6 +388,15 @@ struct CaptureView: View {
             TextEditor(text: Binding(get: { draft.text }, set: { draft.updateText($0) }))
                 .font(Palette.sans(15))
                 .scrollContentBackground(.hidden)
+                .scrollIndicators(.hidden)
+                .background(CaptureEditorBridge(onSubmit: { if canSend { send() } }, onPasteImage: { image in
+                    guard draft.attachments.count < 20 else { return false }
+                    if let att = try? MediaImport.importPasteboardImage(image, into: store) {
+                        draft.attachments.append(att)
+                        return true
+                    }
+                    return false
+                }))
                 .focused($focused)
                 .frame(height: 112)
                 .accessibilityLabel("原始记录")
@@ -247,47 +449,33 @@ struct CaptureView: View {
                 }
             }
 
-            Menu {
-                Button("自动分类") { draft.kind = nil }
-                ForEach(Kind.allCases, id: \.self) { kind in
-                    Button(kind.label) { draft.kind = kind }
-                }
-            } label: {
-                Text(draft.kind?.label ?? "自动分类")
-                    .font(Palette.sans(12.5).weight(draft.kind == nil ? .regular : .medium))
-                    .foregroundStyle(draft.kind == nil ? Palette.muted : Palette.green)
+            CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty) {
+                let added = MediaImport.pickFiles(into: store, maxRemaining: max(0, 20 - draft.attachments.count))
+                draft.attachments.append(contentsOf: added)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .pointer()
 
             modeSwitch
 
             Spacer(minLength: 8)
 
+            KindPickerPopover(selection: $draft.kind)
+
             Button(action: send) {
-                HStack(spacing: 5) {
-                    Text("发送")
-                    Text("⌘↵")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .opacity(0.8)
-                }
-                .font(Palette.sans(12.5).weight(.semibold))
-                .foregroundStyle(canSend ? Palette.onGreen : Palette.muted)
-                .padding(.horizontal, 13)
-                .frame(height: 28)
-                .background(
-                    Capsule().fill(canSend ? Palette.green : Palette.parchment)
-                )
-                .contentShape(Capsule())
+                Image(systemName: "paperplane.fill")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .offset(x: -0.5, y: 0.5)
+                    .foregroundStyle(canSend ? Palette.onGreen : Palette.muted)
+                    .frame(width: 28, height: 28)
+                    .background(
+                        Circle().fill(canSend ? Palette.green : Palette.parchment)
+                    )
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .pointer()
-            .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSend)
-            .accessibilityLabel("发送  ⌘↵")
+            .help("发送（回车；Shift+回车换行）")
+            .accessibilityLabel("发送")
             .accessibilityIdentifier("capture-send")
         }
     }
@@ -322,7 +510,8 @@ struct CaptureView: View {
     }
 
     private func send() {
-        if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, thoughtful: draft.thoughtful,
+        if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
+                         thoughtful: draft.thoughtful,
                          keepBlankBody: voice.audioId != nil && draft.keepBlankBody) {
             draft.reset()
             voice.clear(removeRecording: false)

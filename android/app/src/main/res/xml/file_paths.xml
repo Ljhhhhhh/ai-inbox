@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="attachments" path="attachments/" />
+    <files-path name="audio" path="audio/" />
+    <cache-path name="camera" path="camera/" />
+    <cache-path name="open_attachments" path="open_attachments/" />
+</paths>

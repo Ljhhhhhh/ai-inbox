@@ -162,7 +162,7 @@ object Reminders {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             manager.notify(id, 10, NotificationCompat.Builder(context, CHANNEL)
-                .setSmallIcon(app.shiye.mobile.R.drawable.shiye_mark)
+                .setSmallIcon(app.shiye.mobile.R.drawable.shiye_notification_icon)
                 .setContentTitle("提醒时间到了")
                 .setContentText(record.str("title"))
                 .setContentIntent(open)

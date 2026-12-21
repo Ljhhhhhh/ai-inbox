@@ -19,14 +19,15 @@ class QuickDraftTest {
         }
     }
 
-    @Test fun freshDraftUsesAutomaticClassificationAndSaveOnly() {
+    @Test fun freshDraftDefaultsToIdeaAndSaveOnly() {
         assertEquals(QuickDraft(), QuickDraft.decode(""))
         val empty = QuickDraft.decode(QuickDraft().encode())
+        assertEquals(Kind.idea, empty.kind)
         val record = empty.copy(text = "提醒我取快递").record()
-        assertEquals("task", record.str("type"))
-        assertEquals("auto", record.str("type_source"))
+        assertEquals("idea", record.str("type"))
+        assertEquals("user", record.str("type_source"))
         assertEquals("save", record.str("processing_mode"))
-        assertEquals("article", empty.copy(text = "https://example.org").record().str("type"))
+        assertEquals("idea", empty.copy(text = "https://example.org").record().str("type"))
     }
 
     @Test(expected = IllegalArgumentException::class)

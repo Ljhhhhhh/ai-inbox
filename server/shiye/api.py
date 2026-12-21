@@ -13,7 +13,7 @@ from fastapi import Depends, Header, Query, Request
 from fastapi.responses import FileResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, items
+from . import auth, items, media
 from . import models as m
 from .auth import current_device, device_or_admin
 from .config import get_settings
@@ -228,7 +228,25 @@ def attachment_download(attachment_id: UUID, _: dict = Depends(current_device)):
     path = items.blob_path(attachment_id)
     if a["state"] != "ready" or not path.is_file():
         raise not_found("附件内容")
-    return FileResponse(path, media_type=a["mime_type"], filename=a["filename"])
+    disp = "inline" if media.is_safe_inline(a["mime_type"]) else "attachment"
+    return FileResponse(path, media_type=a["mime_type"], filename=a["filename"], content_disposition_type=disp,
+                        headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/v1/attachments/{attachment_id}/thumbnail", tags=["附件"], response_class=FileResponse)
+def attachment_thumbnail(attachment_id: UUID, max_px: int = Query(480, ge=64, le=1024), _: dict = Depends(current_device)):
+    with tx() as conn:
+        a = items.get_attachment(conn, attachment_id)
+    src = items.blob_path(attachment_id)
+    if a["state"] != "ready" or a["kind"] != "image" or not src.is_file():
+        raise not_found("图片缩略图")
+    dst = items.thumb_path(attachment_id, max_px)
+    if not dst.is_file() and not media.make_thumbnail(src, dst, max_px=max_px):
+        disp = "inline" if media.is_safe_inline(a["mime_type"]) else "attachment"
+        return FileResponse(src, media_type=a["mime_type"], filename=a["filename"], content_disposition_type=disp,
+                            headers={"X-Content-Type-Options": "nosniff"})
+    return FileResponse(dst, media_type="image/jpeg", content_disposition_type="inline",
+                        headers={"X-Content-Type-Options": "nosniff"})
 
 
 # ---------- 待办与提醒 ----------

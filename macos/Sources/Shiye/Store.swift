@@ -189,6 +189,34 @@ final class Store: ObservableObject {
         directory.appendingPathComponent("Audio").appendingPathComponent("\(id.uuidString.lowercased()).m4a")
     }
 
+    func attachmentURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("Attachments").appendingPathComponent(id.uuidString.lowercased())
+    }
+
+    func thumbnailURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("Thumbnails").appendingPathComponent("\(id.uuidString.lowercased()).jpg")
+    }
+
+    func downloadAttachment(_ attachment: Attachment) async throws -> URL {
+        let local = attachmentURL(attachment.id)
+        if FileManager.default.fileExists(atPath: local.path) { return local }
+        guard let api else { throw ClientFailure(message: "尚未配对服务器。") }
+        let data = try await api.raw(WireRequest(method: "GET", path: "/attachments/\(attachment.id.wire)/content"))
+        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: local, options: .atomic)
+        return local
+    }
+
+    func downloadThumbnail(_ attachment: Attachment) async throws -> URL {
+        let local = thumbnailURL(attachment.id)
+        if FileManager.default.fileExists(atPath: local.path) { return local }
+        guard let api else { throw ClientFailure(message: "尚未配对服务器。") }
+        let data = try await api.raw(WireRequest(method: "GET", path: "/attachments/\(attachment.id.wire)/thumbnail?max_px=480"))
+        try FileManager.default.createDirectory(at: local.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: local, options: .atomic)
+        return local
+    }
+
     private func persist(_ snapshot: Library) throws {
         let file = directory.appendingPathComponent("library.json")
         let encoder = JSONEncoder()
@@ -215,15 +243,15 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func capture(_ text: String, kind: Kind?, audioId: UUID?, thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
+    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
         let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submitted = blankBody ? "" : text
-        guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil else { return false }
+        guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil || !attachments.isEmpty else { return false }
         if let audioId, !FileManager.default.fileExists(atPath: audioURL(audioId).path) {
             notice = "录音文件不可用。"
             return false
         }
-        var record = Entry.capture(submitted, kind: kind, audioId: audioId)
+        var record = Entry.capture(submitted, kind: kind, audioId: audioId, attachments: attachments)
         let analyze = record.kind == .article || (record.kind == .idea && thoughtful)
         record.processingPending = analyze
         record.captureMode = thoughtful && record.kind == .idea ? "think" : "save_only"
@@ -363,14 +391,15 @@ final class Store: ObservableObject {
     }
 
     @discardableResult
-    func reply(_ entry: Entry, text: String) -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    func reply(_ entry: Entry, text: String, attachments: [Attachment] = []) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return false }
         guard !text.unicodeScalars.contains(where: { $0.value == 0 }) else {
             notice = "问题含空字符 U+0000，请修正后发送。原输入仍在编辑框中。"
             return false
         }
         var edited = entry
-        let message = Message(role: .user, text: text, skill: entry.skill)
+        let message = Message(role: .user, text: text, skill: entry.skill,
+                              attachments: attachments.isEmpty ? nil : attachments)
         edited.messages.append(message)
         return transaction { db in
             guard let index = db.entries.firstIndex(where: { $0.id == entry.id }) else { return }

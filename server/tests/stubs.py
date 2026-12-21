@@ -107,6 +107,8 @@ def reply(props: set[str], user: str) -> dict:
                 "quotes": [{"n": int(n), "quote": t[:20]}], "gap": None}
     if "related" in props:
         return {"related": True, "insight": "语音解决怎么记，交接表还要写明谁来复查。"}
+    if "ocr_text" in props:
+        return {"description": "一张白板上的夜班交接清单照片。", "ocr_text": "夜班复查点：温度、压力、交接人签字"}
     if "text" in props:
         return {"text": "可以先只记录三个字段。", "citations": [{"paragraph_id": ps[-1][0], "quote": ps[-1][1][:12]}] if ps else []}
     return {"answer": "可用"}
@@ -124,7 +126,9 @@ class Llm(BaseHTTPRequestHandler):
             Llm.gate.wait(20)
         code = {"error": 500, "unauthorized": 401}.get(Llm.mode, 200)
         props = set(req["response_format"]["json_schema"]["schema"]["properties"])
-        content = "不是 JSON" if Llm.mode == "garbage" else json.dumps(reply(props, req["messages"][1]["content"]), ensure_ascii=False)
+        raw_user = req["messages"][1]["content"]
+        user_text = "\n".join(p.get("text", "") for p in raw_user if isinstance(p, dict) and p.get("type") == "text") if isinstance(raw_user, list) else raw_user
+        content = "不是 JSON" if Llm.mode == "garbage" else json.dumps(reply(props, user_text), ensure_ascii=False)
         data = json.dumps({"model": "synthetic-stub", "choices": [{"message": {"content": content}}],
                            "usage": {"prompt_tokens": 10, "completion_tokens": 5}}).encode()
         try:

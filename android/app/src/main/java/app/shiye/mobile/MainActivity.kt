@@ -90,42 +90,56 @@ class MainActivity : ComponentActivity() {
             destinationCount++
             return
         }
-        if (intent.action != Intent.ACTION_SEND) return
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()
         val title = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
         lifecycleScope.launch {
             runCatching {
                 val result = withContext(Dispatchers.IO) {
                     var audio = ""
-                    if (intent.type?.startsWith("audio/") == true) {
-                        @Suppress("DEPRECATION")
-                        val uri = intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM)
-                        if (uri != null) {
-                            audio = uuid()
-                            val source = checkNotNull(contentResolver.openInputStream(uri))
-                            val output = store.audio(audio)
-                            try {
-                                source.use { input ->
-                                    output.outputStream().use { target ->
-                                        val buffer = ByteArray(65536)
-                                        var size = 0L
-                                        while (true) {
-                                            val read = input.read(buffer)
-                                            if (read < 0) break
-                                            size += read
-                                            require(size <= 200L * 1024 * 1024) { "音频超过 200 MiB，无法收录。" }
-                                            target.write(buffer, 0, read)
-                                        }
+                    val attachments = mutableListOf<DraftAttachment>()
+                    val uris: List<android.net.Uri> = when (intent.action) {
+                        Intent.ACTION_SEND -> {
+                            @Suppress("DEPRECATION")
+                            listOfNotNull(intent.getParcelableExtra<android.net.Uri>(Intent.EXTRA_STREAM))
+                        }
+                        Intent.ACTION_SEND_MULTIPLE -> {
+                            @Suppress("DEPRECATION")
+                            intent.getParcelableArrayListExtra<android.net.Uri>(Intent.EXTRA_STREAM).orEmpty()
+                        }
+                        else -> emptyList()
+                    }
+                    if (intent.type?.startsWith("audio/") == true && uris.size == 1) {
+                        val uri = uris.first()
+                        audio = uuid()
+                        val source = checkNotNull(contentResolver.openInputStream(uri))
+                        val output = store.audio(audio)
+                        try {
+                            source.use { input ->
+                                output.outputStream().use { target ->
+                                    val buffer = ByteArray(65536)
+                                    var size = 0L
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read < 0) break
+                                        size += read
+                                        require(size <= 200L * 1024 * 1024) { "音频超过 200 MiB，无法收录。" }
+                                        target.write(buffer, 0, read)
                                     }
                                 }
-                            } catch (ex: Exception) {
-                                output.delete()
-                                throw ex
                             }
+                        } catch (ex: Exception) {
+                            output.delete()
+                            throw ex
+                        }
+                    } else if (uris.isNotEmpty()) {
+                        val forceImg = intent.type?.startsWith("image/") == true
+                        uris.take(MediaImport.MAX_ATTACHMENTS).forEach { uri ->
+                            attachments.add(MediaImport.importUri(this@MainActivity, store, uri, forceImage = forceImg))
                         }
                     }
-                    require(text.isNotBlank() || audio.isNotEmpty()) { "分享内容为空。" }
-                    val record = Capture.record(text, title, audio, false, null)
+                    require(text.isNotBlank() || audio.isNotEmpty() || attachments.isNotEmpty()) { "分享内容为空。" }
+                    val record = Capture.record(text, title, audio, false, Kind.idea, attachments)
                     if (audio.isNotBlank()) record.put("audio_mime", intent.type)
                     store.capture(record)
                 }

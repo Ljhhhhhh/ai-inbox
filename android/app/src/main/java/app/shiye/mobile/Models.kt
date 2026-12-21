@@ -60,6 +60,8 @@ object Capture {
         "github" -> "GitHub"
         "web" -> "网页"
         "voice", "audio" -> "语音"
+        "image" -> "图片"
+        "file" -> "文件"
         else -> "文字"
     }
 
@@ -107,7 +109,14 @@ object Capture {
         return value.takeIf { it.isAfter(current) }
     }
 
-    fun record(text: String, suppliedTitle: String, audioId: String, think: Boolean, chosen: Kind?): JSONObject {
+    fun record(
+        text: String,
+        suppliedTitle: String,
+        audioId: String,
+        think: Boolean,
+        chosen: Kind?,
+        attachments: List<DraftAttachment> = emptyList()
+    ): JSONObject {
         val url = link(text)
         val kind = chosen ?: when {
             url.isNotEmpty() -> Kind.article
@@ -117,23 +126,33 @@ object Capture {
         val zone = ZoneId.systemDefault()
         val stamp = now()
         val candidate = if (kind == Kind.task) suggested(text, ZonedDateTime.now(zone)) else null
+        val imagesOnly = attachments.isNotEmpty() && attachments.all { it.kind == "image" }
+        val fallbackTitle = when {
+            audioId.isNotBlank() -> "语音记录"
+            imagesOnly -> "图片记录"
+            attachments.isNotEmpty() -> attachments.first().filename.take(38)
+            else -> "随手记"
+        }
         val title = suppliedTitle.trim().ifBlank {
             if (kind == Kind.article && url.isNotEmpty()) {
                 text.replace(url, "").trim().lineSequence().firstOrNull { it.isNotBlank() }
                     ?: runCatching { URI(url).host }.getOrNull().orEmpty().ifBlank { "分享的链接" }
             } else {
                 text.substringAfter("提醒我", text).trim().lineSequence().firstOrNull()
-                    .orEmpty().take(38).ifBlank { if (audioId.isBlank()) "随手记" else "语音记录" }
+                    .orEmpty().take(38).ifBlank { fallbackTitle }
             }
         }
+        val attArray = JSONArray().apply { attachments.forEach { put(it.encode()) } }
         return json(
             "id" to uuid(), "type" to kind.name, "title" to title, "original_text" to text,
             "body_text" to text, "source_url" to url, "source_type" to when {
                 audioId.isNotEmpty() -> "voice"
                 url.isNotEmpty() -> source(url)
+                imagesOnly -> "image"
+                attachments.isNotEmpty() -> "file"
                 else -> "text"
             },
-            "audio_id" to audioId, "transcript" to "",
+            "audio_id" to audioId, "attachments" to attArray, "transcript" to "",
             "timezone" to zone.id, "type_source" to if (chosen != null) "user" else "auto",
             "title_source" to if (suppliedTitle.isNotBlank()) "user" else "auto",
             "created_at" to stamp, "updated_at" to stamp,

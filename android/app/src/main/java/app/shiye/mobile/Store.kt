@@ -89,7 +89,8 @@ class Store private constructor(private val context: Context) :
     @Synchronized
     fun capture(record: JSONObject, keepBlankBody: Boolean = false): Pair<String, Boolean> {
         val url = record.str("source_url")
-        val previous = if (url.isEmpty() || record.str("audio_id").isNotBlank()) null else records().firstOrNull {
+        val hasAttachments = record.str("audio_id").isNotBlank() || record.objects("attachments").isNotEmpty()
+        val previous = if (url.isEmpty() || hasAttachments) null else records().firstOrNull {
             it.str("deleted_at").isEmpty() && Capture.dedupKey(it.str("source_url")) == Capture.dedupKey(url)
         }
         if (previous != null) {
@@ -641,6 +642,24 @@ class Store private constructor(private val context: Context) :
         require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
         val dir = File(context.filesDir, "audio").apply { mkdirs() }
         return File(dir, "$id.m4a")
+    }
+
+    fun attachment(id: String): File {
+        require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
+        val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+        return File(dir, id)
+    }
+
+    fun thumbnail(id: String): File {
+        require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
+        val dir = File(context.cacheDir, "thumbnails").apply { mkdirs() }
+        return File(dir, "$id.jpg")
+    }
+
+    fun attachmentFile(id: String): File {
+        val general = attachment(id)
+        if (general.isFile) return general
+        return audio(id)
     }
 
     companion object {

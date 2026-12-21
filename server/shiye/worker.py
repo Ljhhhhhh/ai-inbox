@@ -17,6 +17,7 @@ from .store import touch, touch_item
 log = logging.getLogger("shiye.worker")
 HANDLERS = {
     "transcribe": processing.run_transcribe, "extract": processing.run_extract, "analyze": processing.run_analyze,
+    "extract_attachment": processing.run_extract_attachment,
     "reply": processing.run_reply, "question": processing.run_question, "insight": processing.run_insight,
     "embed": processing.run_embed, "knowledge_write": lambda j, _: knowledge.run_write(j),
     "knowledge_withdraw": lambda j, _: knowledge.run_withdraw(j),

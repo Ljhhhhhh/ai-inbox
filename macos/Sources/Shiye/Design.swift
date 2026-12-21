@@ -51,46 +51,33 @@ struct BrandMark: View {
 
     var body: some View {
         Canvas { context, canvasSize in
-            let sx = canvasSize.width / 210
-            let sy = canvasSize.height / 210
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
+            let sx = canvasSize.width / 240
+            let sy = canvasSize.height / 240
+            let scale = CGAffineTransform(scaleX: sx, y: sy)
 
-            var page = Path()
-            page.move(to: pt(42, 18))
-            page.addLine(to: pt(142, 18))
-            page.addLine(to: pt(188, 64))
-            page.addLine(to: pt(188, 106))
-            page.addCurve(to: pt(168, 126), control1: pt(188, 117), control2: pt(179, 126))
-            page.addLine(to: pt(151, 126))
-            page.addLine(to: pt(105, 164))
-            page.addLine(to: pt(59, 126))
-            page.addLine(to: pt(42, 126))
-            page.addCurve(to: pt(22, 106), control1: pt(31, 126), control2: pt(22, 117))
-            page.addLine(to: pt(22, 38))
-            page.addCurve(to: pt(42, 18), control1: pt(22, 27), control2: pt(31, 18))
-            page.closeSubpath()
+            let flap = CGMutablePath()
+            flap.move(to: CGPoint(x: 118, y: 28))
+            flap.addCurve(to: CGPoint(x: 202, y: 112), control1: CGPoint(x: 158, y: 28), control2: CGPoint(x: 202, y: 72))
+            flap.addCurve(to: CGPoint(x: 132, y: 98), control1: CGPoint(x: 180, y: 113), control2: CGPoint(x: 148, y: 114))
+            flap.addCurve(to: CGPoint(x: 118, y: 28), control1: CGPoint(x: 116, y: 82), control2: CGPoint(x: 117, y: 50))
+            flap.closeSubpath()
 
-            var tray = Path()
-            tray.move(to: pt(22, 141))
-            tray.addLine(to: pt(52, 141))
-            tray.addLine(to: pt(105, 187))
-            tray.addLine(to: pt(158, 141))
-            tray.addLine(to: pt(188, 141))
-            tray.addLine(to: pt(188, 174))
-            tray.addCurve(to: pt(169, 193), control1: pt(188, 186), control2: pt(181, 193))
-            tray.addLine(to: pt(41, 193))
-            tray.addCurve(to: pt(22, 174), control1: pt(29, 193), control2: pt(22, 186))
-            tray.closeSubpath()
+            let contour = CGMutablePath()
+            contour.move(to: CGPoint(x: 38, y: 158))
+            contour.addLine(to: CGPoint(x: 38, y: 68))
+            contour.addCurve(to: CGPoint(x: 78, y: 28), control1: CGPoint(x: 38, y: 44), control2: CGPoint(x: 54, y: 28))
+            contour.addLine(to: CGPoint(x: 118, y: 28))
+            contour.addCurve(to: CGPoint(x: 202, y: 112), control1: CGPoint(x: 158, y: 28), control2: CGPoint(x: 202, y: 72))
+            contour.addLine(to: CGPoint(x: 202, y: 172))
+            contour.addCurve(to: CGPoint(x: 162, y: 212), control1: CGPoint(x: 202, y: 196), control2: CGPoint(x: 186, y: 212))
+            contour.addLine(to: CGPoint(x: 92, y: 212))
 
-            var fold = Path()
-            fold.move(to: pt(142, 18))
-            fold.addLine(to: pt(188, 64))
-            fold.addLine(to: pt(142, 64))
-            fold.closeSubpath()
-
-            context.fill(page, with: .color(Palette.green))
-            context.fill(tray, with: .color(Palette.green))
-            context.fill(fold, with: .color(Palette.orange))
+            context.fill(Path(flap).applying(scale), with: .color(Palette.orange))
+            context.stroke(
+                Path(contour).applying(scale),
+                with: .color(Palette.green),
+                style: StrokeStyle(lineWidth: 22 * sx, lineCap: .round, lineJoin: .round)
+            )
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
@@ -183,11 +170,11 @@ struct PageTitle: View {
     var caption: String?
     var body: some View {
         HStack {
-            Text(title).font(Palette.title(25)).foregroundStyle(Palette.green)
+            Text(title).font(Palette.title(22)).foregroundStyle(Palette.green)
             Spacer()
             if let caption { Text(caption).foregroundStyle(Palette.muted).font(Palette.sans(13)) }
         }
-        .padding(.horizontal, 28).frame(height: 68)
+        .padding(.horizontal, 26).frame(height: 54)
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 }

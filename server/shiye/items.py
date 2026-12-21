@@ -102,13 +102,15 @@ def capture(conn, body: m.ItemIn, device_id) -> tuple[int, dict]:
                 return 200, _merge_duplicate(conn, dup["id"], body, text, url, device_id)
 
     audio = any(a.kind == "audio" for a in body.attachments)
-    kind = source_kind(url) if url else "voice" if audio else "text"
+    images_only = bool(body.attachments) and all(a.kind == "image" for a in body.attachments)
+    kind = source_kind(url) if url else "voice" if audio else "image" if images_only else "file" if body.attachments else "text"
     auto_type, auto_title, task = classify(text, body.captured_at, body.timezone)
     if url:
         auto_type, task = "article", None
         auto_title = clip(text.replace(url, "").strip(), 80) or clip(canonical.split("//", 1)[1], 80)
     elif not text.strip():
-        auto_type, auto_title, task = "idea", "语音记录" if audio else clip(body.attachments[0].filename, 60), None
+        default_title = "语音记录" if audio else "图片记录" if images_only else clip(body.attachments[0].filename, 60)
+        auto_type, auto_title, task = "idea", default_title, None
     typ = body.type or auto_type
     if typ == "task" and not task:
         task = new_task(text, body.captured_at, body.timezone)
@@ -130,13 +132,15 @@ def capture(conn, body: m.ItemIn, device_id) -> tuple[int, dict]:
          J(extraction), J(transcription) if transcription else None, J(task) if task else None, body.captured_at,
          body.timezone, device_id))
     for a in body.attachments:
-        conn.execute("INSERT INTO attachments (id, item_id, kind, filename, mime_type, byte_size, sha256, duration_ms) "
-                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+        ext_state = "pending" if a.kind in ("image", "file") else "not_applicable"
+        conn.execute("INSERT INTO attachments (id, item_id, kind, filename, mime_type, byte_size, sha256, duration_ms, extract_state) "
+                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                      (a.id, body.id, a.kind, clean(a.filename), a.mime_type, a.byte_size, a.sha256.lower(),
-                      a.duration_ms))
+                      a.duration_ms, ext_state))
+    has_rich = any(a.kind in ("image", "file") for a in body.attachments)
     if url:
         start_stage(conn, body.id, "extract")
-    elif body.capture_mode == "think" and text.strip():
+    elif body.capture_mode == "think" and text.strip() and not has_rich:
         from .conversation import start_think
         start_think(conn, body.id)
     reindex(conn, body.id)
@@ -377,6 +381,11 @@ def blob_path(attachment_id) -> Path:
     return get_settings().data_dir / "attachments" / s[:2] / s
 
 
+def thumb_path(attachment_id, max_px: int = 480) -> Path:
+    s = str(UUID(str(attachment_id)))
+    return get_settings().data_dir / "thumbnails" / s[:2] / f"{s}_{max_px}.jpg"
+
+
 def get_attachment(conn, attachment_id) -> dict:
     a = conn.execute("SELECT * FROM attachments WHERE id = %s", (attachment_id,)).fetchone()
     if not a:
@@ -416,8 +425,26 @@ def append_chunk(conn, attachment_id, offset: int, data: bytes) -> dict:
     a = conn.execute("UPDATE attachments SET uploaded_bytes = %s, state = %s WHERE id = %s RETURNING *",
                      (size, state, attachment_id)).fetchone()
     if state == "ready":
-        if a["kind"] == "audio" and get_settings().stt_provider != "none":
+        if a["kind"] == "audio" and a["message_id"] is None and get_settings().stt_provider != "none":
             start_stage(conn, a["item_id"], "transcribe")
+        if a["kind"] in ("image", "file"):
+            enqueue(conn, "extract_attachment", item_id=a["item_id"], entity_id=a["id"])
+        if a["message_id"] is not None:
+            touch(conn, "message", a["message_id"])
+            pending_att = conn.execute(
+                "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
+                (a["message_id"],),
+            ).fetchone()
+            if not pending_att:
+                reply = conn.execute(
+                    "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
+                    (a["message_id"],),
+                ).fetchone()
+                if reply and not conn.execute(
+                    "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
+                    (reply["id"],),
+                ).fetchone():
+                    enqueue(conn, "reply", item_id=a["item_id"], entity_id=reply["id"])
         touch_item(conn, a["item_id"])
     return a
 
@@ -617,6 +644,10 @@ def purge(conn, item_id) -> None:
     from .util import digest, plain
     for a in conn.execute("SELECT id FROM attachments WHERE item_id = %s", (item_id,)).fetchall():
         blob_path(a["id"]).unlink(missing_ok=True)
+        tdir = get_settings().data_dir / "thumbnails" / str(a["id"])[:2]
+        if tdir.is_dir():
+            for tf in tdir.glob(f"{a['id']}_*.jpg"):
+                tf.unlink(missing_ok=True)
     # 操作记录保存了完整响应，凡提到该条目的都要清掉。删除操作自身的回执只去掉文件名，仍可重放
     sid = str(item_id)
     conn.execute("UPDATE idempotency SET body = jsonb_set(body, '{external_copies}', '[]') WHERE body->>'item_id' = %s "

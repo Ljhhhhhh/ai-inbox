@@ -22,7 +22,7 @@ enum Kind: String, Codable, CaseIterable {
 }
 
 enum Source: String, Codable {
-    case wechat, web, x, github, voice, text
+    case wechat, web, x, github, voice, text, image, file
     var label: String {
         switch self {
         case .wechat: "公众号"
@@ -31,6 +31,8 @@ enum Source: String, Codable {
         case .github: "GitHub"
         case .voice: "语音"
         case .text: "文字"
+        case .image: "图片"
+        case .file: "文件"
         }
     }
 
@@ -74,6 +76,19 @@ struct Reading: Codable, Equatable {
     var recommendations: [Recommendation]
 }
 
+struct Attachment: Codable, Identifiable, Equatable {
+    var id: UUID = UUID()
+    var kind: String
+    var filename: String
+    var mimeType: String
+    var byteSize: Int
+    var sha256: String
+    var state: String = "pending"
+    var extractState: String?
+    var extractedText: String?
+    var durationMs: Int?
+}
+
 struct Message: Codable, Identifiable, Equatable {
     enum Role: String, Codable { case user, assistant }
     var id: UUID = UUID()
@@ -85,6 +100,7 @@ struct Message: Codable, Identifiable, Equatable {
     var status: String?
     var error: String?
     var citations: [Citation]?
+    var attachments: [Attachment]?
 }
 
 struct Reminder: Codable, Equatable {
@@ -116,6 +132,7 @@ struct Entry: Codable, Identifiable, Equatable {
     var source: Source = .text
     var sourceUrl: URL?
     var audioId: UUID?
+    var attachments: [Attachment]?
     var serverTranscription: ServerTranscription?
     var paragraphs: [Paragraph] = []
     var reading: Reading?
@@ -155,6 +172,55 @@ struct Entry: Codable, Identifiable, Equatable {
         return originalText.isEmpty ? "已保留录音。" : originalText
     }
 
+    /// 列表卡片的副预览：避免与标题重复，优先展示摘要、最新 AI 回复或正文后续内容。
+    var listPreview: String? {
+        func clean(_ value: String) -> String {
+            value.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\n", with: " ")
+        }
+        let normTitle = clean(title)
+        func distinct(_ candidate: String?) -> String? {
+            guard let candidate else { return nil }
+            let text = clean(candidate)
+            guard !text.isEmpty, text != normTitle else { return nil }
+            if normTitle.count >= 8 && text.hasPrefix(normTitle) {
+                let tail = text.dropFirst(normTitle.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                return tail.isEmpty ? nil : String(tail)
+            }
+            if text.count >= 8 && normTitle.hasPrefix(text) { return nil }
+            return text
+        }
+
+        if kind == .article {
+            if let s = distinct(reading?.summary) { return s }
+            if let s = distinct(paragraphs.first?.text) { return s }
+            if sourceUrl != nil { return "已保留来源链接" }
+        }
+        if let reply = messages.last(where: { $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            let firstLine = reply.text
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            if let s = distinct(firstLine) { return s }
+        }
+        let lines = originalText
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if lines.count > 1, let s = distinct(lines.dropFirst().joined(separator: " ")) {
+            return s
+        }
+        if let s = distinct(originalText) { return s }
+        if let atts = attachments, !atts.isEmpty {
+            let imgs = atts.filter { $0.kind == "image" }.count
+            let files = atts.filter { $0.kind == "file" }.count
+            if imgs > 0 && files > 0 { return "图片 ×\(imgs) · 文件 ×\(files)" }
+            if imgs > 0 { return imgs == 1 ? "图片附件" : "图片 ×\(imgs)" }
+            if files > 0 { return files == 1 ? atts.first(where: { $0.kind == "file" })?.filename : "文件 ×\(files)" }
+        }
+        return originalText.isEmpty ? "已保留录音" : nil
+    }
+
     var statusLabel: String {
         switch kind {
         case .article:
@@ -175,18 +241,30 @@ struct Entry: Codable, Identifiable, Equatable {
         }
     }
 
-    static func capture(_ text: String, kind override: Kind?, audioId: UUID?, now: Date = Date(), calendar: Calendar = .current) -> Entry {
+    static func capture(_ text: String, kind override: Kind?, audioId: UUID?, attachments: [Attachment] = [],
+                        now: Date = Date(), calendar: Calendar = .current) -> Entry {
         let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let url = firstWebURL(in: normalized)
         let reminderIntent = ["提醒我", "明天下午", "待办", "记得", "帮我发", "发给"].contains { text.contains($0) }
         let kind = override ?? (url != nil ? .article : reminderIntent ? .task : .idea)
         let summaryLine = normalized.components(separatedBy: .newlines).first ?? normalized
-        let title = summaryLine.isEmpty ? "语音记录" : String(summaryLine.prefix(72))
+        let imagesOnly = !attachments.isEmpty && attachments.allSatisfy { $0.kind == "image" }
+        let fallbackTitle: String
+        if audioId != nil { fallbackTitle = "语音记录" }
+        else if imagesOnly { fallbackTitle = "图片记录" }
+        else if let first = attachments.first { fallbackTitle = String(first.filename.prefix(72)) }
+        else { fallbackTitle = "新记录" }
+        let title = summaryLine.isEmpty ? fallbackTitle : String(summaryLine.prefix(72))
         var entry = Entry(kind: kind, title: title, originalText: text)
         entry.autoKind = override == nil
-        entry.source = url.map(Source.classify) ?? (audioId != nil ? .voice : .text)
+        if let url { entry.source = Source.classify(url) }
+        else if audioId != nil { entry.source = .voice }
+        else if imagesOnly { entry.source = .image }
+        else if !attachments.isEmpty { entry.source = .file }
+        else { entry.source = .text }
         entry.sourceUrl = url
         entry.audioId = audioId
+        entry.attachments = attachments.isEmpty ? nil : attachments
         entry.createdAt = now
         entry.timezone = calendar.timeZone.identifier
         if kind == .task {

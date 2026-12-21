@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel
 
-from . import fetch, llm, search, transcribe
+from . import fetch, llm, media, search, transcribe
 from .config import get_settings
 from .conversation import skills, start_think
 from .db import J, tx, write
@@ -47,6 +47,92 @@ def mark_running(job: dict) -> None:
                                 (job["entity_id"],)).rowcount:
                 raise Superseded
             touch(conn, "question", job["entity_id"])
+
+
+# ---------- 附件提取与多模态识图 ----------
+class ImageExtractOut(BaseModel):
+    description: str
+    ocr_text: str
+
+
+VISION_PROMPT = """你正在帮用户整理收件箱中的图片，以便后续搜索和讨论。
+请准确描述图片的主要内容（1-3 句，具体指出主体、场景、关键数字或结论），并尽可能完整地提取图片中可见的文字（OCR）。
+不要猜测图中看不清的内容；如果图中没有文字，ocr_text 输出空字符串。"""
+
+
+def run_extract_attachment(job: dict, cancelled) -> None:
+    with tx() as conn:
+        it = _item(conn, job)
+        a = conn.execute("SELECT * FROM attachments WHERE id = %s AND item_id = %s",
+                         (job["entity_id"], it["id"])).fetchone()
+    if not a or a["state"] != "ready":
+        with write() as conn:
+            fence(conn, job)
+            finish(conn, job)
+        return
+    path = blob_path(a["id"])
+    if not path.is_file():
+        raise JobError("attachment_missing", "附件文件不存在。")
+
+    if a["kind"] == "file":
+        state, text, err_msg = media.extract_file_text(path, a["mime_type"], a["filename"], cancelled=cancelled)
+        err = {"code": "extract_unavailable" if state == "unavailable" else "extract_failed",
+               "message": err_msg, "retryable": False} if err_msg and state in ("unavailable", "failed") else None
+    elif a["kind"] == "image":
+        vis_ok, vis_why, _, _ = llm.vision_status()
+        if not vis_ok:
+            state = "unavailable"
+            text = None
+            err = {"code": "vision_unavailable", "message": vis_why or "多模态识图暂不可用。", "retryable": False}
+        else:
+            mime, img_bytes = media.prepare_image_for_vision(path, a["mime_type"])
+            prompt = f"文件名：{a['filename']}\n请描述图片内容并提取图中文字。"
+            r, _ = llm.complete(ImageExtractOut, VISION_PROMPT, prompt, purpose="vision", version="vision-1",
+                                job_id=job["id"], cancelled=cancelled, images=[(mime, img_bytes)], use_vision_config=True)
+            parts = []
+            if r.description.strip():
+                parts.append(r.description.strip())
+            if r.ocr_text.strip():
+                parts.append("图中文字：\n" + r.ocr_text.strip())
+            text = clean("\n\n".join(parts)).strip()[:40_000] or None
+            state = "succeeded" if text else "not_applicable"
+            err = None
+    else:
+        state, text, err = "not_applicable", None, None
+
+    with write() as conn:
+        fence(conn, job)
+        it = _item(conn, job)
+        conn.execute("UPDATE attachments SET extract_state = %s, extracted_text = %s, extract_error = %s WHERE id = %s",
+                     (state, text, J(err) if err else None, a["id"]))
+        if a["message_id"] is not None:
+            touch(conn, "message", a["message_id"])
+            still_pending = conn.execute(
+                "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
+                (a["message_id"],),
+            ).fetchone()
+            if not still_pending:
+                reply = conn.execute(
+                    "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
+                    (a["message_id"],),
+                ).fetchone()
+                if reply and not conn.execute(
+                    "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
+                    (reply["id"],),
+                ).fetchone():
+                    from .jobs import enqueue
+                    enqueue(conn, "reply", item_id=it["id"], entity_id=reply["id"])
+        elif it["capture_mode"] == "think":
+            still_pending = conn.execute(
+                "SELECT 1 FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind IN ('image','file') "
+                "AND (state <> 'ready' OR extract_state = 'pending')",
+                (it["id"],),
+            ).fetchone()
+            if not still_pending:
+                start_think(conn, it["id"])
+        reindex(conn, it["id"])
+        finish(conn, job)
+        touch_item(conn, it["id"])
 
 
 # ---------- 转写 ----------
@@ -395,9 +481,32 @@ def run_reply(job: dict, cancelled) -> None:
         snap = conn.execute("SELECT * FROM snapshots WHERE id = %s AND item_id = %s",
                             (sel["snapshot_id"] if sel else sid, it["id"])).fetchone() if (sel or sid) else None
         hits = search.search(conn, ask["text"], item_ids=[it["id"]], fields=["snapshot"], limit=3) if ask and snap else []
+        atts = conn.execute("SELECT * FROM attachments WHERE item_id = %s AND state = 'ready' ORDER BY created_at, id",
+                            (it["id"],)).fetchall()
     history = [m for m in msgs if m["seq"] < me["seq"] and m["status"] == "succeeded"]
+    allowed_mids = {m["id"] for m in history}
+    atts = [a for a in atts if a["message_id"] is None or str(a["message_id"]) in allowed_mids]
     own = [it["raw_text"], it["body_text"], it["note"], *(m["text"] for m in history if m["role"] == "user")]
     parts = [llm.wrap("原始记录", f"类型：{it['type']}\n标题：{it['title']}\n内容：{it['body_text'][:20000]}\n笔记：{it['note'][:5000]}", nonce)]
+    if atts:
+        att_lines = []
+        for a in atts:
+            label = f"- [{a['kind']}] {a['filename']} ({a['mime_type']})"
+            if a.get("extracted_text"):
+                label += "\n" + a["extracted_text"][:8000]
+            att_lines.append(label)
+        parts.append(llm.wrap("附件内容", "\n\n".join(att_lines)[:24000], nonce))
+    vision_images: list[tuple[str, bytes]] = []
+    if llm.vision_status()[0]:
+        ask_id = str(ask["id"]) if ask else None
+        img_atts = [a for a in atts if a["kind"] == "image"]
+        prioritized = [a for a in img_atts if ask_id and str(a["message_id"]) == ask_id] + [
+            a for a in img_atts if not (ask_id and str(a["message_id"]) == ask_id)
+        ]
+        for a in prioritized[:4]:
+            p = blob_path(a["id"])
+            if p.is_file():
+                vision_images.append(media.prepare_image_for_vision(p, a["mime_type"]))
     paras: dict[str, dict] = {}
     if snap:
         allp = snap["paragraphs"]
@@ -420,7 +529,8 @@ def run_reply(job: dict, cancelled) -> None:
     model = {"question": QuestionOut, "think": ThinkOut, "value": ValueOut, "conclusion": ConclusionOut, "text": TextOut}[output]
     version = f"{s.id}-{s.version}" if s else "chat-1"
     r, u = llm.complete(model, s.prompt if s else CHAT, "\n\n".join(parts), purpose=f"reply:{s.id if s else 'chat'}",
-                        version=version, job_id=job["id"], cancelled=cancelled)
+                        version=version, job_id=job["id"], cancelled=cancelled,
+                        images=vision_images or None)
     kind, structured, cites = "analysis", None, []
     if output == "question":
         question = one_question(r.question)
@@ -745,6 +855,38 @@ def record_failure(conn, job: dict, err: dict, retry_at: str | None) -> None:
         conn.execute("UPDATE questions SET status = %s, error = %s WHERE id = %s AND status IN ('queued','running')",
                      ("queued" if retry_at else "failed", J(err), eid))
         touch(conn, "question", eid)
+    elif k == "extract_attachment" and not retry_at:
+        a = conn.execute("UPDATE attachments SET extract_state = 'failed', extract_error = %s WHERE id = %s RETURNING item_id, message_id",
+                         (J(err), eid)).fetchone()
+        if a:
+            if a["message_id"] is not None:
+                touch(conn, "message", a["message_id"])
+                still_pending = conn.execute(
+                    "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
+                    (a["message_id"],),
+                ).fetchone()
+                if not still_pending:
+                    reply = conn.execute(
+                        "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
+                        (a["message_id"],),
+                    ).fetchone()
+                    if reply and not conn.execute(
+                        "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
+                        (reply["id"],),
+                    ).fetchone():
+                        from .jobs import enqueue
+                        enqueue(conn, "reply", item_id=a["item_id"], entity_id=reply["id"])
+            else:
+                it = conn.execute("SELECT id, capture_mode FROM items WHERE id = %s AND deleted_at IS NULL", (a["item_id"],)).fetchone()
+                if it and it["capture_mode"] == "think":
+                    still_pending = conn.execute(
+                        "SELECT 1 FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind IN ('image','file') "
+                        "AND (state <> 'ready' OR extract_state = 'pending')",
+                        (it["id"],),
+                    ).fetchone()
+                    if not still_pending:
+                        start_think(conn, it["id"])
+            touch_item(conn, a["item_id"])
     elif k in ("knowledge_write", "knowledge_withdraw") and not retry_at:
         d = conn.execute("UPDATE knowledge_drafts SET status = 'failed', updated_at = now() WHERE id = %s RETURNING version",
                          (eid,)).fetchone()

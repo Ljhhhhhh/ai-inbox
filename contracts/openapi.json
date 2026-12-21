@@ -3384,6 +3384,162 @@
     }
    }
   },
+  "/v1/attachments/{attachment_id}/thumbnail": {
+   "get": {
+    "tags": [
+     "附件"
+    ],
+    "summary": "Attachment Thumbnail",
+    "operationId": "attachment_thumbnail_v1_attachments__attachment_id__thumbnail_get",
+    "parameters": [
+     {
+      "name": "attachment_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Attachment Id"
+      }
+     },
+     {
+      "name": "max_px",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "integer",
+       "maximum": 1024,
+       "minimum": 64,
+       "default": 480,
+       "title": "Max Px"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response"
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
   "/v1/reminders": {
    "get": {
     "tags": [
@@ -9101,6 +9257,18 @@
       "format": "uuid",
       "title": "Item Id"
      },
+     "message_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Message Id"
+     },
      "kind": {
       "type": "string",
       "title": "Kind"
@@ -9143,6 +9311,39 @@
        "ready"
       ],
       "title": "State"
+     },
+     "extract_state": {
+      "type": "string",
+      "enum": [
+       "not_applicable",
+       "pending",
+       "succeeded",
+       "failed",
+       "unavailable"
+      ],
+      "title": "Extract State",
+      "default": "not_applicable"
+     },
+     "extracted_text": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Extracted Text"
+     },
+     "extract_error": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ErrorInfo"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "created_at": {
       "type": "string",
@@ -9274,6 +9475,16 @@
      },
      "semantic_search": {
       "$ref": "#/components/schemas/Capability"
+     },
+     "vision": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Capability"
+       },
+       {
+        "type": "null"
+       }
+      ]
      },
      "knowledge": {
       "items": {
@@ -11849,6 +12060,13 @@
        }
       ]
      },
+     "attachments": {
+      "items": {
+       "$ref": "#/components/schemas/Attachment"
+      },
+      "type": "array",
+      "title": "Attachments"
+     },
      "citations": {
       "items": {
        "$ref": "#/components/schemas/MessageCitation"
@@ -11957,8 +12175,8 @@
      "text": {
       "type": "string",
       "maxLength": 20000,
-      "minLength": 1,
-      "title": "Text"
+      "title": "Text",
+      "default": ""
      },
      "reply_id": {
       "anyOf": [
@@ -11993,12 +12211,19 @@
         "type": "null"
        }
       ]
+     },
+     "attachments": {
+      "items": {
+       "$ref": "#/components/schemas/AttachmentIn"
+      },
+      "type": "array",
+      "maxItems": 20,
+      "title": "Attachments"
      }
     },
     "type": "object",
     "required": [
-     "id",
-     "text"
+     "id"
     ],
     "title": "MessageIn"
    },
@@ -13363,7 +13588,9 @@
        "x",
        "github",
        "voice",
-       "text"
+       "text",
+       "image",
+       "file"
       ],
       "title": "Kind"
      },

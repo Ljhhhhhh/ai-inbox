@@ -71,7 +71,7 @@ def items_json(conn, ids: list) -> dict[str, dict]:
     if not ids:
         return {}
     by = {k: defaultdict(list) for k in ("att", "con")}
-    for a in conn.execute("SELECT * FROM attachments WHERE item_id = ANY(%s) ORDER BY created_at, id", (ids,)):
+    for a in conn.execute("SELECT * FROM attachments WHERE item_id = ANY(%s) AND message_id IS NULL ORDER BY created_at, id", (ids,)):
         by["att"][a["item_id"]].append(a)
     for c in conn.execute("SELECT id, item_id, field, text, base_version, device_id, created_at FROM item_conflicts "
                           "WHERE item_id = ANY(%s) ORDER BY created_at", (ids,)):
@@ -110,7 +110,14 @@ MESSAGE_COLS = ("id, item_id, seq, role, kind, skill_id, text, status, error, re
 
 
 def messages_json(conn, where: str, args: tuple) -> list[dict]:
-    return [plain(r) for r in conn.execute(f"SELECT {MESSAGE_COLS} FROM messages WHERE {where} ORDER BY seq", args)]
+    rows = conn.execute(f"SELECT {MESSAGE_COLS} FROM messages WHERE {where} ORDER BY seq", args).fetchall()
+    if not rows:
+        return []
+    mids = [r["id"] for r in rows]
+    atts: dict = defaultdict(list)
+    for a in conn.execute("SELECT * FROM attachments WHERE message_id = ANY(%s) ORDER BY created_at, id", (mids,)):
+        atts[a["message_id"]].append(a)
+    return [plain(r | {"attachments": atts[r["id"]]}) for r in rows]
 
 
 def message_json(conn, message_id) -> dict:
@@ -216,6 +223,11 @@ def reindex(conn, item_id) -> None:
     for m in conn.execute("SELECT id, text FROM messages WHERE item_id = %s AND status = 'succeeded' AND text <> ''",
                           (item_id,)):
         add("message", m["text"], message_id=m["id"])
+    for a in conn.execute("SELECT filename, extracted_text, message_id FROM attachments WHERE item_id = %s ORDER BY created_at, id",
+                          (item_id,)):
+        parts = [p for p in (a["filename"], a["extracted_text"]) if (p or "").strip()]
+        if parts:
+            add("attachment", "\n".join(parts), message_id=a["message_id"])
     model_by_text = {t: (m, e) for (t, m), e in old.items()}
     with conn.cursor() as cur:
         cur.executemany(

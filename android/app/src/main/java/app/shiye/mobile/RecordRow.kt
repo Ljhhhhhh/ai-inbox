@@ -92,7 +92,18 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                     Text(item.str("title"), Modifier.weight(1f), color = colors.pine, style = MaterialTheme.typography.titleMedium)
                     Meta(displayTime(item.str("created_at"), pattern = "HH:mm"))
                 }
-                val preview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
+                val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
+                val preview = rawPreview.ifBlank {
+                    val atts = item.objects("attachments").filter { it.str("kind") != "audio" }
+                    val imgs = atts.count { it.str("kind") == "image" }
+                    val files = atts.count { it.str("kind") == "file" }
+                    when {
+                        imgs > 0 && files > 0 -> "图片 ×$imgs · 文件 ×$files"
+                        imgs > 0 -> if (imgs == 1) "图片附件" else "图片 ×$imgs"
+                        files > 0 -> if (files == 1) atts.first { it.str("kind") == "file" }.str("filename") else "文件 ×$files"
+                        else -> ""
+                    }
+                }
                 if (preview.isNotBlank() && preview.trim() != item.str("title")) {
                     Text(preview, maxLines = 2, overflow = TextOverflow.Ellipsis, color = colors.quiet)
                 }

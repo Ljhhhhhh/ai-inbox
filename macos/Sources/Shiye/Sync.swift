@@ -88,6 +88,7 @@ extension Store {
             try await pull(api)
             updateSettings { $0.lastSync = Date() }
             syncStatus = nil
+            if notice == "已存本机，等待同步。" { notice = nil }
             retryDelay = 2
             nextAutomaticSync = Date().addingTimeInterval(4)
             removeTombstoneAudio()
@@ -483,15 +484,21 @@ extension Store {
                     }
                 }
                 if let source = entry.sourceUrl { fields["url"] = source.absoluteString }
+                var wireAttachments: [JSON] = []
                 if let audioId = entry.audioId {
                     let data = try Data(contentsOf: audioURL(audioId), options: .mappedIfSafe)
                     guard !data.isEmpty, data.count <= 200 * 1024 * 1024 else {
                         throw ClientFailure(message: "录音为空或超过 200 MiB，请保留本机副本并检查录音。")
                     }
                     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                    fields["attachments"] = [["id": audioId.wire, "kind": "audio", "filename": "voice.m4a",
-                                              "mime_type": "audio/mp4", "byte_size": data.count, "sha256": hash]]
+                    wireAttachments.append(["id": audioId.wire, "kind": "audio", "filename": "voice.m4a",
+                                            "mime_type": "audio/mp4", "byte_size": data.count, "sha256": hash])
                 }
+                for att in entry.attachments ?? [] where att.id != entry.audioId {
+                    wireAttachments.append(["id": att.id.wire, "kind": att.kind, "filename": att.filename,
+                                            "mime_type": att.mimeType, "byte_size": att.byteSize, "sha256": att.sha256])
+                }
+                if !wireAttachments.isEmpty { fields["attachments"] = wireAttachments }
                 return try API.wire("POST", "/items", fields)
             }
             if entry.deleted { return try API.wire("DELETE", item + "?remove_external_copies=false") }
@@ -532,6 +539,12 @@ extension Store {
             if let snapshot = intent.selectedSnapshot, let paragraph = intent.selectedParagraph, !paragraph.hasPrefix("message-") {
                 fields["selection"] = ["snapshot_id": snapshot, "paragraph_ids": [paragraph]]
             }
+            if let atts = message.attachments, !atts.isEmpty {
+                fields["attachments"] = atts.map { att -> JSON in
+                    ["id": att.id.wire, "kind": att.kind, "filename": att.filename,
+                     "mime_type": att.mimeType, "byte_size": att.byteSize, "sha256": att.sha256]
+                }
+            }
             return try API.wire("POST", item + "/messages", fields)
         case .publish:
             guard let excerpt = intent.excerpt, let version = excerpt.version, let hash = excerpt.hash else { return nil }
@@ -568,8 +581,18 @@ extension Store {
            !original.utf8.elementsEqual(received.utf8) {
             throw ClientFailure(message: "服务端回执中的原文与本机不同。本机原文已保留，请检查服务器。")
         }
-        if wire.path == "/items", let id = intent.entry?.audioId, response.uuid("merged_from") == nil {
-            try await upload(id, through: api)
+        if wire.path == "/items", response.uuid("merged_from") == nil {
+            if let id = intent.entry?.audioId {
+                try await upload(id, url: audioURL(id), through: api)
+            }
+            for att in intent.entry?.attachments ?? [] where att.id != intent.entry?.audioId {
+                try await upload(att.id, url: attachmentURL(att.id), through: api)
+            }
+        }
+        if intent.action == .reply, let atts = intent.message?.attachments {
+            for att in atts {
+                try await upload(att.id, url: attachmentURL(att.id), through: api)
+            }
         }
         let item = response.object("item").isEmpty && response.uuid("id") == intent.entryId && response.string("type") != nil
             ? response : response.object("item")
@@ -629,25 +652,25 @@ extension Store {
         if let desired, desired.deleted, let id = desired.audioId { try? FileManager.default.removeItem(at: audioURL(id)) }
     }
 
-    private func upload(_ id: UUID, through api: API) async throws {
+    private func upload(_ id: UUID, url: URL, through api: API) async throws {
         let path = "/attachments/\(id.wire)"
         var state = try await api.request("GET", path)
         if state.string("state") == "ready" { return }
-        let file = try FileHandle(forReadingFrom: audioURL(id))
+        let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         while state.string("state") != "ready" {
             let offset = state.number("uploaded_bytes") ?? 0
             guard offset >= 0 else { throw ClientFailure(message: "服务器返回无效续传位置。") }
             try file.seek(toOffset: UInt64(offset))
             guard let chunk = try file.read(upToCount: 2 * 1024 * 1024), !chunk.isEmpty else {
-                throw ClientFailure(message: "录音续传尚未完成，请检查原文件。")
+                throw ClientFailure(message: "附件续传尚未完成，请检查原文件。")
             }
             do {
                 state = try await api.send(WireRequest(method: "PATCH", path: path + "/content", body: chunk), headers: [
                     "Content-Type": "application/octet-stream", "Upload-Offset": String(offset)
                 ])
                 guard state.string("state") == "ready" || (state.number("uploaded_bytes") ?? 0) > offset else {
-                    throw ClientFailure(message: "服务器未推进录音上传。")
+                    throw ClientFailure(message: "服务器未推进附件上传。")
                 }
             } catch let failure as ServerFailure where failure.code == "offset_mismatch" {
                 guard let current = failure.details.number("uploaded_bytes"), offset != current else { throw failure }

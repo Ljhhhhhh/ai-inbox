@@ -2,10 +2,413 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
+private struct DetailPopoverRow: View {
+    let icon: String
+    let title: String
+    var subtitle: String?
+    var selected = false
+    var destructive = false
+    var disabled = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: subtitle == nil ? .center : .top, spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        disabled ? Palette.muted.opacity(0.5)
+                            : destructive ? Palette.orange
+                            : selected ? Palette.green : Palette.muted
+                    )
+                    .frame(width: 16)
+                    .padding(.top, subtitle == nil ? 0 : 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
+                        .foregroundStyle(
+                            disabled ? Palette.muted.opacity(0.55)
+                                : destructive ? Palette.orange
+                                : selected ? Palette.green : Palette.ink
+                        )
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(Palette.sans(11))
+                            .foregroundStyle(Palette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Palette.green)
+                        .padding(.top, subtitle == nil ? 0 : 2)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, subtitle == nil ? 6 : 7)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(disabled ? .clear : selected ? Palette.selected : hovering ? Palette.parchment : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .onHover { hovering = $0 }
+        .pointer()
+    }
+}
+
+private struct SkillPickerPopover: View {
+    let activeSkill: Skill
+    let waiting: Bool
+    let onSelect: (Skill) -> Void
+    let onStop: () -> Void
+    @State private var open = false
+    @State private var hovering = false
+
+    private var hasActiveSkill: Bool { activeSkill != .general }
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.18)) { open.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .medium))
+                Text(hasActiveSkill ? activeSkill.label : "选择 Skill")
+                    .font(Palette.sans(12).weight(hasActiveSkill ? .semibold : .medium))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+                    .animation(.snappy(duration: 0.18), value: open)
+            }
+            .foregroundStyle(hasActiveSkill ? Palette.green : (hovering || open ? Palette.ink : Palette.muted))
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(
+                Capsule().fill(
+                    hasActiveSkill ? Palette.selected : (hovering || open ? Palette.parchment : .clear)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    open ? Palette.line : (hasActiveSkill ? Palette.green.opacity(0.2) : Palette.line.opacity(0.65)),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointer()
+        .help("切换 AI 思考框架")
+        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 3) {
+                DetailPopoverRow(
+                    icon: "bubble.left.and.bubble.right",
+                    title: Skill.grillMe.label,
+                    subtitle: "逐轮追问，厘清核心问题",
+                    selected: activeSkill == .grillMe,
+                    disabled: waiting
+                ) {
+                    open = false
+                    onSelect(.grillMe)
+                }
+                DetailPopoverRow(
+                    icon: "scale.3d",
+                    title: Skill.feasibility.label,
+                    subtitle: "拆解价值假设、约束与验证",
+                    selected: activeSkill == .feasibility,
+                    disabled: waiting
+                ) {
+                    open = false
+                    onSelect(.feasibility)
+                }
+                if hasActiveSkill {
+                    Rectangle()
+                        .fill(Palette.line.opacity(0.55))
+                        .frame(height: 1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                    DetailPopoverRow(
+                        icon: "xmark.circle",
+                        title: "退出当前 Skill",
+                        selected: false
+                    ) {
+                        open = false
+                        onStop()
+                    }
+                }
+            }
+            .padding(6)
+            .frame(width: 214)
+            .background(Palette.paper)
+        }
+    }
+}
+
+private struct RecordActionsPopover: View {
+    let entry: Entry
+    let onArchive: () -> Void
+    let onCorrectKind: (Kind) -> Void
+    let onDelete: () -> Void
+    @State private var open = false
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.16)) { open.toggle() }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(hovering || open ? Palette.ink : Palette.muted)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(hovering || open ? Palette.parchment : .clear)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointer()
+        .accessibilityLabel("记录操作")
+        .help("记录操作")
+        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 2) {
+                DetailPopoverRow(
+                    icon: entry.archived ? "tray.and.arrow.up" : "archivebox",
+                    title: entry.archived ? "恢复到收件箱" : "归档"
+                ) {
+                    open = false
+                    onArchive()
+                }
+                Rectangle()
+                    .fill(Palette.line.opacity(0.55))
+                    .frame(height: 1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                Text("修正分类")
+                    .font(Palette.sans(11))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 9)
+                    .padding(.top, 2)
+                ForEach(Kind.allCases, id: \.self) { kind in
+                    DetailPopoverRow(
+                        icon: kind.icon,
+                        title: kind.label,
+                        selected: kind == entry.kind,
+                        disabled: kind == entry.kind
+                    ) {
+                        open = false
+                        onCorrectKind(kind)
+                    }
+                }
+                Rectangle()
+                    .fill(Palette.line.opacity(0.55))
+                    .frame(height: 1)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                DetailPopoverRow(
+                    icon: "trash",
+                    title: "删除记录…",
+                    destructive: true
+                ) {
+                    open = false
+                    onDelete()
+                }
+            }
+            .padding(6)
+            .frame(width: 164)
+            .background(Palette.paper)
+        }
+    }
+}
+
+private struct FormattedMessageView: View {
+    let text: String
+
+    private struct Block: Identifiable {
+        let id: Int
+        let bullet: String?
+        let leadLabel: String?
+        let content: String
+    }
+
+    private var blocks: [Block] {
+        let rawLines = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+
+        return rawLines.enumerated().map { idx, line in
+            // Detect bullet / numbered list prefix
+            var working = line
+            var bullet: String?
+            if working.hasPrefix("- ") || working.hasPrefix("• ") || working.hasPrefix("* ") {
+                bullet = "•"
+                working = String(working.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            } else if let range = working.range(of: #"^\d+[\.、]\s*"#, options: .regularExpression) {
+                bullet = String(working[range]).trimmingCharacters(in: .whitespaces)
+                working = String(working[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+            }
+
+            // Detect short Chinese structured lead label (e.g. "价值假设：", "可行性约束：", "下一步：")
+            var leadLabel: String?
+            if !working.hasPrefix("**"),
+               let colonRange = working.range(of: "：") {
+                let prefix = String(working[..<colonRange.lowerBound])
+                if (2...8).contains(prefix.count),
+                   !prefix.contains("，"), !prefix.contains("。"), !prefix.contains(" ") {
+                    leadLabel = prefix + "："
+                    working = String(working[colonRange.upperBound...]).trimmingCharacters(in: .whitespaces)
+                }
+            }
+
+            return Block(id: idx, bullet: bullet, leadLabel: leadLabel, content: working)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(blocks) { block in
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    if let bullet = block.bullet {
+                        Text(bullet)
+                            .font(Palette.sans(14).weight(.semibold))
+                            .foregroundStyle(Palette.green)
+                            .frame(minWidth: 14, alignment: .leading)
+                    }
+                    renderedLine(leadLabel: block.leadLabel, content: block.content)
+                        .font(Palette.sans(14.5))
+                        .lineSpacing(6)
+                        .foregroundStyle(Palette.ink)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func renderedLine(leadLabel: String?, content: String) -> Text {
+        let bodyAttr = (try? AttributedString(
+            markdown: content,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(content)
+
+        if let leadLabel {
+            var lead = AttributedString(leadLabel)
+            lead.font = Palette.sans(14.5).weight(.semibold)
+            lead.foregroundColor = Palette.green
+            return Text(lead + bodyAttr)
+        }
+        return Text(bodyAttr)
+    }
+}
+
+private struct MessageGhostButton: View {
+    let icon: String
+    let title: String
+    var active = false
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11, weight: .medium))
+                Text(title)
+                    .font(Palette.sans(12).weight(.medium))
+            }
+            .foregroundStyle(active ? Palette.green : hovering ? Palette.ink : Palette.muted)
+            .padding(.horizontal, 8)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(active ? Palette.selected : hovering ? Palette.parchment : .clear)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .pointer()
+    }
+}
+
+private struct DiscussionKeyBridge: NSViewRepresentable {
+    var isActive: Bool
+    var onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(isActive: isActive, onSubmit: onSubmit) }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        view.coordinator = context.coordinator
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.onSubmit = onSubmit
+        nsView.coordinator = context.coordinator
+    }
+
+    final class Coordinator {
+        var isActive: Bool
+        var onSubmit: () -> Void
+        init(isActive: Bool, onSubmit: @escaping () -> Void) {
+            self.isActive = isActive
+            self.onSubmit = onSubmit
+        }
+    }
+
+    final class BridgeView: NSView {
+        weak var coordinator: Coordinator?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let coord = self.coordinator, coord.isActive,
+                      let win = self.window, event.window === win else { return event }
+                guard event.keyCode == 36 || event.keyCode == 76 else { return event }
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                if flags.contains(.shift) || flags.contains(.option) || flags.contains(.control) {
+                    return event
+                }
+                if let textView = win.firstResponder as? NSTextView, textView.hasMarkedText() {
+                    return event
+                }
+                coord.onSubmit()
+                return nil
+            }
+        }
+
+        private func removeMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        deinit { removeMonitor() }
+    }
+}
+
 struct DetailView: View {
     @ObservedObject var store: Store
     let entry: Entry
     @State private var reply = ""
+    @State private var replyAttachments: [Attachment] = []
+    @State private var composerDropTargeted = false
     @State private var bodyDraft = ""
     @State private var partial = false
     @State private var showSupplement = false
@@ -16,9 +419,15 @@ struct DetailView: View {
     @State private var reminderDate = Date()
     @State private var audio: AVAudioPlayer?
     @State private var playback = false
+    @State private var copiedMessageId: UUID?
+    @FocusState private var composerFocused: Bool
 
     var waitingForReply: Bool {
         store.isProcessing(entry.id) || entry.messages.contains { ["queued", "running"].contains($0.status ?? "") }
+    }
+
+    private var canSendReply: Bool {
+        (!reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !replyAttachments.isEmpty) && !waitingForReply
     }
 
     var body: some View {
@@ -26,10 +435,17 @@ struct DetailView: View {
             header
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-                        if store.tab != .discussion { sourceLine }
-                        Text(entry.title).font(Palette.title(31)).foregroundStyle(Palette.green).textSelection(.enabled)
-                        if store.tab == .discussion { sourceLine }
+                    VStack(alignment: .leading, spacing: 20) {
+                        if store.tab == .discussion {
+                            discussionPromptHeader
+                        } else {
+                            sourceLine
+                            Text(entry.title)
+                                .font(Palette.title(28))
+                                .foregroundStyle(Palette.green)
+                                .lineSpacing(4)
+                                .textSelection(.enabled)
+                        }
                         if let conflict = store.library.conflicts[entry.id.wire] {
                             conflictCard(conflict)
                         }
@@ -59,8 +475,8 @@ struct DetailView: View {
                         case .discussion: discussion
                         }
                     }
-                    .frame(maxWidth: 620, alignment: .leading)
-                    .padding(.horizontal, 31).padding(.vertical, 27)
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .padding(.horizontal, 32).padding(.vertical, 24)
                     .frame(maxWidth: .infinity, alignment: .center)
                 }
                 .onChange(of: store.anchor) { _, _ in moveToAnchor(using: proxy) }
@@ -95,51 +511,96 @@ struct DetailView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 18) {
-            if entry.kind == .article || store.tab != .discussion {
+        HStack(spacing: 16) {
+            if entry.kind == .article {
                 ForEach(Store.DetailTab.allCases, id: \.self) { tab in
                     Button(tab.rawValue) { store.anchor = nil; store.tab = tab }
                         .buttonStyle(PaperStyle(face: .tab, selected: tab == store.tab))
                         .accessibilityAddTraits(tab == store.tab ? .isSelected : [])
                 }
             } else {
-                Text("本条对话").font(Palette.sans(14).weight(.semibold))
-                ActionButton(title: "回到记录", face: .quiet) { store.tab = .reading }
+                HStack(spacing: 2) {
+                    segmentTab("记录", selected: store.tab != .discussion) {
+                        store.anchor = nil
+                        store.tab = .reading
+                    }
+                    segmentTab("对话", selected: store.tab == .discussion) {
+                        store.anchor = nil
+                        store.tab = .discussion
+                    }
+                }
+                .padding(2)
+                .background(Palette.parchment, in: Capsule())
             }
             Spacer()
             if store.tab == .discussion {
-                PaperMenu(title: "切换 Skill") {
-                    ForEach([Skill.grillMe, .feasibility], id: \.self) { skill in
-                        Button(skill.label) {
-                            store.requestAnalysis(entry, skill: skill)
-                            Task { await store.sync() }
-                        }.disabled(waitingForReply)
-                    }
-                    Button("退出当前 Skill") { store.stopSkill(entry) }.disabled(entry.skill == .general)
-                }
+                SkillPickerPopover(
+                    activeSkill: entry.skill,
+                    waiting: waitingForReply,
+                    onSelect: { skill in
+                        store.requestAnalysis(entry, skill: skill)
+                        Task { await store.sync() }
+                    },
+                    onStop: { store.stopSkill(entry) }
+                )
             } else {
                 ActionButton(title: entry.bookmarked == true ? "取消书签" : "添加书签",
                              icon: entry.bookmarked == true ? "bookmark.fill" : "bookmark", face: .quiet) {
                     store.toggleBookmark(entry)
                     Task { await store.sync() }
                 }.labelStyle(.iconOnly)
-                PaperMenu(title: "记录操作") {
-                    Button(entry.archived ? "恢复到收件箱" : "归档") { store.archive(entry); Task { await store.sync() } }
-                    Menu("修正分类") {
-                        ForEach(Kind.allCases, id: \.self) { kind in
-                            Button(kind.label) { store.correctKind(entry, kind); Task { await store.sync() } }.disabled(kind == entry.kind)
-                        }
-                    }
-                    Divider()
-                    Button("删除记录…", role: .destructive) { showDelete = true }
-                }
+                RecordActionsPopover(
+                    entry: entry,
+                    onArchive: { store.archive(entry); Task { await store.sync() } },
+                    onCorrectKind: { kind in store.correctKind(entry, kind); Task { await store.sync() } },
+                    onDelete: { showDelete = true }
+                )
             }
-        }.padding(.horizontal, 22).frame(height: 47)
-            .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        }
+        .padding(.horizontal, 24)
+        .frame(height: 54)
+        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+    }
+
+    private func segmentTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Palette.green : Palette.muted)
+                .padding(.horizontal, 12)
+                .frame(height: 26)
+                .background(
+                    Capsule()
+                        .fill(selected ? Palette.paper : .clear)
+                        .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
+                )
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var discussionPromptHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(entry.title)
+                .font(Palette.sans(18).weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .lineSpacing(5)
+                .textSelection(.enabled)
+            sourceLine
+        }
+        .padding(.leading, 13)
+        .padding(.vertical, 2)
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5)
+                .fill(Palette.green.opacity(0.45))
+                .frame(width: 2.5)
+        }
     }
 
     private var sourceLine: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 8) {
             if let site = entry.siteName { Text(site) }
             Text(entry.source.label)
             Text("·")
@@ -156,8 +617,11 @@ struct DetailView: View {
     private var original: some View {
         VStack(alignment: .leading, spacing: 11) {
             Text("原始记录").font(Palette.sans(14).weight(.semibold)).foregroundStyle(Palette.green)
-            Text(entry.originalText.isEmpty ? "语音原件见上方回听。" : entry.originalText)
+            Text(entry.originalText.isEmpty ? (entry.audioId != nil ? "语音原件见上方回听。" : "附件原件见下方。") : entry.originalText)
                 .font(Palette.sans(16)).lineSpacing(5).textSelection(.enabled)
+            if let atts = entry.attachments?.filter({ $0.kind != "audio" }), !atts.isEmpty {
+                AttachmentsGalleryView(attachments: atts, store: store)
+            }
             if let original = entry.originalBeforeCorrection {
                 ActionButton(title: "复制修正前的原始输入", face: .line) { copy(original) }
             }
@@ -376,18 +840,43 @@ struct DetailView: View {
     private var discussion: some View {
         VStack(alignment: .leading, spacing: 20) {
             if entry.messages.isEmpty {
-                Text(entry.skill == .general ? "可以围绕这条记录提问，或选择一个 Skill。" : "已选择 \(entry.skill.label)。")
+                Text(entry.skill == .general ? "可以围绕这条记录提问，或在右上角选择一个 Skill 开始深挖。" : "已选择 \(entry.skill.label)。")
+                    .font(Palette.sans(13.5))
                     .foregroundStyle(Palette.muted)
-                if waitingForReply { Text("等待同步或生成。").foregroundStyle(Palette.muted) }
+                if waitingForReply { Text("等待同步或生成…").font(Palette.sans(13)).foregroundStyle(Palette.muted) }
             }
             ForEach(entry.messages) { message in
-                VStack(alignment: .leading, spacing: 10) {
-                    Rectangle().fill(Palette.line).frame(height: 1)
-                    Text(message.role == .user ? "我" : message.skill == .general ? "拾页" : message.skill.label)
-                        .font(Palette.sans(12).weight(.semibold)).foregroundStyle(Palette.green)
-                    Text(message.text.isEmpty ? message.status == "failed" ? "这次回复失败。" : "正在等待回复…" : message.text)
-                        .font(Palette.sans(15)).lineSpacing(6).textSelection(.enabled)
-                    if let error = message.error { Text(error).font(Palette.sans(12)).foregroundStyle(Palette.orange) }
+                VStack(alignment: .leading, spacing: 11) {
+                    Rectangle().fill(Palette.line.opacity(0.75)).frame(height: 1)
+                    HStack(spacing: 6) {
+                        if message.role == .assistant {
+                            BrandMark(size: 14)
+                        }
+                        Text(message.role == .user ? "我" : message.skill == .general ? "拾页" : "拾页 · \(message.skill.label)")
+                            .font(Palette.sans(12).weight(.semibold))
+                            .foregroundStyle(message.role == .user ? Palette.muted : Palette.green)
+                    }
+                    if message.text.isEmpty && (message.attachments?.isEmpty ?? true) {
+                        Text(message.status == "failed" ? "这次回复失败。" : "正在思考…")
+                            .font(Palette.sans(14.5))
+                            .foregroundStyle(Palette.muted)
+                    } else if !message.text.isEmpty {
+                        if message.role == .assistant {
+                            FormattedMessageView(text: message.text)
+                        } else {
+                            Text(message.text)
+                                .font(Palette.sans(14.5))
+                                .lineSpacing(6)
+                                .foregroundStyle(Palette.ink)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    if let atts = message.attachments?.filter({ $0.kind != "audio" }), !atts.isEmpty {
+                        AttachmentsGalleryView(attachments: atts, store: store)
+                    }
+                    if let error = message.error {
+                        Text(error).font(Palette.sans(12)).foregroundStyle(Palette.orange)
+                    }
                     ForEach(message.citations ?? []) { citation in
                         ActionButton(title: citation.source + " · " + citation.title, icon: "arrow.right", face: .quiet) {
                             store.open(citation.entryId, tab: .snapshot, anchor: citation.paragraphId)
@@ -396,11 +885,26 @@ struct DetailView: View {
                     if message.status == "failed" || message.status == "cancelled" {
                         ActionButton(title: "重试回复", face: .line) { store.retryMessage(message, entry: entry) }
                     }
-                    if !message.text.isEmpty, message.role == .assistant, message.id == entry.messages.last?.id {
-                        ActionButton(title: "精选这条回复", face: .quiet) {
-                            store.stageExcerpt(text: message.text, citations: [Citation(entryId: entry.id,
-                                paragraphId: "message-\(message.id.uuidString)", title: entry.title, source: "本条对话", quote: message.text)])
+                    if !message.text.isEmpty, message.role == .assistant {
+                        HStack(spacing: 4) {
+                            MessageGhostButton(icon: "bookmark", title: "精选摘录") {
+                                store.stageExcerpt(text: message.text, citations: [Citation(entryId: entry.id,
+                                    paragraphId: "message-\(message.id.uuidString)", title: entry.title, source: "本条对话", quote: message.text)])
+                            }
+                            MessageGhostButton(
+                                icon: copiedMessageId == message.id ? "checkmark" : "doc.on.doc",
+                                title: copiedMessageId == message.id ? "已复制" : "复制",
+                                active: copiedMessageId == message.id
+                            ) {
+                                copy(message.text)
+                                copiedMessageId = message.id
+                                Task {
+                                    try? await Task.sleep(for: .seconds(1.5))
+                                    if copiedMessageId == message.id { copiedMessageId = nil }
+                                }
+                            }
                         }
+                        .padding(.top, 2)
                     }
                 }.id("message-\(message.id.uuidString)")
             }
@@ -409,16 +913,82 @@ struct DetailView: View {
     }
 
     private var composer: some View {
-        HStack {
-            TextField("继续这条讨论…", text: $reply, axis: .vertical)
-                .textFieldStyle(.plain).lineLimit(1...4)
-                .accessibilityIdentifier("discussion-input")
-            ActionButton(title: "发送追问", icon: "arrow.up", face: .solid) { sendReply() }
-                .labelStyle(.iconOnly).keyboardShortcut(.return, modifiers: .command)
-                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || waitingForReply)
+        VStack(alignment: .leading, spacing: 8) {
+            if !replyAttachments.isEmpty {
+                DraftAttachmentsStrip(attachments: $replyAttachments, store: store)
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
+            }
+            HStack(alignment: .bottom, spacing: 10) {
+                Button {
+                    let added = MediaImport.pickFiles(into: store, maxRemaining: max(0, 20 - replyAttachments.count))
+                    replyAttachments.append(contentsOf: added)
+                } label: {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 13.5, weight: .medium))
+                        .foregroundStyle(replyAttachments.isEmpty ? Palette.muted : Palette.green)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(replyAttachments.isEmpty ? .clear : Palette.selected)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointer()
+                .disabled(waitingForReply)
+                .help("添加图片或文件")
+                .accessibilityLabel("添加图片或文件")
+
+                TextField("继续这条讨论…", text: $reply, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(Palette.sans(14))
+                    .lineLimit(1...5)
+                    .focused($composerFocused)
+                    .padding(.vertical, 5)
+                    .background(DiscussionKeyBridge(isActive: composerFocused) {
+                        if canSendReply { sendReply() }
+                    })
+                    .accessibilityIdentifier("discussion-input")
+
+                Button(action: sendReply) {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .offset(x: -0.5, y: 0.5)
+                        .foregroundStyle(canSendReply ? Palette.onGreen : Palette.muted)
+                        .frame(width: 28, height: 28)
+                        .background(
+                            Circle().fill(canSendReply ? Palette.green : Palette.parchment)
+                        )
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .pointer()
+                .disabled(!canSendReply)
+                .help("发送追问（回车；Shift+回车换行）")
+                .accessibilityLabel("发送追问")
+            }
         }
-        .padding(10).background(Palette.selected, in: RoundedRectangle(cornerRadius: 15))
-        .frame(maxWidth: 620).padding(.horizontal, 31).padding(.bottom, 21)
+        .padding(.leading, 8)
+        .padding(.trailing, 8)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Palette.index)
+                .shadow(color: .black.opacity(0.04), radius: 6, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(composerDropTargeted ? Palette.green : (composerFocused ? Palette.green.opacity(0.65) : Palette.line), lineWidth: composerDropTargeted ? 1.5 : 1)
+        )
+        .onDrop(of: [.fileURL, .image], isTargeted: $composerDropTargeted) { providers in
+            MediaImport.handleDrop(providers: providers, into: store, maxRemaining: max(0, 20 - replyAttachments.count)) { added in
+                replyAttachments.append(contentsOf: added)
+            }
+        }
+        .frame(maxWidth: 640)
+        .padding(.horizontal, 32)
+        .padding(.bottom, 20)
         .frame(maxWidth: .infinity)
     }
 
@@ -492,7 +1062,11 @@ struct DetailView: View {
     }
 
     private func sendReply() {
-        if store.reply(entry, text: reply) { reply = ""; Task { await store.sync() } }
+        if store.reply(entry, text: reply, attachments: replyAttachments) {
+            reply = ""
+            replyAttachments = []
+            Task { await store.sync() }
+        }
     }
 
     private func play() {

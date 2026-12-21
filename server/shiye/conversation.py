@@ -66,14 +66,15 @@ def _busy(conn, item_id) -> None:
         raise invalid_state("上一条回复还在生成，请稍候或先取消。")
 
 
-def _reply(conn, item_id, reply_id, skill_id, reply_to=None):
+def _reply(conn, item_id, reply_id, skill_id, reply_to=None, *, defer: bool = False):
     rid = reply_id or uuid4()
     if conn.execute("SELECT 1 FROM messages WHERE id = %s", (rid,)).fetchone():
         raise validation("reply_id", "消息 ID 已被使用。")
     conn.execute("INSERT INTO messages (id, item_id, seq, role, skill_id, status, reply_to) "
                  "VALUES (%s,%s,%s,'assistant',%s,'queued',%s)",
                  (rid, item_id, _next_seq(conn, item_id), skill_id, reply_to))
-    enqueue(conn, "reply", item_id=item_id, entity_id=rid)
+    if not defer:
+        enqueue(conn, "reply", item_id=item_id, entity_id=rid)
     touch(conn, "message", rid)
     return rid
 
@@ -89,8 +90,15 @@ def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
             raise invalid_state("这条消息没有对应的回复。")
         return 202, {"message": message_json(conn, b.id), "reply": r[0]}
     _busy(conn, item_id)
-    if not b.text.strip():
-        raise validation("text", "请输入内容。")
+    if not (b.text.strip() or b.attachments):
+        raise validation("text", "请输入内容或添加附件。")
+    for a in b.attachments:
+        if a.byte_size > get_settings().max_attachment_bytes:
+            raise ApiError(413, "payload_too_large", "附件超过大小上限。")
+        if conn.execute("SELECT 1 FROM attachments WHERE id = %s", (a.id,)).fetchone():
+            raise validation("attachments", "附件 ID 已被使用。")
+    if len({a.id for a in b.attachments}) != len(b.attachments):
+        raise validation("attachments", "附件 ID 重复。")
     skill = get_skill(b.skill_id, item["type"]) if b.skill_id else None
     sid = b.skill_id or item["active_skill"]
     sel = None
@@ -104,9 +112,15 @@ def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
     conn.execute("INSERT INTO messages (id, item_id, seq, role, skill_id, text, status, selection) "
                  "VALUES (%s,%s,%s,'user',%s,%s,'succeeded',%s)",
                  (b.id, item_id, _next_seq(conn, item_id), sid, clean(b.text), sel))
+    for a in b.attachments:
+        ext_state = "pending" if a.kind in ("image", "file") else "not_applicable"
+        conn.execute("INSERT INTO attachments (id, item_id, message_id, kind, filename, mime_type, byte_size, sha256, duration_ms, extract_state) "
+                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                     (a.id, item_id, b.id, a.kind, clean(a.filename), a.mime_type, a.byte_size, a.sha256.lower(),
+                      a.duration_ms, ext_state))
     if skill and skill.mode == "interactive":
         conn.execute("UPDATE items SET active_skill = %s WHERE id = %s", (skill.id, item_id))
-    rid = _reply(conn, item_id, b.reply_id, sid, b.id)
+    rid = _reply(conn, item_id, b.reply_id, sid, b.id, defer=bool(b.attachments))
     touch(conn, "message", b.id)
     reindex(conn, item_id)
     touch_item(conn, item_id)

@@ -81,6 +81,10 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 Text(preserved.replace('\u0000', '␀'))
             }
         }
+        val itemAttachments = record.objects("attachments").filter { it.str("kind") != "audio" }
+        if (itemAttachments.isNotEmpty()) {
+            AttachmentsGallery(itemAttachments, store, network, show)
+        }
         if (audio.isNotBlank()) {
             Actions {
                 Secondary(if (playing) "停止回听" else "回听录音", !loadingAudio) {

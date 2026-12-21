@@ -148,10 +148,11 @@ class SelectionModel(In):
 
 class MessageIn(In):
     id: UUID
-    text: str = Field(min_length=1, max_length=20_000)
+    text: str = Field(default="", max_length=20_000)
     reply_id: UUID | None = None
     skill_id: str | None = Field(None, max_length=50)
     selection: SelectionModel | None = None
+    attachments: list[AttachmentIn] = Field(default_factory=list, max_length=20)
 
 
 class SkillIn(In):
@@ -278,6 +279,7 @@ class Capabilities(Out):
     ai: Capability
     transcription: Capability
     semantic_search: Capability
+    vision: Capability | None = None
     knowledge: list[KnowledgeTarget]
     sources: list[SourceCap]
     limits: Limits
@@ -314,7 +316,7 @@ class DeviceList(Out):
 
 
 class Source(Out):
-    kind: Literal["wechat", "web", "x", "github", "voice", "text"]
+    kind: Literal["wechat", "web", "x", "github", "voice", "text", "image", "file"]
     url: str | None
     canonical_url: str | None
     site_name: str | None
@@ -455,6 +457,7 @@ class ConversationState(Out):
 class Attachment(Out):
     id: UUID
     item_id: UUID
+    message_id: UUID | None = None
     kind: str
     filename: str
     mime_type: str
@@ -463,6 +466,9 @@ class Attachment(Out):
     duration_ms: int | None
     uploaded_bytes: int
     state: Literal["pending", "ready"]
+    extract_state: Literal["not_applicable", "pending", "succeeded", "failed", "unavailable"] = "not_applicable"
+    extracted_text: str | None = None
+    extract_error: ErrorInfo | None = None
     created_at: datetime
 
 
@@ -602,6 +608,7 @@ class Message(Out):
     error: ErrorInfo | None
     reply_to: UUID | None
     selection: Selection | None
+    attachments: list[Attachment] = Field(default_factory=list)
     citations: list[MessageCitation]
     structured: dict[str, Any] | None
     model: ModelUse | None

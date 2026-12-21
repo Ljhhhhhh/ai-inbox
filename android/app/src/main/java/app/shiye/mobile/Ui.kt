@@ -68,6 +68,7 @@ data class ShiyeColors(
     val ink: Color,
     val quiet: Color,
     val moss: Color,
+    val composerBar: Color,
     val elevated: Color,
     val rule: Color,
     val warm: Color,
@@ -86,6 +87,7 @@ val LightShiyeColors = ShiyeColors(
     ink = Color(0xFF1C302A),
     quiet = Color(0xFF52665E),
     moss = Color(0xFFE3EEE6),
+    composerBar = Color(0xFFEFF4F0),
     elevated = Color(0xFFFFFFFF),
     rule = Color(0xFFD1DBD2),
     warm = Color(0xFFF7EDE3),
@@ -102,6 +104,7 @@ val DarkShiyeColors = ShiyeColors(
     ink = Color(0xFFE6ECE8),
     quiet = Color(0xFF94A8A0),
     moss = Color(0xFF1B2824),
+    composerBar = Color(0xFF17221E),
     elevated = Color(0xFF21302B),
     rule = Color(0xFF2A3B35),
     warm = Color(0xFF33201A),
@@ -191,46 +194,38 @@ fun ShiyeMark(modifier: Modifier = Modifier) {
     val bodyColor = ShiyePalette.pine
     val foldColor = ShiyePalette.orange
     Canvas(modifier) {
-        val sx = size.width / 210f
-        val sy = size.height / 210f
+        val sx = size.width / 240f
+        val sy = size.height / 240f
         fun px(x: Float) = x * sx
         fun py(y: Float) = y * sy
-        val page = Path().apply {
-            moveTo(px(42f), py(18f))
-            lineTo(px(142f), py(18f))
-            lineTo(px(188f), py(64f))
-            lineTo(px(188f), py(106f))
-            cubicTo(px(188f), py(117f), px(179f), py(126f), px(168f), py(126f))
-            lineTo(px(151f), py(126f))
-            lineTo(px(105f), py(164f))
-            lineTo(px(59f), py(126f))
-            lineTo(px(42f), py(126f))
-            cubicTo(px(31f), py(126f), px(22f), py(117f), px(22f), py(106f))
-            lineTo(px(22f), py(38f))
-            cubicTo(px(22f), py(27f), px(31f), py(18f), px(42f), py(18f))
+
+        val flap = Path().apply {
+            moveTo(px(118f), py(28f))
+            cubicTo(px(158f), py(28f), px(202f), py(72f), px(202f), py(112f))
+            cubicTo(px(180f), py(113f), px(148f), py(114f), px(132f), py(98f))
+            cubicTo(px(116f), py(82f), px(117f), py(50f), px(118f), py(28f))
             close()
         }
-        val tray = Path().apply {
-            moveTo(px(22f), py(141f))
-            lineTo(px(52f), py(141f))
-            lineTo(px(105f), py(187f))
-            lineTo(px(158f), py(141f))
-            lineTo(px(188f), py(141f))
-            lineTo(px(188f), py(174f))
-            cubicTo(px(188f), py(186f), px(181f), py(193f), px(169f), py(193f))
-            lineTo(px(41f), py(193f))
-            cubicTo(px(29f), py(193f), px(22f), py(186f), px(22f), py(174f))
-            close()
+        val contour = Path().apply {
+            moveTo(px(38f), py(158f))
+            lineTo(px(38f), py(68f))
+            cubicTo(px(38f), py(44f), px(54f), py(28f), px(78f), py(28f))
+            lineTo(px(118f), py(28f))
+            cubicTo(px(158f), py(28f), px(202f), py(72f), px(202f), py(112f))
+            lineTo(px(202f), py(172f))
+            cubicTo(px(202f), py(196f), px(186f), py(212f), px(162f), py(212f))
+            lineTo(px(92f), py(212f))
         }
-        val fold = Path().apply {
-            moveTo(px(142f), py(18f))
-            lineTo(px(188f), py(64f))
-            lineTo(px(142f), py(64f))
-            close()
-        }
-        drawPath(page, color = bodyColor)
-        drawPath(tray, color = bodyColor)
-        drawPath(fold, color = foldColor)
+        drawPath(flap, color = foldColor)
+        drawPath(
+            contour,
+            color = bodyColor,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                width = 22f * sx,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                join = androidx.compose.ui.graphics.StrokeJoin.Round
+            )
+        )
     }
 }
 
@@ -427,6 +422,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         "memory" -> "精选知识"
         else -> "拾页"
     }
+    val voiceHold = remember { VoiceHoldState() }
+    Box(Modifier.fillMaxSize()) {
     Scaffold(containerColor = ShiyePalette.paper, snackbarHost = { SnackbarHost(notice) },
         topBar = {
             Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) {
@@ -434,7 +431,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
             }
         },
         bottomBar = {
-            if (route == "inbox") HomeComposer(quick) { go("voice") }
+            if (route == "inbox") HomeComposer(quick, store, voice, voiceHold, show) { go("voice") }
         }
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
@@ -520,6 +517,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                 }
             }
         }
+    }
+    VoiceHoldOverlay(voiceHold)
     }
 }
 

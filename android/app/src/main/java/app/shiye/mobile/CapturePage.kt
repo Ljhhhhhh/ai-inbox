@@ -40,7 +40,7 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
     var duration by remember { mutableLongStateOf(draft.duration) }
     var state by remember { mutableStateOf(if (draft.audio.isBlank()) "idle" else "ready") }
     var thinking by rememberSaveable { mutableStateOf(false) }
-    var chosen by rememberSaveable { mutableStateOf("") }
+    var chosen by rememberSaveable { mutableStateOf(Kind.idea.name) }
     var recordingPage by rememberSaveable { mutableStateOf(openVoice || draft.hasVoice) }
     var playing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -233,12 +233,10 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
                 }
             }
         Meta("只对本次生效，下次仍默认仅保存。")
-        Reveal(chosen.isNotBlank() || input.isNotBlank()) {
-            Section("类型")
-            Actions {
-                (listOf("" to "自动识别") + Kind.entries.map { it.name to it.label }).forEach { (key, label) ->
-                    FilterChip(selected = key == chosen, onClick = { chosen = key }, label = { Text(label) })
-                }
+        Section("类型")
+        Actions {
+            Kind.entries.map { it.name to it.label }.forEach { (key, label) ->
+                FilterChip(selected = key == chosen, onClick = { chosen = key }, label = { Text(label) })
             }
         }
         if (recordingPage && (draft.hasVoice || input.isNotBlank())) {
@@ -251,14 +249,14 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
             scope.launch {
                 runCatching {
                     val submitText = if (keepBlank) "" else input
-                    val record = Capture.record(submitText, "", audio, thinking, chosen.takeIf(String::isNotEmpty)?.let(Kind::from))
+                    val record = Capture.record(submitText, "", audio, thinking, Kind.from(chosen))
                         .put("voice_duration", duration).put("local_transcript", draft.suggestion)
                     withContext(Dispatchers.IO) { store.submitCaptureDraft(record, keepBlank) }
                 }.onSuccess { (id, duplicate) ->
                     draft = CaptureDraft()
                     duration = 0L
                     thinking = false
-                    chosen = ""
+                    chosen = Kind.idea.name
                     state = "idle"
                     show(when {
                         containsNullCharacter(recordedInput) -> "已保留本机原文。内容含 U+0000，需修正同步稿后上传。"

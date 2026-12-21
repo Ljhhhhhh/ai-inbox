@@ -226,6 +226,8 @@ enum WireMapping {
         entry.timezone = json.string("timezone") ?? entry.timezone
         entry.version = json.number("version") ?? entry.version
         entry.audioId = json.objects("attachments").first { $0.string("kind") == "audio" }?.uuid("id") ?? entry.audioId
+        let decodedAtts = json.objects("attachments").compactMap(attachment)
+        if !decodedAtts.isEmpty { entry.attachments = decodedAtts }
         let extraction = json.object("extraction")
         let snapshotId = extraction.string("snapshot_id")
         if entry.snapshotId != snapshotId, !entry.paragraphs.isEmpty { entry.paragraphs = [] }
@@ -286,12 +288,25 @@ enum WireMapping {
         return r
     }
 
+    static func attachment(_ json: JSON) -> Attachment? {
+        guard let id = json.uuid("id"), let kind = json.string("kind"),
+              let filename = json.string("filename"), let mime = json.string("mime_type") else { return nil }
+        return Attachment(id: id, kind: kind, filename: filename, mimeType: mime,
+                          byteSize: json.number("byte_size") ?? 0, sha256: json.string("sha256") ?? "",
+                          state: json.string("state") ?? "pending",
+                          extractState: json.string("extract_state"),
+                          extractedText: json.string("extracted_text"),
+                          durationMs: json.number("duration_ms"))
+    }
+
     static func message(_ json: JSON) -> Message? {
         guard let id = json.uuid("id"), let role = json.string("role").flatMap(Message.Role.init(rawValue:)) else { return nil }
+        let atts = json.objects("attachments").compactMap(attachment)
         return Message(id: id, role: role, text: json.string("text") ?? "",
                        skill: json.string("skill_id").flatMap(Skill.init(rawValue:)) ?? .general,
                        createdAt: json.date("created_at") ?? Date(), seq: json.number("seq"), status: json.string("status"),
-                       error: json.object("error").string("message"), citations: json.objects("citations").compactMap(citation))
+                       error: json.object("error").string("message"), citations: json.objects("citations").compactMap(citation),
+                       attachments: atts.isEmpty ? nil : atts)
     }
 
     static func citation(_ json: JSON) -> Citation? {

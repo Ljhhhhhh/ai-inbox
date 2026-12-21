@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     pi_agent_dir: Path | None = None
     skills_dir: Path = ROOT / "skills"
 
+    # 多模态识图：auto（默认复用支持图片的 ai_provider）/ none / openai_compatible / pi_cli
+    vision_provider: str = "auto"
+    vision_model: str = ""
+    vision_base_url: str = ""
+    vision_api_key: SecretStr | None = None
+
     # 转写：none / whisper_cpp / openai_compatible
     stt_provider: str = "none"
     stt_whisper_bin: str = "whisper-cli"

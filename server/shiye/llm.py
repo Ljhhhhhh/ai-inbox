@@ -3,6 +3,7 @@
 所有实现只做“文本进、JSON 出”：不提供工具、不挂载数据、不读项目上下文。模型输出与网页一样不可信，
 调用方必须按结构校验并核对原文。没有内置演示结果，未配置时明确报不可用。
 """
+import base64
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -67,6 +69,29 @@ def status() -> tuple[bool, str | None]:
     return True, None
 
 
+def vision_status() -> tuple[bool, str | None, str, str | None]:
+    """返回 (available, reason, provider, model)。"""
+    s = get_settings()
+    prov = s.vision_provider
+    if prov == "none":
+        return False, "服务器已关闭多模态识图。", "none", None
+    if prov == "auto":
+        if s.ai_provider in ("openai_compatible", "pi_cli"):
+            prov = s.ai_provider
+        else:
+            return False, "当前智能体配置不支持多模态识图，可配置 SHIYE_VISION_PROVIDER。", "none", None
+    if prov not in ("openai_compatible", "pi_cli"):
+        return False, "多模态识图配置无效。", prov, None
+    model = s.vision_model or s.ai_model or None
+    base_url = s.vision_base_url or s.ai_base_url
+    if prov == "openai_compatible" and not (base_url and model):
+        return False, "多模态识图缺少地址或模型名称。", prov, model
+    with tx() as conn:
+        if not settings_row(conn)["ai_enabled"]:
+            return False, "智能体分析已在设置中关闭。", prov, model
+    return True, None, prov, model
+
+
 def _schema(model: type[BaseModel]) -> dict:
     """展开 $ref 并禁止多余字段，兼容各提供方的严格模式。"""
     raw = model.model_json_schema()
@@ -86,23 +111,41 @@ def _schema(model: type[BaseModel]) -> dict:
 
 
 def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str, version: str, job_id=None,
-                           cancelled: threading.Event | None = None) -> tuple[T, Usage]:
+                           cancelled: threading.Event | None = None,
+                           images: list[tuple[str, bytes]] | None = None,
+                           use_vision_config: bool = False) -> tuple[T, Usage]:
     s = get_settings()
-    ok, why = status()
-    if not ok:
-        raise JobError("ai_unavailable", why)
+    if use_vision_config:
+        ok, why, provider, model_name = vision_status()
+        if not ok:
+            raise JobError("vision_unavailable", why or "多模态识图暂不可用。")
+        base_url = s.vision_base_url or s.ai_base_url
+        api_key = s.vision_api_key or s.ai_api_key
+    else:
+        ok, why = status()
+        if not ok:
+            raise JobError("ai_unavailable", why)
+        provider = s.ai_provider
+        model_name = s.ai_model or "默认"
+        base_url = s.ai_base_url
+        api_key = s.ai_api_key
     with tx() as conn:
         used = conn.execute("SELECT count(*) n FROM ai_usage WHERE at > now() - interval '24 hours'").fetchone()["n"]
         if used >= s.ai_max_calls_per_day:
             raise JobError("ai_budget_exceeded", "今天的智能体调用次数已达上限，可以明天重试。")
         rid = conn.execute("INSERT INTO ai_usage (job_id, purpose, provider, model, prompt_version) VALUES (%s,%s,%s,%s,%s) "
-                           "RETURNING id", (job_id, purpose, s.ai_provider, s.ai_model or "默认", version)).fetchone()["id"]
+                           "RETURNING id", (job_id, purpose, provider, model_name or "默认", version)).fetchone()["id"]
     schema = _schema(out)
     t = time.monotonic()
-    usage, code = Usage(s.ai_provider, s.ai_model or "默认"), None
+    usage, code = Usage(provider, model_name or "默认"), None
     try:
-        text, usage = {"grok_cli": _grok, "pi_cli": _pi, "openai_compatible": _openai}[s.ai_provider](
-            GUARD + "\n\n" + system, user, schema, cancelled)
+        if provider == "grok_cli":
+            text, usage = _grok(GUARD + "\n\n" + system, user, schema, cancelled)
+        elif provider == "pi_cli":
+            text, usage = _pi(GUARD + "\n\n" + system, user, schema, cancelled, images=images, model_override=model_name if use_vision_config else None)
+        else:
+            text, usage = _openai(GUARD + "\n\n" + system, user, schema, cancelled, images=images,
+                                  base_url=base_url, api_key=api_key, model_name=model_name or s.ai_model)
         try:
             return out.model_validate(_json(text)), usage
         except (ValueError, ValidationError):
@@ -181,7 +224,8 @@ def _grok(system: str, user: str, schema: dict, cancelled) -> tuple[str, Usage]:
         "grok_cli", model, 0, u.get("input_tokens"), u.get("output_tokens"))
 
 
-def _pi(system: str, user: str, schema: dict, cancelled) -> tuple[str, Usage]:
+def _pi(system: str, user: str, schema: dict, cancelled, *, images: list[tuple[str, bytes]] | None = None,
+        model_override: str | None = None) -> tuple[str, Usage]:
     s = get_settings()
     env = {"HOME": os.environ.get("HOME", "/")} | ({"PI_CODING_AGENT_DIR": str(s.pi_agent_dir)} if s.pi_agent_dir else {})
     with tempfile.TemporaryDirectory(prefix="shiye-ai-") as d:
@@ -190,11 +234,18 @@ def _pi(system: str, user: str, schema: dict, cancelled) -> tuple[str, Usage]:
         argv = [s.pi_bin, "-p", "--mode", "json", "--no-tools", "--no-mcp", "--no-extensions", "--no-skills",
                 "--no-prompt-templates", "--no-context-files", "--no-session", "--no-themes", "--no-approve",
                 "--system-prompt", system]
-        if s.ai_model:
-            argv += ["--model", s.ai_model]
+        model = model_override or s.ai_model
+        if model:
+            argv += ["--model", model]
         if s.ai_reasoning_effort:
             argv += ["--thinking", s.ai_reasoning_effort]
-        raw = _proc([*argv, f"@{d}/input.txt", "请按要求输出 JSON。"], env, cancelled, cwd=d)
+        img_args: list[str] = []
+        for idx, (mime, data) in enumerate(images or []):
+            ext = ".png" if "png" in mime else ".webp" if "webp" in mime else ".jpg"
+            p = Path(d) / f"img_{idx}{ext}"
+            p.write_bytes(data)
+            img_args.append(f"@{p}")
+        raw = _proc([*argv, f"@{d}/input.txt", *img_args, "请按要求输出 JSON。"], env, cancelled, cwd=d)
     msg = None
     for line in raw.splitlines():
         try:
@@ -213,17 +264,27 @@ def _pi(system: str, user: str, schema: dict, cancelled) -> tuple[str, Usage]:
         "pi_cli", f"{msg.get('provider')}/{msg.get('model')}", 0, u.get("input"), u.get("output"))
 
 
-def _openai(system: str, user: str, schema: dict, cancelled) -> tuple[str, Usage]:
+def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tuple[str, bytes]] | None = None,
+            base_url: str | None = None, api_key=None, model_name: str | None = None) -> tuple[str, Usage]:
     s = get_settings()
-    h = {"Authorization": f"Bearer {s.ai_api_key.get_secret_value()}"} if s.ai_api_key else {}
-    body = {"model": s.ai_model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+    key = api_key if api_key is not None else s.ai_api_key
+    url = (base_url or s.ai_base_url).rstrip("/") + "/chat/completions"
+    mdl = model_name or s.ai_model
+    h = {"Authorization": f"Bearer {key.get_secret_value()}"} if key else {}
+    if images:
+        content: Any = [{"type": "text", "text": user}] + [
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"}}
+            for mime, data in images
+        ]
+    else:
+        content = user
+    body = {"model": mdl, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
     box: dict = {}
 
     def go():
         try:
-            box["r"] = httpx.post(s.ai_base_url.rstrip("/") + "/chat/completions", json=body, headers=h,
-                                  timeout=s.ai_timeout_seconds)
+            box["r"] = httpx.post(url, json=body, headers=h, timeout=s.ai_timeout_seconds)
         except Exception as e:
             box["e"] = e
     th = threading.Thread(target=go, daemon=True)

@@ -28,6 +28,7 @@ LOCATION = {"grok_cli": "xAI 云端", "pi_cli": "由 Pi 配置的模型提供方
 def capabilities(_: dict = Depends(current_device)):
     s = get_settings()
     ai, ai_why = llm.status()
+    vis, vis_why, vis_prov, vis_model = llm.vision_status()
     stt, stt_why = transcribe.status()
     emb, emb_why = search.embed_status()
     remote = lambda p: "由服务器配置的地址" if p == "openai_compatible" else "本服务器"  # noqa: E731
@@ -36,6 +37,9 @@ def capabilities(_: dict = Depends(current_device)):
                "inference_location": (s.ai_inference_location or LOCATION.get(s.ai_provider)) if s.ai_provider != "none" else None,
                "data_sent": "当前条目的正文与对话，个人背景设置，以及按任务选取的少量相关片段" if s.ai_provider != "none" else None,
                "reason": ai_why},
+        "vision": {"available": vis, "provider": vis_prov, "model": vis_model,
+                   "inference_location": (s.ai_inference_location or LOCATION.get(vis_prov)) if vis_prov != "none" else None,
+                   "data_sent": "图片附件" if vis else None, "reason": vis_why},
         "transcription": {"available": stt, "provider": s.stt_provider, "model": s.stt_model or (
             s.stt_whisper_model.stem if s.stt_whisper_model else None), "inference_location": remote(s.stt_provider) if stt else None,
             "data_sent": "录音" if stt and s.stt_provider == "openai_compatible" else None, "reason": stt_why},

@@ -11,7 +11,7 @@ from .jobs import JobError
 from .textindex import query_tokens, term_weight, tokens
 from .util import clip, iso
 
-FIELD_WEIGHT = {"title": 1.3, "note": 1.1, "body": 1.1, "snapshot": 1.0, "transcript": 1.0, "message": 0.9, "analysis": 0.8}
+FIELD_WEIGHT = {"title": 1.3, "note": 1.1, "body": 1.1, "snapshot": 1.0, "transcript": 1.0, "attachment": 1.0, "message": 0.9, "analysis": 0.8}
 _lock = threading.Lock()
 
 
