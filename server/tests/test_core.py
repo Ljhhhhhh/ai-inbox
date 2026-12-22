@@ -105,10 +105,12 @@ def test_vague_time_is_only_candidate(phone, capture):
 
 def test_duplicate_link(phone, mac, capture):
     a = capture("先看 https://example.com/p?utm_source=x&id=3#top")
+    phone("PATCH", f"/v1/items/{a['id']}", {"base_version": a["version"], "read": True})
     b = {"id": U(), "url": "https://EXAMPLE.com/p?id=3", "note": "又看到了", "captured_at": "2026-12-19T02:00:00Z", "timezone": "Asia/Taipei"}
     op = U()
     r = mac("POST", "/v1/items", b, op=op)
     assert r["result"] == "duplicate" and r["item"]["id"] == a["id"] and r["item"]["capture_notes"][0]["text"] == "又看到了"
+    assert r["item"]["read"] is True and phone("GET", f"/v1/items/{a['id']}")["read"] is True
     assert len(mac("POST", "/v1/items", b)["item"]["capture_notes"]) == 1  # 换了操作 ID 也不重复加附言
     gone = [c for c in sync(phone)[0] if c["entity_id"] == b["id"]]
     assert gone[0]["op"] == "delete" and gone[0]["merged_into"] == a["id"]
@@ -126,7 +128,35 @@ def test_validation(phone):
     phone("GET", f"/v1/items/{U()}", expect=404)
 
 
+def test_capture_rejects_read(phone):
+    body = {"id": U(), "text": "阅读", "captured_at": "2026-12-19T01:00:00Z", "timezone": "UTC", "read": True}
+    phone("POST", "/v1/items", body, expect=422)
+    assert phone("GET", "/v1/items")["items"] == []
+
+
 # ---------- 编辑与冲突 ----------
+def test_read_last_write_wins_and_syncs(phone, mac, capture):
+    item = capture("https://example.com/read")
+    assert item["read"] is False
+    path = f"/v1/items/{item['id']}"
+    base = {"base_version": item["version"]}
+
+    assert phone("PATCH", path, base | {"read": True})["read"] is True
+    edited = mac("PATCH", path, base | {"title": "设备上的新标题"})
+    assert edited["read"] is True
+    _, cursor = sync(mac)
+
+    updated = phone("PATCH", path, base | {"read": False})
+    assert updated["title"] == edited["title"] and updated["read"] is False
+    assert updated["version"] == edited["version"] + 1 and updated["conflicts"] == []
+    changes, _ = sync(mac, cursor)
+    assert len(changes) == 1 and changes[0]["op"] == "upsert" and changes[0]["data"] == updated
+
+    error = mac("PATCH", path, base | {"read": None}, expect=422)["error"]
+    assert error["details"]["fields"][0]["field"] == "read"
+    assert mac("GET", path) == updated
+
+
 def test_field_merge_and_conflict_copy(phone, mac, capture):
     i = capture("原话")["id"]
     phone("PATCH", f"/v1/items/{i}", {"base_version": 1, "body_text": "手机改"})
@@ -272,12 +302,14 @@ def test_delete_restore_purge(phone, mac, capture):
     i = phone("POST", "/v1/items", b, op=op, expect=201)["item"]["id"]
     upload(phone, aid, data)
     r = remind(phone, i, 0, "2040-01-01T07:00:00Z")
+    phone("PATCH", f"/v1/items/{i}", {"base_version": 1, "read": True})
     mac("DELETE", f"/v1/items/{i}")
     assert phone("GET", "/v1/search?q=绝密事项")["hits"] == [] and phone("GET", "/v1/items")["items"] == []
     ch = {c["entity_id"]: c["op"] for c in sync(phone)[0]}
     assert ch[i] == "delete" and ch[r["id"]] == "delete"
     assert phone("PATCH", f"/v1/items/{i}", {"base_version": 1, "title": "x"}, expect=410)["error"]["code"] == "item_deleted"
     back = phone("POST", f"/v1/items/{i}/restore")
+    assert back["read"] is True
     assert back["task"]["reminder"]["status"] == "cancelled" and phone("GET", "/v1/search?q=绝密事项")["hits"]
     mac("DELETE", f"/v1/items/{i}")
     with db.write() as c:
@@ -335,10 +367,13 @@ def test_hundred_mixed_operations(http, phone, mac):
 
 def test_export(phone, capture):
     import io
+    import json
     import zipfile
-    capture("导出内容也许")
+    item = capture("导出内容也许")
+    phone("PATCH", f"/v1/items/{item['id']}", {"base_version": item["version"], "read": True})
     z = zipfile.ZipFile(io.BytesIO(phone("GET", "/v1/export").content))
-    assert "导出内容" in z.read("items.json").decode()
+    [exported] = json.loads(z.read("items.json"))
+    assert "导出内容" in exported["raw_text"] and exported["read"] is True
 
 
 def test_unstorable_text_is_rejected_not_altered(phone):

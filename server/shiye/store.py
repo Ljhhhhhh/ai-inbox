@@ -88,7 +88,7 @@ def items_json(conn, ids: list) -> dict[str, dict]:
         out[str(r["id"])] = plain({
             **{k: r[k] for k in (
                 "id", "version", "type", "type_source", "title", "raw_text", "body_text", "note", "capture_notes",
-                "capture_mode", "archived", "archived_at", "bookmarked", "read_paragraph_id", "processing", "extraction",
+                "capture_mode", "archived", "archived_at", "bookmarked", "read", "read_paragraph_id", "processing", "extraction",
                 "analysis", "transcription", "captured_at", "timezone", "created_by_device_id", "created_at",
                 "updated_at", "deleted_at", "purge_at")},
             "source": {"kind": r["source_kind"], **{k: r[k] for k in (
