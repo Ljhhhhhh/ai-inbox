@@ -72,4 +72,104 @@ class VoiceInputTest {
         local.put("transcript_state", "succeeded").put("transcript", "明天复盘")
         assertEquals("", recordState(local))
     }
+
+    @Test fun holdToRecordRequiresVoiceIdleEmptyAndHiddenKeyboard() {
+        assertTrue(canHoldToRecord(voiceAvailable = true, busy = false, textEmpty = true, imeVisible = false))
+        assertFalse(canHoldToRecord(voiceAvailable = false, busy = false, textEmpty = true, imeVisible = false))
+        assertFalse(canHoldToRecord(voiceAvailable = true, busy = true, textEmpty = true, imeVisible = false))
+        assertFalse(canHoldToRecord(voiceAvailable = true, busy = false, textEmpty = false, imeVisible = false))
+        assertFalse(canHoldToRecord(voiceAvailable = true, busy = false, textEmpty = true, imeVisible = true))
+    }
+
+    @Test fun homeSendButtonOnlyAppearsWhenSubmittableOrBusy() {
+        assertFalse(shouldShowHomeSendButton(canSubmit = false, busy = false))
+        assertTrue(shouldShowHomeSendButton(canSubmit = true, busy = false))
+        assertTrue(shouldShowHomeSendButton(canSubmit = false, busy = true))
+        assertTrue(shouldShowHomeSendButton(canSubmit = true, busy = true))
+    }
+
+    @Test fun homeComposerHintFollowsVoiceKeyboardThinkAndKind() {
+        // 语音可用且键盘未弹出：统一展示按住说话提示，选了类型也由标签表达
+        assertEquals(
+            "点一下打字，按住说话",
+            homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = false, chosen = null)
+        )
+        Kind.entries.forEach { kind ->
+            assertEquals(
+                "点一下打字，按住说话",
+                homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = false, chosen = kind)
+            )
+        }
+        assertEquals(
+            "按住说话，保存后思考",
+            homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = true, chosen = null)
+        )
+        assertEquals(
+            "按住说话，保存后思考",
+            homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = true, chosen = Kind.idea)
+        )
+
+        // 键盘弹出或语音不可用：不提按住说话，按思考与类型沿用原有提示
+        for ((voice, ime) in listOf(true to true, false to false, false to true)) {
+            assertEquals(
+                "写下来，保存后自动思考…",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = true, chosen = null)
+            )
+            assertEquals(
+                "粘贴一个链接…",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = Kind.article)
+            )
+            assertEquals(
+                "写下想法，一句话就够…",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = Kind.idea)
+            )
+            assertEquals(
+                "要做什么？例如明天下午三点交清单",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = Kind.task)
+            )
+            assertEquals(
+                "写一条笔记…",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = Kind.note)
+            )
+            assertEquals(
+                "记下想法或粘贴链接…",
+                homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = null)
+            )
+        }
+    }
+
+    @Test fun conversationComposerHintSwitchesBetweenHoldAndKeyboard() {
+        assertEquals(
+            "回答这个问题，按住说话",
+            conversationComposerHint("grill_me", hasAssistantQuestion = true, isEmptyConversation = false, voiceAvailable = true, imeVisible = false)
+        )
+        assertEquals(
+            "回答这个问题…",
+            conversationComposerHint("grill_me", hasAssistantQuestion = true, isEmptyConversation = false, voiceAvailable = true, imeVisible = true)
+        )
+        assertEquals(
+            "补充背景，按住说话",
+            conversationComposerHint("grill_me", hasAssistantQuestion = false, isEmptyConversation = true, voiceAvailable = true, imeVisible = false)
+        )
+        assertEquals(
+            "补充背景，或等待第一个问题…",
+            conversationComposerHint("grill_me", hasAssistantQuestion = false, isEmptyConversation = true, voiceAvailable = false, imeVisible = false)
+        )
+        assertEquals(
+            "问点什么，按住说话",
+            conversationComposerHint("", hasAssistantQuestion = false, isEmptyConversation = true, voiceAvailable = true, imeVisible = false)
+        )
+        assertEquals(
+            "问点什么…",
+            conversationComposerHint("", hasAssistantQuestion = false, isEmptyConversation = true, voiceAvailable = true, imeVisible = true)
+        )
+        assertEquals(
+            "继续这条对话，按住说话",
+            conversationComposerHint("", hasAssistantQuestion = false, isEmptyConversation = false, voiceAvailable = true, imeVisible = false)
+        )
+        assertEquals(
+            "继续这条对话…",
+            conversationComposerHint("", hasAssistantQuestion = false, isEmptyConversation = false, voiceAvailable = false, imeVisible = false)
+        )
+    }
 }

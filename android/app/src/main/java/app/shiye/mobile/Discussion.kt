@@ -1,5 +1,6 @@
 package app.shiye.mobile
 
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,8 +40,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -88,6 +91,8 @@ internal fun ConversationPage(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    val imeVisible = rememberImeVisible()
     val palette = ShiyePalette
     val id = record.str("id")
     val kind = Kind.from(record.str("type"))
@@ -171,6 +176,12 @@ internal fun ConversationPage(
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> appendUris(uris, forceImage = false) }
+
+    val voicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        voiceCapture.show(if (granted) "已开启麦克风权限，按住输入框即可说话" else "需要麦克风权限才能录语音")
+    }
 
     LaunchedEffect(rows.size) {
         if (rows.isNotEmpty()) scrollState.animateScrollTo(scrollState.maxValue)
@@ -558,11 +569,26 @@ internal fun ConversationPage(
                 border = BorderStroke(if (attachMenuOpen) 1.dp else 0.5.dp, if (attachMenuOpen) palette.pine.copy(alpha = 0.72f) else palette.composerBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val canHoldVoice = canHoldToRecord(
+                    voiceAvailable = voiceAvailable,
+                    busy = generating,
+                    textEmpty = draft.isEmpty(),
+                    imeVisible = imeVisible
+                )
+                val showSend = draft.isNotBlank() || replyAttachments.isNotEmpty() || generating
+                val inputHint = conversationComposerHint(
+                    skill = skill,
+                    hasAssistantQuestion = hasAssistantQuestion,
+                    isEmptyConversation = rows.isEmpty(),
+                    voiceAvailable = voiceAvailable,
+                    imeVisible = imeVisible
+                )
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 7.dp, end = 7.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 6.dp),
+                        verticalAlignment = Alignment.Bottom
                     ) {
                         val attachBg by animateColorAsState(
                             if (attachMenuOpen) palette.pine else palette.composerChip,
@@ -570,51 +596,63 @@ internal fun ConversationPage(
                         )
                         Box(
                             Modifier
-                                .size(34.dp)
+                                .padding(vertical = 6.dp)
+                                .width(44.dp)
+                                .height(48.dp)
                                 .clip(CircleShape)
-                                .background(attachBg)
                                 .clickable(enabled = !generating, role = Role.Button, onClickLabel = "添加附件") {
-                                    attachMenuOpen = !attachMenuOpen
-                                },
+                                    val next = !attachMenuOpen
+                                    attachMenuOpen = next
+                                    if (next) {
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                    }
+                                }
+                                .semantics { contentDescription = if (attachMenuOpen) "收起附件面板" else "添加附件" },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                if (attachMenuOpen) Icons.Outlined.Close else Icons.Outlined.Add,
-                                null,
-                                Modifier.size(18.dp),
-                                tint = if (attachMenuOpen) palette.onPine else palette.pine
-                            )
+                            Box(
+                                Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(attachBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    if (attachMenuOpen) Icons.Outlined.Close else Icons.Outlined.Add,
+                                    null,
+                                    Modifier.size(18.dp),
+                                    tint = if (attachMenuOpen) palette.onPine else palette.pine
+                                )
+                            }
                         }
 
-                        val inputHint = when {
-                            skill == "grill_me" && hasAssistantQuestion ->
-                                if (voiceAvailable) "回答这个问题，或长按说话…" else "回答这个问题…"
-                            skill == "grill_me" ->
-                                if (voiceAvailable) "补充背景，或长按说话…" else "补充背景，或等待第一个问题…"
-                            rows.isEmpty() ->
-                                if (voiceAvailable) "问点什么，或长按说话…" else "问点什么…"
-                            else ->
-                                if (voiceAvailable) "继续这条对话，或长按说话…" else "继续这条对话…"
-                        }
-                        Box(
+                        Row(
                             Modifier
                                 .weight(1f)
+                                .heightIn(min = 60.dp)
                                 .holdToRecord(
-                                    enabled = voiceAvailable && !generating && draft.isEmpty(),
+                                    enabled = canHoldVoice,
                                     controller = voiceCapture,
                                     holdDelayMs = INPUT_HOLD_DELAY_MS,
+                                    onShortTap = {
+                                        attachMenuOpen = false
+                                        focusRequester.requestFocus()
+                                        keyboard?.show()
+                                    },
                                     onBeforeStart = {
                                         attachMenuOpen = false
                                         focusManager.clearFocus()
                                         keyboard?.hide()
                                     },
                                     onRecorded = ::sendVoiceReply
-                                )
+                                ),
+                            verticalAlignment = Alignment.Bottom
                         ) {
                             BasicTextField(
                                 value = draft,
                                 onValueChange = { if (!generating && !voiceCapture.recording) { draft = it; store.set("reply_draft:$id", it) } },
-                                enabled = !generating && !voiceCapture.recording,
+                                readOnly = generating || voiceCapture.recording,
                                 singleLine = false,
                                 minLines = 1,
                                 maxLines = 5,
@@ -622,11 +660,39 @@ internal fun ConversationPage(
                                 cursorBrush = SolidColor(palette.orange),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 6.dp)
-                                    .semantics { contentDescription = inputHint.removeSuffix("…") },
+                                    .weight(1f)
+                                    .focusRequester(focusRequester)
+                                    .semantics {
+                                        contentDescription = inputHint.removeSuffix("…")
+                                        if (canHoldVoice) {
+                                            customActions = listOf(
+                                                CustomAccessibilityAction("开始语音录音") {
+                                                    if (!voiceCapture.hasPermission()) {
+                                                        voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                    } else {
+                                                        attachMenuOpen = false
+                                                        focusManager.clearFocus()
+                                                        keyboard?.hide()
+                                                        voiceCapture.start(::sendVoiceReply)
+                                                    }
+                                                    true
+                                                }
+                                            )
+                                        }
+                                    },
                                 decorationBox = { inner ->
-                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 60.dp)
+                                            .padding(
+                                                start = 6.dp,
+                                                end = if (canHoldVoice) 4.dp else 10.dp,
+                                                top = 14.dp,
+                                                bottom = 14.dp
+                                            ),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
                                         if (draft.isEmpty()) {
                                             Text(
                                                 inputHint,
@@ -638,39 +704,52 @@ internal fun ConversationPage(
                                     }
                                 }
                             )
+
+                            if (canHoldVoice) {
+                                Box(
+                                    Modifier
+                                        .height(60.dp)
+                                        .padding(start = 2.dp, end = if (canCancel || showSend) 6.dp else 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painterResource(R.drawable.shiye_voice),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                        tint = palette.quiet.copy(alpha = 0.72f)
+                                    )
+                                }
+                            }
                         }
 
                         if (canCancel) {
-                            Surface(
-                                color = palette.composerChip,
-                                shape = RoundedCornerShape(17.dp),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(17.dp))
-                                    .clickable(role = Role.Button) {
-                                        network.queue("POST", "/messages/$latestAssistantId/cancel", json(), id, "message_retry")
-                                        sync()
-                                    }
+                            Box(
+                                Modifier
+                                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                                    .height(48.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                    Text("停止", color = palette.pine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Surface(
+                                    color = palette.composerChip,
+                                    shape = RoundedCornerShape(17.dp),
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(17.dp))
+                                        .clickable(role = Role.Button) {
+                                            network.queue("POST", "/messages/$latestAssistantId/cancel", json(), id, "message_retry")
+                                            sync()
+                                        }
+                                ) {
+                                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+                                        Text("停止", color = palette.pine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
-                        } else if (voiceAvailable && draft.isBlank() && replyAttachments.isEmpty() && !generating) {
-                            VoiceHoldButton(
-                                enabled = !generating,
-                                controller = voiceCapture,
-                                onBeforeStart = {
-                                    attachMenuOpen = false
-                                    focusManager.clearFocus()
-                                    keyboard?.hide()
-                                },
-                                onRecorded = ::sendVoiceReply
-                            )
-                        } else {
+                        } else if (showSend) {
                             CircularSendButton(
                                 enabled = (draft.isNotBlank() || replyAttachments.isNotEmpty()) && !generating,
                                 busy = generating,
+                                modifier = Modifier.padding(vertical = 6.dp),
                                 onClick = ::sendReply
                             )
                         }

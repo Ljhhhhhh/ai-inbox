@@ -12,7 +12,6 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -81,26 +80,6 @@ internal fun ShiyeSwitch(on: Boolean) {
         .border(1.5.dp, if (on) colors.pine else colors.quiet, CircleShape)) {
         Box(Modifier.align(Alignment.CenterStart).offset(x = x).size(size).clip(CircleShape)
             .background(if (on) colors.onPine else colors.quiet))
-    }
-}
-
-/** 「保存后思考」：开和关靠滑块位置、描边和底色区分，文字不变。 */
-@Composable
-internal fun ThinkChip(on: Boolean, enabled: Boolean, toggle: (Boolean) -> Unit) {
-    val colors = ShiyePalette
-    val shape = RoundedCornerShape(20.dp)
-    val fill by animateColorAsState(if (on) colors.moss else Color.Transparent, tween(FeedbackMillis), label = "think-fill")
-    Row(
-        Modifier.height(34.dp).clip(shape).background(fill)
-            .border(1.dp, if (on) colors.pine else colors.composerBorder, shape)
-            .toggleable(on, enabled = enabled, role = Role.Switch, onValueChange = toggle)
-            .padding(start = 12.dp, end = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Text("保存后思考", fontSize = 12.5.sp, color = if (on) colors.pine else colors.quiet,
-            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium)
-        ShiyeSwitch(on)
     }
 }
 
