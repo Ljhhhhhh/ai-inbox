@@ -73,6 +73,7 @@ struct Paragraph: Codable, Identifiable, Equatable {
     var title: String
     var text: String
     var sectionIndex: Int?
+    var kind: String?
 }
 
 struct Recommendation: Codable, Equatable {
@@ -80,11 +81,32 @@ struct Recommendation: Codable, Equatable {
     var reason: String
 }
 
+struct Assessment: Codable, Equatable {
+    var dimension: String
+    var label: String
+    var level: String
+    var levelLabel: String
+    var reason: String
+    var higherIsBetter: Bool? = nil
+
+    /// 1 正面、0 中性、-1 负面。方向以服务端给的 higher_is_better 为准，旧数据按内置维度推断，未知维度中性。
+    var tone: Int {
+        let order = ["low": 0, "medium": 1, "high": 2][level] ?? 1
+        let better = higherIsBetter ?? ["knowledge": true, "credibility": true, "clickbait": false, "advertorial": false][dimension]
+        guard let better, order != 1 else { return 0 }
+        return (order == 2) == better ? 1 : -1
+    }
+}
+
 struct Reading: Codable, Equatable {
     var judgment: String
     var reason: String
     var summary: String
     var recommendations: [Recommendation]
+    var oneLine: String? = nil
+    var category: String? = nil
+    var keyPoints: [String]? = nil
+    var assessments: [Assessment]? = nil
 }
 
 struct Attachment: Codable, Identifiable, Equatable {
@@ -153,6 +175,7 @@ struct Entry: Codable, Identifiable, Equatable {
     var coverage: String?
     var bodyText: String?
     var originalBeforeCorrection: String?
+    var author: String?
     var siteName: String?
     var captureNotes: [String]?
     var captureMode: String?
@@ -177,10 +200,52 @@ struct Entry: Codable, Identifiable, Equatable {
     var subtitle: String {
         if kind == .article {
             if let reading { return reading.summary }
+            if let firstBody = paragraphs.first(where: { $0.kind != "heading" && $0.text != "帖文正文" }) {
+                return firstBody.text
+            }
             if !paragraphs.isEmpty { return paragraphs[0].text }
             if sourceUrl != nil { return "已保留来源链接。" }
         }
         return originalText.isEmpty ? "已保留录音。" : originalText
+    }
+
+    var displayTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed != "帖文正文", !trimmed.isEmpty { return trimmed }
+        if let firstBody = paragraphs.first(where: { $0.kind != "heading" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) != "帖文正文" }) {
+            let line = firstBody.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                .components(separatedBy: .newlines).first ?? ""
+            if !line.isEmpty {
+                return Self.clipSentence(line, maxLength: 60)
+            }
+        }
+        return trimmed
+    }
+
+    /// 无独立标题的社媒短帖（如 X 推文）：标题只是正文首段前缀时，在快照视图中避免将首句重复渲染为巨幅 H1。
+    var isTitleDuplicatedInBody: Bool {
+        guard let firstBody = paragraphs.first(where: {
+            $0.kind != "heading" && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) != "帖文正文"
+        }) else { return false }
+        let body = firstBody.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+        var head = displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+        if head.hasSuffix("…") { head = String(head.dropLast()).trimmingCharacters(in: .whitespaces) }
+        else if head.hasSuffix("...") { head = String(head.dropLast(3)).trimmingCharacters(in: .whitespaces) }
+        guard head.count >= 10 else { return false }
+        return body.hasPrefix(head)
+    }
+
+    private static func clipSentence(_ text: String, maxLength: Int) -> String {
+        if text.count <= maxLength { return text }
+        let prefix = String(text.prefix(maxLength))
+        let terminators: Set<Character> = ["。", "！", "？", "!", "?"]
+        if let idx = prefix.firstIndex(where: { terminators.contains($0) }),
+           prefix.distance(from: prefix.startIndex, to: idx) >= 12 {
+            return String(prefix[...idx])
+        }
+        return String(text.prefix(maxLength - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     /// 列表卡片的副预览：避免与标题重复，优先展示摘要、最新 AI 回复或正文后续内容。
@@ -305,7 +370,8 @@ struct Entry: Codable, Identifiable, Equatable {
 }
 
 struct Citation: Identifiable, Codable, Equatable {
-    var id: String { "\(entryId.uuidString)-\(paragraphId ?? "record")" }
+    // 同一记录可能有多条不带段落的引用（标题、提炼、附件），带上引文区分
+    var id: String { "\(entryId.uuidString)-\(paragraphId ?? "record-\(quote)")" }
     var entryId: UUID
     var paragraphId: String?
     var title: String

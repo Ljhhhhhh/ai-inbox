@@ -219,13 +219,14 @@ struct SearchView: View {
                                 Text(citation.title).font(Palette.title(18))
                                 Text(citation.quote).font(Palette.sans(13)).lineSpacing(5).textSelection(.enabled)
                                 ActionButton(title: "打开记录", icon: "arrow.right", face: .quiet) {
+                                    // 提炼和附件引用没有段落位置，打开记录本身，不跳到空的原文页
+                                    let tab: Store.DetailTab = citation.paragraphId?.hasPrefix("message-") == true ? .discussion : citation.paragraphId == nil ? .reading : .snapshot
                                     if store.entries.contains(where: { $0.id == citation.entryId }) {
-                                        let tab: Store.DetailTab = citation.paragraphId?.hasPrefix("message-") == true ? .discussion : citation.paragraphId == nil ? .reading : .snapshot
                                         store.open(citation.entryId, tab: tab, anchor: citation.paragraphId)
                                     } else {
                                         Task {
                                             await store.sync()
-                                            store.open(citation.entryId, tab: .snapshot, anchor: citation.paragraphId)
+                                            store.open(citation.entryId, tab: tab, anchor: citation.paragraphId)
                                         }
                                     }
                                 }

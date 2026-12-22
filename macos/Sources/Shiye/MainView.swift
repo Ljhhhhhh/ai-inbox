@@ -271,7 +271,7 @@ struct MainView: View {
                         .frame(width: 15).padding(.top, 2)
                     VStack(alignment: .leading, spacing: 5) {
                         HStack(alignment: .top, spacing: 6) {
-                            Text(entry.title)
+                            Text(entry.displayTitle)
                                 .font(Palette.sans(13.5).weight(.semibold))
                                 .foregroundStyle(Palette.ink)
                                 .lineLimit(2)

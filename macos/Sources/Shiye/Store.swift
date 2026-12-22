@@ -53,7 +53,7 @@ final class Store: ObservableObject {
     }
 
     enum DetailTab: String, CaseIterable {
-        case reading = "阅读", snapshot = "原文快照", discussion = "本条对话"
+        case reading = "提炼", snapshot = "引用原文", discussion = "本条对话"
     }
 
     init(directory: URL, fixture: Bool = false, isolated: Bool = true) {

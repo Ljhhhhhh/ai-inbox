@@ -45,7 +45,8 @@ class Fetched:
     resolved_kind: str | None = None
     provider: str | None = None
     media_images: list[str] = field(default_factory=list)
-    media_audio: str | None = None
+    media_audio: str | None = None  # 口播音源
+    media_video: str | None = None  # 带画面的视频地址，纯音频时为空
     media_duration_seconds: int | None = None
     media_headers: dict[str, str] = field(default_factory=dict)
     has_subtitles: bool = False
@@ -348,6 +349,9 @@ def expand_url(url: str, *, max_hops: int = 8, cancelled: threading.Event | None
         if cancelled is not None and cancelled.is_set():
             raise Superseded
         check_url(cur)
+        if cur != url and not is_short_link(cur):
+            # 已离开短链域名即停止：继续跟随会被平台导向登录/风控页（如 xiaohongshu → rednote 登录错误页）
+            return cur
         host = (urlsplit(cur).hostname or "").lower()
         try:
             with _client(host, timeout=min(s.fetch_timeout_seconds, 15.0)) as c:
@@ -355,7 +359,8 @@ def expand_url(url: str, *, max_hops: int = 8, cancelled: threading.Event | None
                 if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("location"):
                     cur = urljoin(cur, r.headers["location"])
                     continue
-                if r.status_code in (400, 403, 405, 501) or (r.status_code == 200 and is_short_link(cur)):
+                # 部分短链（如 xhslink.com/o/…）对 HEAD 返回 404，但 GET 会正常 302，故任何 HEAD 错误都改用 GET 再试
+                if r.status_code >= 400 or (r.status_code == 200 and is_short_link(cur)):
                     with c.stream("GET", cur) as gr:
                         if gr.status_code in (301, 302, 303, 307, 308) and gr.headers.get("location"):
                             cur = urljoin(cur, gr.headers["location"])

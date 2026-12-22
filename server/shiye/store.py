@@ -215,7 +215,7 @@ def reindex(conn, item_id) -> None:
     if tr and not cleared and tr.strip() != it["body_text"].strip():
         add("transcript", tr)
     if it["analysis"]:
-        add("analysis", f"{it['analysis']['one_line']}\n{it['analysis']['summary']}")
+        add("analysis", "\n".join([it["analysis"]["one_line"], it["analysis"]["summary"], *it["analysis"].get("key_points", [])]))
     if sid := it["extraction"].get("snapshot_id"):
         snap = conn.execute("SELECT paragraphs FROM snapshots WHERE id = %s", (sid,)).fetchone()
         for p in snap["paragraphs"] if snap else []:

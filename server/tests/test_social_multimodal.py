@@ -23,6 +23,12 @@ from shiye import config, db, fetch, proc, social, transcribe, worker
 from shiye.jobs import JobError, Superseded
 
 
+def article_input() -> str:
+    """原文提炼后即丢弃，用最近一次提炼时发给模型的资料核对抓取结果。"""
+    call = [c for c in stubs.Llm.calls if "key_points" in c["response_format"]["json_schema"]["schema"]["properties"]][-1]
+    return call["messages"][1]["content"]
+
+
 def _make_png(color=(20, 120, 220), size=(64, 64)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", size, color=color).save(buf, format="PNG")
@@ -49,6 +55,8 @@ class MediaStub(BaseHTTPRequestHandler):
 
     routes: dict[str, tuple[int, dict, bytes]] = {}
     calls: list[tuple[str, str, dict]] = []
+    stt_reply: dict | None = None
+    last_body: bytes = b""
     stt_text: str = "各位班长注意，夜班交接时务必核对二号机温度和冷却水压力，发现异常立刻记录在看板上。"
 
     def log_message(self, *args):
@@ -86,11 +94,11 @@ class MediaStub(BaseHTTPRequestHandler):
     def do_POST(self):
         p = urlsplit(self.path)
         n = int(self.headers.get("Content-Length") or 0)
-        if n:
-            self.rfile.read(n)
+        type(self).last_body = self.rfile.read(n) if n else b""
         self.calls.append(("POST", p.path, {k.lower(): v for k, v in self.headers.items()}))
         if p.path.endswith("/audio/transcriptions"):
-            data = json.dumps({"text": self.stt_text}, ensure_ascii=False).encode()
+            reply = self.stt_reply if self.stt_reply is not None else {"text": self.stt_text}
+            data = json.dumps(reply, ensure_ascii=False).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -106,6 +114,7 @@ def media_stub(monkeypatch):
     srv = stubs.serve(MediaStub)
     MediaStub.routes = {}
     MediaStub.calls = []
+    MediaStub.stt_reply = None
     base = f"http://127.0.0.1:{srv.server_port}"
     prev_allow = config.get_settings().fetch_allow_private_hosts
     allow = ",".join(filter(None, [prev_allow, f"127.0.0.1:{srv.server_port}"]))
@@ -211,19 +220,18 @@ def test_e2e_xiaohongshu_images_vision_ocr_and_search(phone, capture, drain, med
     got = phone("GET", f"/v1/items/{item['id']}")
     assert got["extraction"]["state"] == "succeeded"
     assert got["extraction"]["coverage"] == "full"
-    assert got["analysis"] is not None and got["analysis"]["verdict"] is not None
+    assert got["analysis"] is not None and got["analysis"]["key_points"]
     assert got["attachments"] == []  # 严禁污染用户 attachments 表
 
-    snap = phone("GET", f"/v1/items/{item['id']}/snapshot")
-    texts = [p["text"] for p in snap["paragraphs"]]
-    joined = "\n".join(texts)
+    assert phone("GET", f"/v1/items/{item['id']}/snapshot")["paragraphs"] == []  # 原文用后即弃
+    joined = article_input()
     assert "配图内容（共 2 张）" in joined
     assert "图 1" in joined and "图 2" in joined
     assert "夜班复查点：温度、压力、交接人签字" in joined
 
-    # 图中 OCR 文字已进入全文检索
+    # 原文（含图中 OCR）不进检索，只有提炼结果可检索
     hits = phone("GET", "/v1/search?q=交接人签字")["hits"]
-    assert any(h["item_id"] == item["id"] for h in hits)
+    assert all(h["field"] != "snapshot" for h in hits)
 
     # 临时目录已彻底清理
     after_tmp = set(Path(tempfile.gettempdir()).glob("shiye-social-*"))
@@ -256,8 +264,7 @@ def test_image_truncation_partial_failures_and_no_vision(phone, capture, drain, 
     assert got1["extraction"]["state"] == "partial"
     assert "前 2 张" in (got1["extraction"]["message"] or "")
     assert got1["analysis"] is not None
-    snap1 = phone("GET", f"/v1/items/{item1['id']}/snapshot")
-    joined1 = "\n".join(p["text"] for p in snap1["paragraphs"])
+    joined1 = article_input()
     assert "图 1" in joined1 and "图 2" in joined1 and "图 3" not in joined1
 
     # (b) Vision 关闭时跳过下载，保留文案标 partial
@@ -324,8 +331,7 @@ def test_pure_image_post_without_text_succeeds_via_ocr(phone, capture, drain, me
     drain()
     got = phone("GET", f"/v1/items/{item['id']}")
     assert got["extraction"]["state"] == "succeeded" and got["extraction"]["coverage"] == "full"
-    snap = phone("GET", f"/v1/items/{item['id']}/snapshot")
-    assert "夜班复查点：温度、压力、交接人签字" in "\n".join(p["text"] for p in snap["paragraphs"])
+    assert "夜班复查点：温度、压力、交接人签字" in article_input()
 
 
 # ---------- 4. 端到端抖音/B站无字幕视频 -> 本地 ffmpeg + STT -> Snapshot -> Analyze ----------
@@ -360,8 +366,7 @@ def test_e2e_douyin_video_stt_and_bilibili_subtitle_skips_stt(phone, capture, dr
     assert got["attachments"] == []
     assert got["body_text"] == "https://www.douyin.com/video/7350810998023949001"  # 不覆写用户 body_text
 
-    snap = phone("GET", f"/v1/items/{item['id']}/snapshot")
-    joined = "\n".join(p["text"] for p in snap["paragraphs"])
+    joined = article_input()
     assert "视频简介" in joined and "口播转写" in joined
     assert "冷却水压力" in joined
 
@@ -456,8 +461,9 @@ def test_audio_degradation_duration_size_no_stt_and_ssrf(phone, capture, drain, 
     assert got3["extraction"]["state"] == "partial"
     assert "超过大小上限" in (got3["extraction"]["message"] or "")
 
-    # (d) STT 未配置 → 跳过下载，标 partial
+    # (d) STT 与识图都未配置 → 跳过下载，标 partial（只关 STT 时仍会为画面下载，见 test_video_frames.py）
     monkeypatch.setenv("SHIYE_STT_PROVIDER", "none")
+    monkeypatch.setenv("SHIYE_VISION_PROVIDER", "none")
     config.get_settings.cache_clear()
     stub.routes["/api/v1/douyin/app/v3/fetch_one_video"] = _json_route({
         "code": 200,
@@ -478,6 +484,7 @@ def test_audio_degradation_duration_size_no_stt_and_ssrf(phone, capture, drain, 
     # (e) 音频 URL 指向云元数据内网地址 → 拒绝访问并降级 partial
     monkeypatch.setenv("SHIYE_STT_PROVIDER", "openai_compatible")
     monkeypatch.setenv("SHIYE_SOCIAL_MAX_AUDIO_BYTES", str(50 * 1024 * 1024))
+    monkeypatch.setenv("SHIYE_VISION_PROVIDER", "auto")
     config.get_settings.cache_clear()
     stub.routes["/api/v1/douyin/app/v3/fetch_one_video"] = _json_route({
         "code": 200,
@@ -593,3 +600,27 @@ def test_capabilities_multimodal_notes(phone, media_stub, monkeypatch):
     assert "未开启多模态识图" in (by2["xiaohongshu"]["note"] or "")
     assert "自动转写短视频口播" in (by2["douyin"]["note"] or "")
     assert "无字幕短视频可自动转写" in (by2["bilibili"]["note"] or "")
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="未安装 ffmpeg")
+def test_cloud_stt_uploads_mp3_and_rejects_error_in_200(media_stub, monkeypatch, tmp_path):
+    from shiye import transcribe
+
+    base, stub = media_stub
+    monkeypatch.setenv("SHIYE_STT_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("SHIYE_STT_BASE_URL", base)
+    monkeypatch.setenv("SHIYE_STT_MODEL", "test-asr")
+    config.get_settings.cache_clear()
+    src = tmp_path / "in.wav"
+    src.write_bytes(_make_wav(1.0))
+
+    # 上传压缩后的 MP3，而不是体积大得多的 WAV（云端有 25 MB 上限）
+    out = transcribe.transcribe(src)
+    assert out["text"] == stub.stt_text
+    assert b"audio/mpeg" in stub.last_body and b'filename="audio.mp3"' in stub.last_body
+
+    # 上游把错误包在 200 里（如单次时长超限）时，按转写失败处理且不重试
+    stub.stt_reply = {"error": {"message": "audio duration over service process (300s)", "code": 400}}
+    with pytest.raises(JobError) as e:
+        transcribe.transcribe(src)
+    assert e.value.code == "transcription_failed" and not e.value.retryable

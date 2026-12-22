@@ -36,6 +36,7 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     syncCard
+                    JudgmentSettingsSection(store: store)
                     appearanceSection
                     notificationsAndExcerptsSection
                 }

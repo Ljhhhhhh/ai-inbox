@@ -78,13 +78,28 @@ def _paras(user: str) -> list[tuple[str, str]]:
 
 def reply(props: set[str], user: str) -> dict:
     ps = _paras(user)
-    if "verdict" in props:
+    if "verdict_points" in props:
+        claims = user.split('name="待核对的提炼">')[-1]
+        return {"verdict_one_line": {"supported": True, "problem": ""}, "verdict_summary": {"supported": True, "problem": ""},
+                "verdict_points": [{"index": int(n), "supported": True} for n in re.findall(r"^要点 (\d+)：", claims, re.M)],
+                "verdict_reasons": [{"dimension": d, "supported": True} for d in re.findall(r"^理由 ([a-z0-9_]+)：", claims, re.M)]}
+    if props == {"supported", "problem"}:
+        return {"supported": False, "problem": "复核也找不到依据"}
+    if "frames" in props:
+        count = int(re.search(r"共 (\d+) 帧", user)[1])
+        return {"frames": [{"index": i, "description": "终端里正在执行部署步骤。", "ocr_text": f"第{i}帧命令 shiye migrate"}
+                           for i in range(1, count + 1)]}
+    if "key_points" in props:
         a, b = (ps + ps)[-2], ps[-1]
         return {"one_line": "只交接未闭环事项，写明负责人和复查点。", "summary": "交接单只留未闭环事项，离开前由接班人复述一次。",
-                "verdict": "selective_read", "reason": "第 2、3 段可以直接用在交接表上，开头的背景可以略过。",
-                "recommended_sections": [{"paragraph_id": a[0], "title": "未闭环的三件事", "reason": "有可以照抄的字段。", "quote": a[1][:24]},
-                                         {"paragraph_id": b[0], "title": "编造段", "reason": "应被丢弃", "quote": "这句话原文里根本没有出现过"}],
-                "evidence": [{"paragraph_id": b[0], "quote": b[1][:20]}],
+                "key_points": [{"text": "交接单只写未闭环事项。", "quotes": [{"paragraph_id": a[0], "quote": a[1][:20]}]},
+                               {"text": "每条写明负责人和复查点。", "quotes": [{"paragraph_id": b[0], "quote": b[1][:20]}]},
+                               {"text": " ", "quotes": []}], "category": "职场成长",
+                "assessments": [{"dimension": "clickbait", "level": "low", "reason": "标题与内容一致。"},
+                                {"dimension": "advertorial", "level": "low", "reason": "没有推广。"},
+                                {"dimension": "knowledge", "level": "high", "reason": "给出可照抄的字段。"},
+                                {"dimension": "credibility", "level": "medium", "reason": "来自一个班组的经验。"},
+                                {"dimension": "made_up", "level": "high", "reason": "设置里没有这个维度。"}],
                 "relations": [{"ref": "R1", "reason": "都涉及夜班交接"}, {"ref": "R99", "reason": "不存在"}],
                 "limitations": "仅为一个班组的经验。", "repository": {"purpose": "离线记录", "conditions": "单人多设备", "limitations": "不支持多人编辑"}}
     if "notes" in props:
@@ -117,6 +132,7 @@ def reply(props: set[str], user: str) -> dict:
 class Llm(BaseHTTPRequestHandler):
     calls: list[dict] = []
     mode = "ok"  # ok / error / garbage / unauthorized
+    cost: float | None = None
     gate: threading.Event | None = None
 
     def do_POST(self):
@@ -130,7 +146,8 @@ class Llm(BaseHTTPRequestHandler):
         user_text = "\n".join(p.get("text", "") for p in raw_user if isinstance(p, dict) and p.get("type") == "text") if isinstance(raw_user, list) else raw_user
         content = "不是 JSON" if Llm.mode == "garbage" else json.dumps(reply(props, user_text), ensure_ascii=False)
         data = json.dumps({"model": "synthetic-stub", "choices": [{"message": {"content": content}}],
-                           "usage": {"prompt_tokens": 10, "completion_tokens": 5}}).encode()
+                           "usage": {"prompt_tokens": 10, "completion_tokens": 5}
+                           | ({"cost": Llm.cost} if Llm.cost is not None else {})}).encode()
         try:
             self.send_response(code)
             self.send_header("Content-Length", str(len(data)))

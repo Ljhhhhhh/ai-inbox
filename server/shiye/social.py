@@ -9,8 +9,9 @@ import tempfile
 import threading
 import time
 from abc import ABC, abstractmethod
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,7 @@ from urllib.parse import urlencode, urlsplit
 from lxml import html as lhtml
 from pydantic import BaseModel
 
-from . import db, llm, media, proc, transcribe
+from . import db, frames, llm, media, proc, reccache, transcribe
 from .config import get_settings
 from .db import J
 from .extract import blocks_from_article, numbered, paragraphs_from_text
@@ -169,9 +170,10 @@ class SocialPayload:
             raise JobError("empty_content", "没有取得可读的社媒正文。可以重试或补充正文。")
 
         note_text = " ".join(dict.fromkeys(n.strip() for n in notes if n and n.strip())) or None
+        resolved_title = (self.title or "").strip() or _derive_social_title(body, self.author)
         return Fetched(
             paragraphs=paras,
-            title=self.title,
+            title=resolved_title,
             author=self.author,
             site_name=self.site_name or SITE_NAMES.get(self.platform),
             published_at=self.published_at,
@@ -181,13 +183,37 @@ class SocialPayload:
             resolved_kind=self.platform,
             provider=self.provider or None,
             media_images=list(self.image_urls),
-            media_audio=self.audio_url or self.video_url,
+            # 抖音的 audio_url 是配乐（music.play_url），不是口播；有视频时以视频里的声音为准
+            media_audio=self.video_url if self.platform == "douyin" and self.video_url else self.audio_url or self.video_url,
+            media_video=self.video_url,
             media_duration_seconds=self.duration_seconds,
             media_headers=dict(self.media_headers),
             has_subtitles=bool(subs),
             base_markdown=merged_base,
             base_note=self.note,
         )
+
+
+def _derive_social_title(body: str, author: str | None = None) -> str | None:
+    """无显式标题的社媒帖文（如 X / 抖音）从正文首句推导自然标题，避免退化为“帖文正文”。"""
+    if not body:
+        return None
+    cleaned = re.sub(r"https?://\S+", "", body).replace("\r\n", "\n")
+    candidates = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    if not candidates:
+        return None
+    # 优先选第一行非纯标签的正文行
+    line = next((ln for ln in candidates if not re.fullmatch(r"(?:#\S+\s*)+", ln)), candidates[0])
+    line = re.sub(r"\s+", " ", line).strip()
+    if not line:
+        return None
+    if len(line) <= 60:
+        return line
+    # 超过 60 字时优先在自然句末截断
+    m = re.match(r"^(.{12,58}?[。！？!?])", line)
+    if m:
+        return m.group(1)
+    return line[:59].rstrip() + "…"
 
 
 def _format_tags(body: str, tags: list[str]) -> str:
@@ -558,6 +584,21 @@ def _pick_audio_url(info: dict) -> str | None:
     return str(audios[0]["url"])
 
 
+def _pick_video_url(info: dict) -> str | None:
+    """抽帧用的视频流：清晰度够认字即可，优先 360p 以上中最小的 H.264。"""
+    formats = info.get("formats")
+    videos = [
+        f for f in formats if isinstance(f, dict) and f.get("vcodec") not in (None, "none")
+        and str(f.get("protocol") or "https") in ("http", "https")
+        and isinstance(f.get("url"), str) and f["url"].startswith(("http://", "https://"))
+    ] if isinstance(formats, list) else []
+    if not videos:
+        return None
+    videos.sort(key=lambda f: (float(f.get("height") or 0) < 360, not str(f.get("vcodec")).startswith("avc"),
+                               float(f.get("height") or 0), float(f.get("tbr") or 0)))
+    return str(videos[0]["url"])
+
+
 def fetch_bilibili_ytdlp(url: str, *, job_id=None, item_id=None,
                          cancelled: threading.Event | None = None) -> SocialPayload:
     from . import fetch
@@ -640,6 +681,7 @@ def fetch_bilibili_ytdlp(url: str, *, job_id=None, item_id=None,
             body_text=desc,
             subtitles_text=subtitles_text,
             audio_url=_pick_audio_url(info),
+            video_url=_pick_video_url(info),
             duration_seconds=duration,
             media_headers=dict(BILIBILI_MEDIA_HEADERS),
             coverage=coverage,
@@ -914,6 +956,9 @@ class TikHubProvider(SocialProvider):
                 cand = _first_str(v, "url", "play_url")
                 if cand and cand.startswith(("http://", "https://")):
                     video_url = cand
+        if video_url:
+            # 视频笔记的 image_list 只是封面，按视频处理（口播转写），否则会被当成图文只识别封面
+            image_urls = []
 
         return SocialPayload(
             platform="xiaohongshu",
@@ -1231,8 +1276,27 @@ class SocialImageOut(BaseModel):
     ocr_text: str
 
 
+class FrameOut(BaseModel):
+    index: int
+    description: str
+    ocr_text: str
+
+
+class FramesOut(BaseModel):
+    frames: list[FrameOut]
+
+
+SOCIAL_VISION_VERSION = "social-vision-1"
+FRAMES_VERSION = "social-frames-1"
+STT_VERSION = "stt-1"
+FRAMES_PROMPT = """你正在帮用户提取视频画面中的信息，以便后续阅读、检索和总结。图片是同一视频按时间顺序抽取的画面。
+对每一帧给出 index（从 1 开始）、description（1 句，突出步骤、界面、对比或关键数据）和 ocr_text（画面中有效的可见文字，字幕、代码和命令尽量逐字完整）。
+忽略手机状态栏、平台水印和点赞评论等界面元素。与前一帧相同的文字不必重复。看不清的不要猜，没有文字时 ocr_text 输出空字符串。"""
+_decode_lock = threading.Lock()  # 大图解码占内存，同一时间只解一张
+
 SOCIAL_VISION_PROMPT = """你正在帮用户提取社交媒体配图中的信息，以便后续阅读、检索和总结。
-请简明描述图片的主要内容（1-3 句，突出主题、步骤、对比或关键数据），并尽可能完整、准确地提取图片中所有可见文字（OCR）。
+请简明描述图片的主要内容（1-3 句，突出主题、步骤、对比或关键数据），并尽可能完整、准确地提取图片主体中的有效可见文字（OCR）。
+提取文字时，忽略手机顶部状态栏（时间、信号、电量）、阅读器/App 导航栏文件名，以及纯装饰性的分页角标（如 2/26、2 of 2）。
 不要猜测图中看不清的内容；如果图中没有文字，ocr_text 输出空字符串。"""
 
 _media_sem_lock = threading.Lock()
@@ -1270,41 +1334,30 @@ def _format_duration_minutes(seconds: float) -> str:
 
 
 def _rebuild_fetched(fetched, markdown: str, *, coverage: str, note: str | None):
-    from .fetch import Fetched
-
     paras = paragraphs_from_text(markdown) if markdown.strip() else []
-    return Fetched(
-        paragraphs=paras,
-        title=fetched.title,
-        author=fetched.author,
-        site_name=fetched.site_name,
-        published_at=fetched.published_at,
-        coverage=coverage,
-        note=note,
-        extra=dict(fetched.extra),
-        final_url=fetched.final_url,
-        resolved_kind=fetched.resolved_kind,
-        provider=fetched.provider,
-        media_images=list(fetched.media_images),
-        media_audio=fetched.media_audio,
-        media_duration_seconds=fetched.media_duration_seconds,
-        media_headers=dict(fetched.media_headers),
-        has_subtitles=fetched.has_subtitles,
-        base_markdown=fetched.base_markdown,
-        base_note=fetched.base_note,
-    )
+    return replace(fetched, paragraphs=paras, coverage=coverage, note=note)
 
 
-def _enrich_images(fetched, *, job_id=None, cancelled: threading.Event | None = None):
+def _section(title: str, description: str, ocr_text: str) -> str:
+    lines = [title]
+    if d := description.strip():
+        lines.append(f"画面描述：{d}")
+    if o := ocr_text.strip():
+        lines.append("图中文字：\n" + o)
+    return "\n\n".join(lines) if len(lines) > 1 else ""
+
+
+def _enrich_images(fetched, *, job=None, cancelled: threading.Event | None = None):
     from . import fetch
 
     s = get_settings()
+    job_id, item_id = (job["id"], job.get("item_id")) if job else (None, None)
     total_images = len(fetched.media_images)
     max_images = max(1, int(s.social_max_images))
     base_md = (fetched.base_markdown or "").strip()
     has_base_text = bool(base_md or fetched.paragraphs)
 
-    vis_ok, vis_why, _, _ = llm.vision_status()
+    vis_ok, vis_why, vis_provider, vis_model = llm.vision_status()
     if not vis_ok:
         note = f"含 {total_images} 张配图，服务器未开启多模态识图，未提取图中文字。可以补充正文。"
         if not has_base_text:
@@ -1314,77 +1367,86 @@ def _enrich_images(fetched, *, job_id=None, cancelled: threading.Event | None = 
 
     targets = fetched.media_images[:max_images]
     truncated = total_images - len(targets)
-    image_sections: list[str] = []
-    failed_download = 0
-    too_large = 0
-    blocked = 0
-    vision_stopped: str | None = None
-    last_err: JobError | None = None
+    stop = threading.Event()  # 识图服务不可用后不再派发新请求
+
+    def recognise(tmp: Path, idx: int, img_url: str) -> tuple[str, str | JobError | None]:
+        """返回 (结果类型, 段落或错误)。"""
+        key = reccache.key_for("image", idx, reccache.media_id(img_url), vis_provider, vis_model, SOCIAL_VISION_VERSION)
+        if hit := reccache.get(item_id, key):
+            return "ok", _section(f"## 图 {idx}", hit["description"], hit["ocr_text"])
+        if cancelled is not None and cancelled.is_set():
+            raise Superseded
+        if stop.is_set():
+            return "skipped", None
+        img_path = tmp / f"img_{idx}"
+        try:
+            for attempt in range(2):
+                try:
+                    mime, _ = fetch.download_to_path(
+                        img_url, img_path,
+                        headers=fetched.media_headers or None,
+                        max_bytes=s.social_max_image_bytes,
+                        timeout=s.social_timeout_seconds,
+                        kind="image",
+                        cancelled=cancelled,
+                    )
+                    break
+                except JobError as e:
+                    if attempt == 0 and e.retryable and (cancelled is None or not cancelled.is_set()):
+                        continue
+                    raise
+        except JobError as e:
+            return "download", e
+
+        try:
+            with _decode_lock:
+                norm_mime, img_bytes = media.prepare_image_for_vision(img_path, mime)
+        finally:
+            img_path.unlink(missing_ok=True)
+
+        if cancelled is not None and cancelled.is_set():
+            raise Superseded
+        if stop.is_set():
+            return "skipped", None
+        try:
+            r, _ = llm.complete(
+                SocialImageOut, SOCIAL_VISION_PROMPT,
+                f"这是社媒帖文的第 {idx} 张配图（共 {total_images} 张）。请描述画面并提取图中文字。",
+                purpose="social_vision", version=SOCIAL_VISION_VERSION,
+                job_id=job_id, cancelled=cancelled,
+                images=[(norm_mime, img_bytes)], use_vision_config=True,
+            )
+        except JobError as e:
+            stop.set()
+            return "vision", e
+        section = _section(f"## 图 {idx}", r.description, r.ocr_text)
+        if section:
+            reccache.put(job, "image", key, {"description": r.description, "ocr_text": r.ocr_text})
+        return "ok", section
+
+    def one(*args):
+        try:
+            return recognise(*args)
+        except BaseException:
+            stop.set()
+            raise
 
     with _acquire_media_slot(cancelled), tempfile.TemporaryDirectory(prefix="shiye-social-") as tmp_dir:
         tmp = Path(tmp_dir)
-        for idx, img_url in enumerate(targets, 1):
-            if cancelled is not None and cancelled.is_set():
-                raise Superseded
-            img_path = tmp / f"img_{idx}"
-            try:
-                for attempt in range(2):
-                    try:
-                        mime, _ = fetch.download_to_path(
-                            img_url, img_path,
-                            headers=fetched.media_headers or None,
-                            max_bytes=s.social_max_image_bytes,
-                            timeout=s.social_timeout_seconds,
-                            kind="image",
-                            cancelled=cancelled,
-                        )
-                        break
-                    except JobError as e:
-                        if attempt == 0 and e.retryable and (cancelled is None or not cancelled.is_set()):
-                            continue
-                        raise
-            except JobError as e:
-                last_err = e
-                if e.code == "blocked_address":
-                    blocked += 1
-                elif e.code == "media_too_large":
-                    too_large += 1
-                else:
-                    failed_download += 1
-                continue
+        with ThreadPoolExecutor(max_workers=max(1, int(s.social_image_concurrency))) as pool:
+            futures = [pool.submit(one, tmp, idx, url) for idx, url in enumerate(targets, 1)]
+            results = [f.result() for f in futures]  # 按原图顺序收取
 
-            try:
-                norm_mime, img_bytes = media.prepare_image_for_vision(img_path, mime)
-            finally:
-                img_path.unlink(missing_ok=True)
-
-            if cancelled is not None and cancelled.is_set():
-                raise Superseded
-            try:
-                r, _ = llm.complete(
-                    SocialImageOut, SOCIAL_VISION_PROMPT,
-                    f"这是社媒帖文的第 {idx} 张配图（共 {total_images} 张）。请描述画面并提取图中文字。",
-                    purpose="social_vision", version="social-vision-1",
-                    job_id=job_id, cancelled=cancelled,
-                    images=[(norm_mime, img_bytes)], use_vision_config=True,
-                )
-            except JobError as e:
-                last_err = e
-                vision_stopped = e.message
-                break
-
-            lines = [f"## 图 {idx}"]
-            desc = r.description.strip()
-            ocr = r.ocr_text.strip()
-            if desc:
-                lines.append(f"画面描述：{desc}")
-            if ocr:
-                lines.append("图中文字：\n" + ocr)
-            if len(lines) > 1:
-                image_sections.append("\n".join(lines))
+    image_sections = [v for k, v in results if k == "ok" and v]
+    errors = [v for k, v in results if k in ("download", "vision")]
+    download_errors = [v for k, v in results if k == "download"]
+    blocked = sum(e.code == "blocked_address" for e in download_errors)
+    too_large = sum(e.code == "media_too_large" for e in download_errors)
+    failed_download = len(download_errors) - blocked - too_large
+    vision_stopped = next((v.message for k, v in results if k == "vision"), None)
 
     if not image_sections and not has_base_text:
-        raise last_err or JobError("media_download_failed", "未能下载或识别任何配图内容。可以补充正文。")
+        raise (errors[-1] if errors else JobError("media_download_failed", "未能下载或识别任何配图内容。可以补充正文。"))
 
     parts = [p for p in (base_md,) if p]
     if image_sections:
@@ -1412,80 +1474,165 @@ def _enrich_images(fetched, *, job_id=None, cancelled: threading.Event | None = 
     return _rebuild_fetched(fetched, merged, coverage="full", note=None)
 
 
-def _enrich_audio(fetched, *, job_id=None, cancelled: threading.Event | None = None):
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60:02d}:{int(seconds) % 60:02d}"
+
+
+def _recognise_frames(video: Path, tmp: Path, duration: float | None, *, job_id, cancelled) -> str:
+    out = tmp / "frames"
+    out.mkdir()
+    shots = frames.extract(video, out, duration, cancelled=cancelled)
+    images = []
+    for _, p in shots:
+        with _decode_lock:
+            images.append(media.prepare_image_for_vision(p, "image/jpeg"))
+    listing = "；".join(f"第 {i} 张约在 {_clock(t)}" for i, (t, _) in enumerate(shots, 1))
+    r, _ = llm.complete(FramesOut, FRAMES_PROMPT, f"共 {len(shots)} 帧。{listing}。请逐帧提取。", purpose="social_frames",
+                        version=FRAMES_VERSION, job_id=job_id, cancelled=cancelled, images=images, use_vision_config=True)
+    got = {f.index: f for f in r.frames}
+    sections = [_section(f"## 约 {_clock(t)}", got[i].description, got[i].ocr_text)
+                for i, (t, _) in enumerate(shots, 1) if i in got]
+    text = "\n\n".join(x for x in sections if x)
+    if not text:
+        raise JobError("unsupported_content", "画面中没有识别到内容。")
+    return text
+
+
+def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None):
+    """口播与画面分别处理，任一成功即可提炼；两者都在同一个 extract 任务内完成。"""
     from . import fetch
 
     s = get_settings()
+    job_id, item_id = (job["id"], job.get("item_id")) if job else (None, None)
     base_md = (fetched.base_markdown or "").strip()
     has_base_text = bool(base_md or fetched.paragraphs)
     fallback_md = base_md or "\n\n".join(p["text"] for p in fetched.paragraphs)
     max_sec = max(1, int(s.social_max_audio_seconds))
 
-    if fetched.media_duration_seconds is not None and fetched.media_duration_seconds > max_sec:
-        msg = (f"视频时长约 {_format_duration_minutes(fetched.media_duration_seconds)}，"
+    def too_long(kind: str, seconds: float):
+        msg = (f"{kind}时长约 {_format_duration_minutes(seconds)}，"
                f"超过自动转写上限（{_format_duration_minutes(max_sec)}），仅保留视频简介。可以补充正文。")
         if not has_base_text:
             raise JobError("duration_exceeded", msg)
         return _rebuild_fetched(fetched, fallback_md, coverage="partial", note=msg)
 
-    stt_ok, stt_why = transcribe.status()
-    if not stt_ok:
-        msg = "服务器未开启语音转写，仅保留视频简介。可以补充正文。"
-        if not has_base_text:
-            raise JobError("transcription_unavailable", stt_why or msg)
-        return _rebuild_fetched(fetched, fallback_md, coverage="partial", note=msg)
+    if fetched.media_duration_seconds is not None and fetched.media_duration_seconds > max_sec:
+        return too_long("视频", fetched.media_duration_seconds)
 
-    try:
+    speech_url, video_url = fetched.media_audio, fetched.media_video
+    stt_ok, stt_why = transcribe.status()
+    vis_ok, _, vis_provider, vis_model = llm.vision_status() if video_url else (False, None, None, None)
+    tr_key = fr_key = None
+    transcript, shown = None, None  # shown：{"video": 是否有画面, "text": 画面段落}
+    if speech_url and stt_ok:
+        tr_key = reccache.key_for("transcript", reccache.media_id(speech_url), s.stt_provider,
+                                  s.stt_model or str(s.stt_whisper_model), s.stt_language, STT_VERSION)
+        if hit := reccache.get(item_id, tr_key):
+            transcript = hit["text"]
+    if vis_ok:
+        fr_key = reccache.key_for("frames", reccache.media_id(video_url), vis_provider, vis_model, FRAMES_VERSION)
+        shown = reccache.get(item_id, fr_key)
+    need_speech = bool(tr_key) and transcript is None
+    need_frames = bool(fr_key) and shown is None
+    speech_err: JobError | None = None
+    frames_err: JobError | None = None
+
+    if need_speech or need_frames:
         with _acquire_media_slot(cancelled), tempfile.TemporaryDirectory(prefix="shiye-social-") as tmp_dir:
-            media_path = Path(tmp_dir) / "media.bin"
-            fetch.download_to_path(
-                fetched.media_audio, media_path,
-                headers=fetched.media_headers or None,
-                max_bytes=s.social_max_audio_bytes,
-                timeout=s.social_timeout_seconds,
-                kind="audio",
-                cancelled=cancelled,
-            )
-            dur = transcribe.probe_duration(media_path, cancelled=cancelled)
-            if dur is not None and dur > max_sec:
-                msg = (f"音视频时长约 {_format_duration_minutes(dur)}，"
-                       f"超过自动转写上限（{_format_duration_minutes(max_sec)}），仅保留视频简介。可以补充正文。")
-                if not has_base_text:
-                    raise JobError("duration_exceeded", msg)
-                return _rebuild_fetched(fetched, fallback_md, coverage="partial", note=msg)
-            try:
-                tr = transcribe.transcribe(media_path, cancelled=cancelled, max_seconds=max_sec)
-            finally:
-                media_path.unlink(missing_ok=True)
-    except JobError as e:
-        if not has_base_text:
-            raise
-        if e.code == "blocked_address":
+            tmp = Path(tmp_dir)
+            files: dict[str, tuple[Path, float | None, tuple[bool, bool] | None] | JobError] = {}
+
+            def load(url: str):
+                """同一地址只下载一次。"""
+                if url not in files:
+                    path = tmp / f"media_{len(files)}.bin"
+                    try:
+                        fetch.download_to_path(url, path, headers=fetched.media_headers or None,
+                                               max_bytes=s.social_max_audio_bytes, timeout=s.social_timeout_seconds,
+                                               kind="audio", cancelled=cancelled)
+                        files[url] = (path, transcribe.probe_duration(path, cancelled=cancelled),
+                                      transcribe.probe_streams(path, cancelled=cancelled))
+                    except JobError as e:
+                        files[url] = e
+                if isinstance(files[url], JobError):
+                    raise files[url]
+                return files[url]
+
+            if need_speech:
+                try:
+                    path, dur, streams = load(speech_url)
+                    if dur is not None and dur > max_sec:
+                        return too_long("音视频", dur)
+                    if streams and not streams[1]:
+                        raise JobError("no_speech", "视频没有声音。")
+                    tr = transcribe.transcribe(path, cancelled=cancelled, max_seconds=max_sec, job_id=job_id)
+                    transcript = _group_subtitle_paragraphs(tr["text"].strip()) or None
+                    if transcript:
+                        reccache.put(job, "transcript", tr_key, {"text": transcript})
+                    else:
+                        raise JobError("no_speech", "未识别到语音内容。")
+                except JobError as e:
+                    speech_err = e
+            if need_frames:
+                try:
+                    path, dur, streams = load(video_url)
+                    if dur is not None and dur > max_sec:
+                        return too_long("音视频", dur)
+                    if streams and not streams[0]:  # 纯音频没有画面可取，不算失败
+                        shown = {"video": False, "text": ""}
+                    else:
+                        shown = {"video": True, "text": _recognise_frames(path, tmp, dur, job_id=job_id, cancelled=cancelled)}
+                    reccache.put(job, "frames", fr_key, shown)
+                except JobError as e:
+                    frames_err = e
+
+    screen = (shown or {}).get("text")
+    has_picture = bool(video_url) and (shown is None or shown["video"])
+    notes: list[str] = [fetched.base_note] if fetched.base_note else []
+    partial = bool(fetched.base_note)
+
+    if not transcript and not screen:
+        e = speech_err
+        if not speech_url or not stt_ok:
+            note = "服务器未开启语音转写，仅保留视频简介。可以补充正文。"
+        elif e and e.code == "blocked_address":
             note = "媒体地址指向内网或不允许访问的地址，未下载；仅保留视频简介。可以补充正文。"
-        elif e.code == "media_too_large":
+        elif e and e.code == "media_too_large":
             note = "音视频文件超过大小上限，未自动转写；仅保留视频简介。可以补充正文。"
-        elif e.code == "no_speech":
+        elif e and e.code == "no_speech":
             note = "音视频中未识别到有效口播语音，仅保留视频简介。可以补充正文。"
         else:
-            note = f"音视频下载或转写未完成（{e.message}），仅保留视频简介。可以补充正文。"
+            note = f"音视频下载或转写未完成（{e.message if e else '未知原因'}），仅保留视频简介。可以补充正文。"
+        if frames_err and has_picture:
+            note += f"画面识别也未完成（{frames_err.message}）。"
+        if not has_base_text:
+            raise speech_err or frames_err or JobError("transcription_unavailable", stt_why or note)
         return _rebuild_fetched(fetched, fallback_md, coverage="partial", note=note)
 
-    transcript = _group_subtitle_paragraphs(tr["text"].strip())
+    parts = [base_md] if base_md else []
+    if transcript:
+        parts.append("# 口播转写\n\n" + transcript)
+    if screen:
+        parts.append("# 画面内容\n\n" + screen)
+
     if not transcript:
-        if not has_base_text:
-            raise JobError("no_speech", "未识别到语音内容。可以补充正文。")
-        return _rebuild_fetched(fetched, fallback_md, coverage="partial", note="未识别到口播语音，仅保留视频简介。可以补充正文。")
+        why = ("服务器未开启语音转写" if not stt_ok else
+               "没有识别到口播" if not speech_err or speech_err.code == "no_speech" else speech_err.message.rstrip("。"))
+        notes.append(f"{why}，以下依据画面提炼。")
+        partial = True
+    elif not screen and has_picture:
+        if not vis_ok:
+            notes.append("服务器未开启识图，未读取画面内容。")
+        else:
+            why = frames_err.message.rstrip("。") if frames_err else "未知原因"
+            notes.append(f"画面识别未完成（{why}），只依据口播转写。")
+            partial = True
+    return _rebuild_fetched(fetched, "\n\n".join(parts), coverage="partial" if partial else "full",
+                            note=" ".join(notes) or None)
 
-    parts = [p for p in (base_md,) if p]
-    parts.append("# 口播转写\n\n" + transcript)
-    merged = "\n\n".join(parts)
-    if fetched.base_note:
-        return _rebuild_fetched(fetched, merged, coverage="partial", note=fetched.base_note)
-    return _rebuild_fetched(fetched, merged, coverage="full", note=None)
 
-
-def enrich_fetched(fetched, *, job_id=None, cancelled: threading.Event | None = None):
-    """在单次 extract 任务内，按需通过临时目录完成图文 Vision OCR 或无字幕音视频 STT。"""
+def enrich_fetched(fetched, *, job=None, cancelled: threading.Event | None = None):
+    """在单次 extract 任务内，按需通过临时目录完成图文识图，或视频的口播转写与画面识别。"""
     if cancelled is not None and cancelled.is_set():
         raise Superseded
     if fetched.resolved_kind not in ("xiaohongshu", "douyin", "x", "bilibili"):
@@ -1494,7 +1641,7 @@ def enrich_fetched(fetched, *, job_id=None, cancelled: threading.Event | None = 
     if not s.social_fetch_media:
         return fetched
     if fetched.media_images:
-        return _enrich_images(fetched, job_id=job_id, cancelled=cancelled)
-    if fetched.media_audio and not fetched.has_subtitles:
-        return _enrich_audio(fetched, job_id=job_id, cancelled=cancelled)
+        return _enrich_images(fetched, job=job, cancelled=cancelled)
+    if (fetched.media_audio or fetched.media_video) and not fetched.has_subtitles:
+        return _enrich_video(fetched, job=job, cancelled=cancelled)
     return fetched

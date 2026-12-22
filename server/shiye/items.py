@@ -300,12 +300,19 @@ def resolve(conn, item_id, conflict_id, body: m.ResolveIn) -> dict:
 
 
 # ---------- 处理 ----------
+def has_original(conn, item: dict) -> bool:
+    sid = item["extraction"]["snapshot_id"]
+    return bool(sid and conn.execute("SELECT 1 FROM snapshots WHERE id = %s AND paragraphs <> '[]'::jsonb",
+                                     (sid,)).fetchone())
+
+
 def make_snapshot(conn, item_id, *, title, author, site_name, url, coverage, note, manual, paragraphs) -> str:
     from .util import digest
     h = digest([p["text"] for p in paragraphs])
     same = conn.execute("SELECT id FROM snapshots WHERE item_id = %s AND content_hash = %s AND coverage = %s "
                         "AND manual = %s", (item_id, h, coverage, manual)).fetchone()
-    if same:
+    if same:  # 相同正文的旧快照已丢弃正文，提炼前重新放回
+        conn.execute("UPDATE snapshots SET paragraphs = %s WHERE id = %s", (J(paragraphs), same["id"]))
         return str(same["id"])
     return str(conn.execute(
         """INSERT INTO snapshots (item_id, title, author, site_name, url, coverage, coverage_note, manual, content_hash,
@@ -344,6 +351,11 @@ def reprocess(conn, item_id, stage: str) -> dict:
                          (J({**NO_EXTRACT, "state": "pending"}), item_id))
     elif stage == "analyze" and not item["extraction"]["snapshot_id"]:
         raise invalid_state("还没有可用的正文，先重试提取或补充正文。")
+    elif stage == "analyze" and not has_original(conn, item):
+        # 原文提炼后即丢弃，重新提炼需要重新取得正文
+        if not item["url"] or item["extraction"]["manual"]:
+            raise invalid_state("原文不保存，重新提炼需要再次补充正文。")
+        stage = "extract"
     elif stage == "transcribe":
         if get_settings().stt_provider == "none":
             raise ApiError(503, "capability_unavailable", "服务器未配置语音转写。", {"capability": "transcription"})
@@ -573,6 +585,7 @@ def delete(conn, item_id, remove_external: bool, device_id) -> dict:
     conn.execute("UPDATE items SET deleted_at = %s, purge_at = %s, version = version + 1, processing = %s WHERE id = %s",
                  (t, purge, J(IDLE), item_id))
     conn.execute("DELETE FROM chunks WHERE item_id = %s", (item_id,))
+    conn.execute("DELETE FROM recognition_cache WHERE item_id = %s", (item_id,))
     conn.execute("DELETE FROM review_cards WHERE %s = ANY(item_ids) AND status <> 'dismissed'", (item_id,))
     # 已生成的答案可能含有被删内容
     for q in conn.execute(
@@ -628,7 +641,7 @@ def restore(conn, item_id) -> dict:
         touch(conn, "reminder", r["id"], r["version"])
     if item["extraction"]["state"] == "pending":
         start_stage(conn, item_id, "extract")
-    elif item["extraction"]["snapshot_id"] and not item["analysis"]:
+    elif item["extraction"]["snapshot_id"] and not item["analysis"] and has_original(conn, item):
         start_stage(conn, item_id, "analyze")
     elif (item["transcription"] or {}).get("state") == "pending" and conn.execute(
             "SELECT 1 FROM attachments WHERE item_id = %s AND kind = 'audio' AND state = 'ready'", (item_id,)).fetchone():

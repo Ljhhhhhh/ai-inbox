@@ -151,6 +151,16 @@ def test_expand_url_head_and_get_fallback_and_ssrf(social_stub):
     stub.routes["GET:/short-405"] = (302, {"Location": f"{base}/final-ok"}, b"")
     assert fetch.expand_url(f"{base}/short-405") == f"{base}/final-ok"
 
+    # HEAD 返回 404 但 GET 正常跳转（xhslink.com/o/… 的真实行为）
+    stub.routes["HEAD:/short-404"] = (404, {}, b"")
+    stub.routes["GET:/short-404"] = (302, {"Location": f"{base}/final-ok"}, b"")
+    assert fetch.expand_url(f"{base}/short-404") == f"{base}/final-ok"
+
+    # 到达目标后不再继续跟随（真实目标页会把海外服务器导向登录页）
+    stub.routes["HEAD:/short-stop"] = (302, {"Location": f"{base}/target"}, b"")
+    stub.routes["HEAD:/target"] = (302, {"Location": f"{base}/login-error"}, b"")
+    assert fetch.expand_url(f"{base}/short-stop") == f"{base}/target"
+
     # 200 meta-refresh 短链展开（如 t.co 风格）
     stub.routes["HEAD:/short-meta"] = (200, {}, b"")
     stub.routes["GET:/short-meta"] = (
@@ -292,6 +302,20 @@ def test_tikhub_five_platforms_and_fallbacks(social_stub, monkeypatch):
     assert fxhs.title == "极简效率工作流" and fxhs.author == "产品手记"
     assert fxhs.coverage == "partial" and len(fxhs.media_images) == 1
     assert "#效率工具" in "\n".join(p["text"] for p in fxhs.paragraphs)
+
+    # 小红书视频笔记：image_list 只是封面，应按视频处理（不识别封面，媒体指向视频流）
+    stub.routes["GET:/api/v1/xiaohongshu/app_v2/get_note_detail"] = _json_resp({
+        "code": 200,
+        "data": {"note_list": [{
+            "title": "视频笔记", "desc": "简介一句话。", "type": "video",
+            "image_list": [{"url_default": "https://sns-webpic.xhscdn.com/cover.jpg"}],
+            "video": {"capa": {"duration": 232},
+                      "media": {"stream": {"h264": [{"master_url": "https://sns-video.xhscdn.com/v.mp4"}]}}},
+        }]},
+    })
+    fv = fetch.fetch("https://www.xiaohongshu.com/explore/65a1b2c3d4e5f60009999999")
+    assert fv.media_images == [] and fv.media_audio == "https://sns-video.xhscdn.com/v.mp4"
+    assert fv.coverage == "partial" and "视频简介" in "\n".join(p["text"] for p in fv.paragraphs)
 
     # (2) 抖音：视频模式
     stub.routes["GET:/api/v1/douyin/app/v3/fetch_one_video"] = _json_resp({
@@ -646,3 +670,18 @@ def test_social_check_script_offline(social_stub):
     report = mod.inspect_url("https://www.douyin.com/video/7350810998023949599")
     assert report["ok"] is True and report["provider"] == "tikhub" and report["resolved_kind"] == "douyin"
 
+
+def test_x_derives_natural_title_instead_of_wrapper_heading():
+    payload = social.SocialPayload(
+        platform="x",
+        canonical_url="https://x.com/demo/status/999",
+        title=None,
+        author="Alice (@alice)",
+        site_name="X",
+        body_text="今天给团队做了一场培训，用的是 Melissa Perri 的《Escaping the Build Trap》。这是今年我读过最有用的书。\n\n几个让我反复回味的观点：",
+        coverage="full",
+        provider="fxtwitter",
+    )
+    fetched = payload.to_fetched()
+    assert fetched.title == "今天给团队做了一场培训，用的是 Melissa Perri 的《Escaping the Build Trap》。"
+    assert fetched.title != "帖文正文"

@@ -17,6 +17,7 @@ dependencies = [
   "pillow>=10.0",
   "yt-dlp>=2025.1",
   "tzdata",
+  "cryptography>=42",
 ]
 
 [project.optional-dependencies]
