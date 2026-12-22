@@ -309,8 +309,8 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                                 } else if (paired) {
                                     Meta("已加入同步队列，等待服务端生成")
                                 } else {
-                                    Meta("已存本机，配对后自动发送")
-                                    Secondary("去配对") { go("sync") }
+                                    Meta("已存本机，连接后自动发送")
+                                    Secondary("连接服务器") { go("sync") }
                                 }
                             }
                             if (status == "failed" || status == "cancelled") {
@@ -654,10 +654,7 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
         val text = value.trim()
         if (text.isEmpty() || working) return
         remember(text)
-        if (!network.paired) {
-            remoteError = "当前未配对，仅显示本机搜索结果。"
-            return
-        }
+        if (!network.paired) return
         scope.launch {
             working = true
             runCatching { network.get("/search?q=${Network.encode(text)}&mode=hybrid&archived=all&limit=20") }
@@ -769,8 +766,8 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
                     "invalidated" -> Meta("引用已失效。请重新提问。")
                     "failed", "cancelled" -> Meta(question.optJSONObject("error")?.str("message").orEmpty().ifBlank { "这次问答未完成。" }, true)
                     else -> {
-                        Meta(if (network.paired) "已提交，等待服务端生成回答…" else "当前未配对，未生成 AI 回答。问题已存本机，配对后将自动发送。")
-                        if (!network.paired) Secondary("去配对") { go("sync") }
+                        Meta(if (network.paired) "已提交，等待服务端生成回答…" else "问题已存本机，连接服务器后会自动发送。")
+                        if (!network.paired) Secondary("连接服务器") { go("sync") }
                     }
                 }
                 store.pending().firstOrNull { it.target == questionId && it.error.isNotBlank() }?.let {
@@ -789,7 +786,7 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             }
         }
         if (query.isNotBlank()) {
-            Section("搜索结果")
+            Section(if (network.paired) "搜索结果" else "本机搜索结果")
             remoteHits.forEach { hit -> SkillChoice(hit.str("title"), hit.str("snippet")) { openHit(hit) } }
             val remoteIds = remoteHits.mapTo(hashSetOf()) { it.str("item_id") }
             local.filter { it.str("id") !in remoteIds }.forEach { item ->

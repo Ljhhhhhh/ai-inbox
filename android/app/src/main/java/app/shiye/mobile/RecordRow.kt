@@ -55,6 +55,7 @@ internal fun SyncNotice(sync: RecordSync) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, now: Instant = Instant.now(),
+                     paired: Boolean = true,
                      action: () -> Unit) {
     val kind = Kind.from(item.str("type"))
     val colors = ShiyePalette
@@ -140,10 +141,14 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                                     fontWeight = if (due.bell || due.warn) FontWeight.Medium else FontWeight.Normal)
                             }
                         } else {
-                            val state = recordState(item)
+                            val state = recordState(item, paired)
                             if (state.isNotBlank() && state != "仅保存") {
                                 Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                                    color = if (item.str("extraction_state") == "failed") colors.rust else colors.pine)
+                                    color = when {
+                                        item.str("extraction_state") == "failed" -> colors.rust
+                                        state.startsWith("连接后") -> colors.quiet
+                                        else -> colors.pine
+                                    })
                             }
                         }
                     }
@@ -154,11 +159,13 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
     }
 }
 
-/** 非待办记录在列表里的处理状态。 */
-fun recordState(item: JSONObject): String = when {
+/** 非待办记录在列表里的处理状态。未连接服务器时只说连接后可以做什么。 */
+fun recordState(item: JSONObject, paired: Boolean = true): String = when {
     item.str("extraction_state") == "failed" -> "提取失败"
     item.str("verdict").isNotBlank() -> item.str("verdict")
     item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
+    !paired && item.str("type") == "article" && item.str("snapshot_id").isBlank() -> "连接后可提炼"
+    !paired && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "连接后可思考"
     item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "思考中…"
     item.str("type") == "idea" && item.str("processing_state") in listOf("", "idle") -> "仅保存"
     else -> ""

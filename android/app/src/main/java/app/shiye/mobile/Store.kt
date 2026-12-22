@@ -579,7 +579,7 @@ class Store private constructor(private val context: Context) :
         if (saved.isNotBlank()) return QuickDraft.decode(saved)
         val legacy = captureDraft()
         if (legacy.hasVoice || legacy.text.isEmpty()) return QuickDraft()
-        val draft = QuickDraft(text = legacy.text)
+        val draft = QuickDraft(text = legacy.text, chosen = legacy.chosen)
         update { db ->
             db.meta("quick_draft", draft.encode())
             db.meta("capture_draft", CaptureDraft().encode())
@@ -595,10 +595,10 @@ class Store private constructor(private val context: Context) :
     }
 
     @Synchronized
-    internal fun submitQuickDraft(draft: QuickDraft): Pair<String, Boolean> {
+    internal fun submitQuickDraft(draft: QuickDraft, canThink: Boolean = true): Pair<String, Boolean> {
         lateinit var result: Pair<String, Boolean>
         update { db ->
-            result = capture(draft.record())
+            result = capture(draft.record(canThink))
             db.meta("quick_draft", QuickDraft().encode())
         }
         return result

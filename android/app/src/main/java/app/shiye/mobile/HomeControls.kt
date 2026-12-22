@@ -162,6 +162,7 @@ internal fun CircularSendButton(
 internal fun HomeComposer(
     model: QuickCapture,
     store: Store,
+    canThink: Boolean,
     show: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAskLibrary: (String) -> Unit = {}
@@ -172,6 +173,8 @@ internal fun HomeComposer(
     val focusRequester = remember { FocusRequester() }
     val draft = model.draft
     val busy = model.busy
+    // 从未连接服务器时没有思考可用；阅读会自动提炼。
+    val offerThink = canThink && draft.kind != Kind.article
     val palette = ShiyePalette
     val scope = rememberCoroutineScope()
 
@@ -298,7 +301,7 @@ internal fun HomeComposer(
                             Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
                                 if (draft.text.isEmpty()) {
                                     Text(
-                                        if (draft.think) "记下想法或链接，保存后自动思考…" else "记下想法或粘贴链接…",
+                                        if (draft.think && offerThink) "记下想法或链接，保存后自动思考…" else "记下想法或粘贴链接…",
                                         color = palette.quiet.copy(alpha = 0.72f),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
@@ -371,7 +374,7 @@ internal fun HomeComposer(
                             }
                         }
 
-                        ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
+                        if (offerThink) ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
 
                         if (draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy) {
                             Surface(
@@ -398,23 +401,25 @@ internal fun HomeComposer(
                             }
                         }
 
-                        // Non-default type badge when drawer is collapsed
-                        if (!drawerOpen && draft.kind != Kind.idea) {
+                        // 当前会存成的类型：默认想法时不占位，点一下改回去。
+                        if (!drawerOpen && (draft.kind != Kind.idea || draft.chosen != null)) {
                             Surface(
                                 color = palette.moss,
                                 shape = RoundedCornerShape(17.dp),
                                 modifier = Modifier
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(17.dp))
-                                    .clickable(enabled = !busy, role = Role.Button) {
-                                        model.edit(model.draft.copy(kind = Kind.idea))
-                                    }
+                                    .clickable(enabled = !busy, role = Role.Button,
+                                        onClickLabel = model.draft.clearKind().let { next ->
+                                            if (next.kind == draft.kind) "取消选定的类型" else "改为${next.kind.label}"
+                                        }) { model.edit(model.draft.clearKind()) }
                             ) {
                                 Row(
                                     Modifier.padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    Icon(painterResource(draft.kind.icon), null, Modifier.size(14.dp), tint = draft.kind.tint(palette))
                                     Text(draft.kind.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.pine)
                                     Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.quiet)
                                 }
@@ -485,7 +490,7 @@ internal fun HomeComposer(
                                             .height(32.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .clickable(enabled = !busy, role = Role.RadioButton) {
-                                                model.edit(model.draft.copy(kind = option))
+                                                model.edit(model.draft.copy(chosen = option))
                                             }
                                             .semantics { this.selected = selected }
                                     ) {

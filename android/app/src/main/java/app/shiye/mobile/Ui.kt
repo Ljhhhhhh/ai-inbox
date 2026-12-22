@@ -349,6 +349,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     val conflicts = remember(revision) { store.conflictIds() }
     val pendingById = remember(queue) { queue.groupBy { it.target } }
     val paired = remember(revision) { network.paired }
+    val everPaired = remember(revision) { network.everPaired }
     var route by rememberSaveable { mutableStateOf("inbox") }
     var root by rememberSaveable { mutableStateOf("inbox") }
     var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -364,7 +365,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     var retiming by rememberSaveable { mutableStateOf("") }
     var primer by rememberSaveable { mutableStateOf("") }
     var online by remember { mutableStateOf(true) }
-    val syncFailed = remember(revision, queue) { queue.any { it.error.isNotBlank() } || store.get("sync_error").isNotBlank() }
+    val rejected = remember(queue) { queue.any { it.error.isNotBlank() } }
+    val syncError = remember(revision) { store.get("sync_error").isNotBlank() }
     var openedGroups by rememberSaveable { mutableStateOf(listOf<String>()) }
     val archiveListState = rememberLazyListState()
     val notice = remember { SnackbarHostState() }
@@ -450,13 +452,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
             delay(3000)
         }
     }
-    val badge = when {
-        !paired -> SyncBadge.None
-        syncFailed -> SyncBadge.Failed
-        queue.isEmpty() -> SyncBadge.None
-        !online -> SyncBadge.Offline
-        else -> SyncBadge.Syncing
-    }
+    val badge = syncBadge(paired, everPaired, rejected, syncError, queue.isNotEmpty(), online)
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
 
@@ -638,7 +634,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                                 }) else null
                                             ) {
                                                 Box(side) {
-                                                    ItemRow(shown, status(item), recentId == itemId, clock) { go("detail:$itemId") }
+                                                    ItemRow(shown, status(item), recentId == itemId, clock, paired) { go("detail:$itemId") }
                                                 }
                                             }
                                             Box(side) { Line() }
@@ -653,7 +649,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                         }
                         "review" -> ReviewPage(store, network, records, show, go, sync, scheduled)
                         "search" -> SearchPage(store, network, records, revision, show, go, back, sync, searchPrefill) { searchPrefill = "" }
-                        "sync", "settings" -> SettingsPage(store, network, updater, records, queue, conflicts, paired, show, go, sync)
+                        "sync", "settings" -> SettingsPage(store, network, updater, records, queue, conflicts, paired, everPaired, show, go, sync)
                         "scan" -> ScanPage(network, show, back = back, manual = { back(); go("sync") }) { sync(); back() }
                         "detail" -> if (targetRecord != null) DetailPage(store, network, voice, targetRecord, queue, revision, show, go, back, sync,
                                 badge, archive, scheduled)
@@ -677,6 +673,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                 HomeComposer(
                     model = quick,
                     store = store,
+                    canThink = everPaired,
                     show = show,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) { query ->

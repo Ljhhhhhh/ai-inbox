@@ -139,29 +139,42 @@ internal fun Pill(label: String, icon: Int? = null, enabled: Boolean = true, act
     }
 }
 
-internal enum class SyncBadge { None, Syncing, Offline, Failed }
+internal enum class SyncBadge(val label: String, val warning: Boolean = false) {
+    None(""), Syncing("同步中"), Offline("离线 · 待同步"), Failed("同步失败", true),
+    /** 从未连接过服务器，这是正常状态。 */
+    Local("仅本机"),
+    /** 配过对，但登录已失效。 */
+    Expired("需重新连接", true),
+    /** 还没连接，但有内容必须先修正才能上传。 */
+    Invalid("内容需修正", true)
+}
+
+internal fun syncBadge(paired: Boolean, everPaired: Boolean, rejected: Boolean, syncError: Boolean, waiting: Boolean,
+                       online: Boolean): SyncBadge = when {
+    !paired && everPaired -> SyncBadge.Expired
+    !paired -> if (rejected) SyncBadge.Invalid else SyncBadge.Local
+    rejected || syncError -> SyncBadge.Failed
+    !waiting -> SyncBadge.None
+    !online -> SyncBadge.Offline
+    else -> SyncBadge.Syncing
+}
 
 /** 标题旁的同步小状态；正常已同步时什么都不显示。 */
 @Composable
 internal fun SyncChip(badge: SyncBadge, open: () -> Unit) {
     if (badge == SyncBadge.None) return
     val colors = ShiyePalette
-    val failed = badge == SyncBadge.Failed
-    val label = when (badge) {
-        SyncBadge.Failed -> "同步失败"
-        SyncBadge.Offline -> "离线 · 待同步"
-        else -> "同步中"
-    }
+    val failed = badge.warning
     Row(
         Modifier.clip(CircleShape).background(if (failed) colors.warm else colors.moss)
-            .clickable(role = Role.Button, onClickLabel = "查看同步状态", onClick = open)
+            .clickable(role = Role.Button, onClickLabel = if (badge == SyncBadge.Local) "连接服务器" else "查看同步状态", onClick = open)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(painterResource(if (failed) R.drawable.shiye_cloud_alert else R.drawable.shiye_cloud_upload), null,
+        if (badge != SyncBadge.Local) Icon(painterResource(if (failed) R.drawable.shiye_cloud_alert else R.drawable.shiye_cloud_upload), null,
             Modifier.size(12.dp), tint = if (failed) colors.rust else colors.quiet)
-        Text(label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1)
+        Text(badge.label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1)
     }
 }
 

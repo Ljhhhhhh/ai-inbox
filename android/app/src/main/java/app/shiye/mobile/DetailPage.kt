@@ -234,7 +234,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 }
             }
             if (record.str("transcript_error").isNotBlank()) Meta(record.str("transcript_error"), true)
-            else if (transcript.isBlank()) Meta("核对录音后可补充文字。配对并完成上传后，服务器可转写。")
+            else if (transcript.isBlank()) Meta(if (network.paired) "核对录音后可补充文字。上传后，服务器可转写。" else "已存本机。可以先补充文字，连接后可转写。")
             else {
                 Panel {
                     Section(if (record.str("transcript").isNotBlank()) "转写结果" else "本机转写")
@@ -365,7 +365,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                     if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
                     else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
                         .ifBlank { record.str("processing_error") }
-                        .ifBlank { "已保留原始想法，等待分析结果。" })
+                        .ifBlank { if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。" })
                 }
             }
         }
@@ -551,8 +551,10 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
             Meta(record.str("processing_error").ifBlank { "正在提炼要点与内容判断。" })
         }
         else -> Panel {
-            Section("链接已保留")
-            Meta(record.str("processing_error").ifBlank { "同步后，服务器会尝试取得正文并提炼。" })
+            Section(if (network.paired) "链接已保留" else "已存本机")
+            Meta(record.str("processing_error").ifBlank {
+                if (network.paired) "同步后，服务器会尝试取得正文并提炼。" else "连接后可提炼。也可以先补充正文。"
+            })
         }
     }
     val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
@@ -588,7 +590,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         Meta("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
     }
     Actions {
-        if (source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
+        if (network.paired && source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
             network.queue("POST", "/items/$id/reprocess", json("stage" to "extract"), id, "processing")
             sync(); show("已加入处理队列。")
         }
