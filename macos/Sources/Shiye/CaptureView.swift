@@ -6,9 +6,31 @@ import UniformTypeIdentifiers
 final class CaptureDraft: ObservableObject {
     @Published var text = ""
     @Published var thoughtful = false
-    @Published var kind: Kind = .idea
+    /// 用户亲自选的类型；没选过时为空，按内容决定。
+    @Published var chosenKind: Kind?
     @Published var attachments: [Attachment] = []
     @Published private(set) var clearedBlank = false
+
+    /// 现在发出会存成的类型。
+    var kind: Kind { chosenKind ?? Entry.defaultKind(for: text) }
+    /// 因为有链接而归为「阅读」，不是用户选的。
+    var isAutoReading: Bool { chosenKind == nil && kind == .article }
+    /// 「阅读」会自动提炼，待办和笔记不思考，只有想法可以选「保存并思考」。
+    var offersThinking: Bool { kind == .idea }
+
+    private var isBlank: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+    }
+
+    /// 从带类型的入口打开。已有草稿时原样保留，只在用户没选过类型时补上。
+    func begin(_ kind: Kind, link: String?, hasAudio: Bool) {
+        guard isBlank, !hasAudio else {
+            if chosenKind == nil, kind != .article { chosenKind = kind }
+            return
+        }
+        chosenKind = kind
+        if kind == .article, let link { updateText(link) }
+    }
 
     var keepBlankBody: Bool {
         clearedBlank && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -39,7 +61,7 @@ final class CaptureDraft: ObservableObject {
     func reset() {
         text = ""
         thoughtful = false
-        kind = .idea
+        chosenKind = nil
         attachments = []
         clearedBlank = false
     }
@@ -214,7 +236,8 @@ private struct KindOptionRow: View {
 }
 
 private struct KindPickerPopover: View {
-    @Binding var selection: Kind
+    let selection: Kind
+    let choose: (Kind) -> Void
     /// 书写页里常带底色。
     var filled = false
     @State private var open = false
@@ -259,7 +282,7 @@ private struct KindPickerPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Kind.allCases, id: \.self) { kind in
                     KindOptionRow(kind: kind, title: kind.label, selected: selection == kind) {
-                        selection = kind
+                        choose(kind)
                         open = false
                     }
                 }
@@ -316,6 +339,9 @@ struct CaptureView: View {
         (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil || !draft.attachments.isEmpty)
     }
 
+    /// 从未配对时没有模型可用，不提供也不提交「保存并思考」。
+    private var offersThinking: Bool { store.everPaired && draft.offersThinking }
+
     private var isEmpty: Bool {
         draft.text.isEmpty && !voice.recording && voice.audioId == nil && draft.attachments.isEmpty
     }
@@ -332,7 +358,12 @@ struct CaptureView: View {
         .tint(Palette.green)
         .font(Palette.sans())
         .onAppear { DispatchQueue.main.async { focused = true } }
-        .onDisappear { if page && voice.recording { voice.finishRecording() } }
+        .onDisappear {
+            guard page else { return }
+            if voice.recording { voice.finishRecording() }
+            // 什么都没写就离开：下次打开不沿用这次选的类型。
+            if isEmpty { draft.reset() }
+        }
     }
 
     // MARK: 浮窗
@@ -362,7 +393,9 @@ struct CaptureView: View {
 
             voiceMessages
             if let message = store.storageError {
-                footnote(message, color: Palette.orange)
+                FailureLabel(message, size: 12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             }
 
             Rectangle()
@@ -400,10 +433,10 @@ struct CaptureView: View {
         }
     }
 
-    private func footnote(_ text: String, color: Color = Palette.muted) -> some View {
+    private func footnote(_ text: String) -> some View {
         Text(text)
             .font(Palette.sans(12))
-            .foregroundStyle(color)
+            .foregroundStyle(Palette.muted)
             .padding(.horizontal, page ? 0 : 16)
             .padding(.bottom, page ? 0 : 8)
     }
@@ -551,10 +584,12 @@ struct CaptureView: View {
 
     private var sendGroup: some View {
         HStack(spacing: 10) {
-            KindPickerPopover(selection: $draft.kind, filled: true)
+            kindPicker(filled: true)
                 .fixedSize()
-            modeSwitch
-                .fixedSize()
+            if offersThinking {
+                modeSwitch
+                    .fixedSize()
+            }
             Button(action: send) {
                 HStack(spacing: 8) {
                     Text("记下")
@@ -599,7 +634,7 @@ struct CaptureView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
-                Text("记下一件事，或粘贴链接…")
+                Text(draft.chosenKind?.placeholder ?? "记下一件事，或粘贴链接…")
                     .font(Palette.sans(page ? 17 : 15))
                     .foregroundStyle(Palette.muted.opacity(0.75))
                     .padding(.leading, 6)
@@ -682,11 +717,11 @@ struct CaptureView: View {
 
             CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty, action: pickFiles)
 
-            modeSwitch
+            if offersThinking { modeSwitch }
 
             Spacer(minLength: 8)
 
-            KindPickerPopover(selection: $draft.kind)
+            kindPicker(filled: false)
 
             Button(action: send) {
                 Image(systemName: "paperplane.fill")
@@ -705,6 +740,24 @@ struct CaptureView: View {
             .help("发送（回车；Shift+回车换行）")
             .accessibilityLabel("发送")
             .accessibilityIdentifier("capture-send")
+        }
+    }
+
+    private func kindPicker(filled: Bool) -> some View {
+        HStack(spacing: 4) {
+            if draft.isAutoReading {
+                Button("改为想法") { draft.chosenKind = .idea }
+                    .buttonStyle(.plain)
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                    .pointer()
+                    .help("有链接的内容会存为「阅读」")
+                    .accessibilityIdentifier("capture-kind-idea")
+            }
+            KindPickerPopover(selection: draft.kind, choose: { draft.chosenKind = $0 }, filled: filled)
         }
     }
 
@@ -749,8 +802,8 @@ struct CaptureView: View {
 
     private func send() {
         if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
-                         thoughtful: draft.thoughtful,
-                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody) {
+                         thoughtful: draft.thoughtful && offersThinking,
+                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page) {
             draft.reset()
             voice.clear(removeRecording: false)
             close()

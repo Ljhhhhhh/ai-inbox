@@ -275,7 +275,7 @@ struct ReviewView: View {
                 Circle().fill(accent).frame(width: 6, height: 6)
                 Text(String(format: "%02d · %@", index, label))
                     .font(Palette.sans(11.5).weight(.semibold))
-                    .foregroundStyle(accent == Palette.orange ? Palette.rust : Palette.green)
+                    .foregroundStyle(accent == Palette.orange ? Palette.badgeOrange : Palette.green)
             }
             content()
         }
@@ -376,7 +376,7 @@ struct SeekOverlayView: View {
                                     Text("没有找到匹配的旧页")
                                         .font(Palette.title(18))
                                         .foregroundStyle(Palette.green)
-                                    Text("可按 ⌘↵ 向资料库提问，或换个关键词再试。")
+                                    Text(store.api == nil ? "换个关键词再试。" : "可按 ⌘↵ 向资料库提问，或换个关键词再试。")
                                         .font(Palette.sans(12.5))
                                         .foregroundStyle(Palette.muted)
                                 }
@@ -563,11 +563,11 @@ struct SeekOverlayView: View {
 
                 if store.api == nil {
                     HStack {
-                        Text("配对个人服务器后可进行跨记录 AI 深度问答。")
+                        Text("连接服务器后可以跨记录提问。")
                             .font(Palette.sans(12))
                             .foregroundStyle(Palette.muted)
                         Spacer()
-                        BorderedActionPill(title: "去配对", icon: "arrow.up.right", primary: false) {
+                        BorderedActionPill(title: "连接服务器", icon: "arrow.up.right", primary: false) {
                             store.openSettingsOverlay(tab: .sync)
                         }
                     }
@@ -675,22 +675,23 @@ struct SeekOverlayView: View {
 
     private var emptySuggestions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("快捷操作")
-                .font(Palette.sans(11.5).weight(.semibold))
-                .foregroundStyle(Palette.muted)
-            HStack(spacing: 10) {
-                BorderedActionPill(title: "搜索历史旧页", icon: "magnifyingglass", primary: false) {
-                    mode = .find
-                    focused = true
+            if store.entries.isEmpty {
+                seekHint("还没有可搜的内容", "先收几条，之后在这里搜索或提问。", action: "记一条") { store.compose() }
+            } else if store.api == nil {
+                seekHint("现在可以搜本机记录", "输入关键词就能找到。连接服务器后，还可以直接提问。", action: "连接服务器") {
+                    store.openSettingsOverlay(tab: .sync)
                 }
-                BorderedActionPill(title: "向资料库发问", icon: "sparkles", primary: false) {
-                    mode = .ask
-                    focused = true
-                }
-                if store.api != nil {
-                    BorderedActionPill(title: "查找外部知识库", icon: "books.vertical", primary: false) {
-                        includeKnowledge = true
-                        focused = true
+            } else {
+                Text("可以这样问")
+                    .font(Palette.sans(11.5).weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(SeekPrompts.questions(for: store.entries), id: \.self) { question in
+                        // 只填入输入框，由用户决定是否提问。
+                        BorderedActionPill(title: question, icon: "text.bubble", primary: false) {
+                            query = question
+                            focused = true
+                        }
                     }
                 }
             }
@@ -716,6 +717,27 @@ struct SeekOverlayView: View {
                 }
             }
         }
+    }
+
+    private func seekHint(_ title: String, _ detail: String, action: String, perform: @escaping () -> Void) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(Palette.title(17).weight(.bold))
+                    .foregroundStyle(Palette.green)
+                Text(detail)
+                    .font(Palette.sans(12.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            ActionButton(title: action, face: .line, action: perform)
+                .fixedSize()
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
     }
 
     private var recentQueriesStrip: some View {
@@ -854,10 +876,10 @@ private struct SeekCitationStrip: View {
             HStack(spacing: 8) {
                 Text("[\(index)]")
                     .font(Palette.sans(11).weight(.semibold))
-                    .foregroundStyle(Palette.rust)
+                    .foregroundStyle(Palette.green)
                     .padding(.horizontal, 6)
                     .frame(height: 19)
-                    .background(Palette.warm, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
 
                 Text(citation.title)
                     .font(Palette.sans(12).weight(.medium))
@@ -1026,17 +1048,17 @@ struct ExcerptView: View {
             Text("精选知识").font(Palette.title(29)).foregroundStyle(Palette.green)
             if store.api == nil {
                 HStack(spacing: 10) {
-                    Text("当前仅本机模式：配对服务器后才可预览目标差异并写入外部知识库。")
+                    Text("连接服务器后，才能预览差异并写入外部知识库。")
                         .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.ink)
                     Spacer()
-                    ActionButton(title: "去配对", face: .line) {
+                    ActionButton(title: "连接服务器", face: .line) {
                         dismiss()
                         store.openSettingsOverlay(tab: .sync)
                     }
                 }
                 .padding(10)
-                .background(Palette.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8))
             }
             Text("拟写入的摘录").fontWeight(.semibold)
             TextEditor(text: $item.text).font(Palette.sans()).frame(height: 108).accessibilityLabel("拟写入的摘录")
@@ -1047,7 +1069,7 @@ struct ExcerptView: View {
             }.pickerStyle(.menu).pointer()
             if let capability = store.capabilities?.knowledge.first(where: { $0.target == item.target }) {
                 if let location = capability.location { Text(location).foregroundStyle(Palette.muted) }
-                if !capability.available { Text(capability.reason ?? "该目标当前不可写入。").foregroundStyle(Palette.orange) }
+                if !capability.available { FailureLabel(capability.reason ?? "该目标当前不可写入。") }
             }
             if ready, let diff = item.preview {
                 Text(item.destination ?? item.target.label).fontWeight(.semibold).textSelection(.enabled)
@@ -1058,7 +1080,7 @@ struct ExcerptView: View {
                 }
                 .frame(height: 122).background(Palette.parchment)
             }
-            if let error = item.error { Text(error).foregroundStyle(Palette.orange).font(Palette.sans(12)) }
+            if let error = item.error { FailureLabel(error, size: 12) }
             Text("只写入摘录与来源。预览和取消不会写入目标库。").font(Palette.sans(12)).foregroundStyle(Palette.muted)
             HStack {
                 Spacer()

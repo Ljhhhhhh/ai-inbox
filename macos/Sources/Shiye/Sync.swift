@@ -11,6 +11,7 @@ extension Store {
     func pair(server: String, code: String, deviceName: String) async {
         guard !syncing else { return }
         syncing = true
+        pairingError = nil
         defer { syncing = false }
         do {
             let url = try API.endpoint(server)
@@ -42,9 +43,9 @@ extension Store {
             }) else { return }
             credentials = stored
             authBlocked = false
-            syncStatus = "已配对，等待同步。"
+            syncStatus = nil
             Task { await sync() }
-        } catch { syncStatus = "配对失败。\(error.localizedDescription)" }
+        } catch { pairingError = "没有连上。\(error.localizedDescription)" }
     }
 
     func disconnect() {
@@ -54,7 +55,8 @@ extension Store {
             credentials = nil
             capabilities = nil
             authBlocked = false
-            syncStatus = "已断开，本机资料和队列已保留。"
+            syncStatus = nil
+            pairingError = nil
         } catch { syncStatus = "断开失败。\(error.localizedDescription)" }
     }
 
@@ -88,7 +90,7 @@ extension Store {
             try await pull(api)
             updateSettings { $0.lastSync = Date() }
             syncStatus = nil
-            if notice == "已存本机，等待同步。" { notice = nil }
+            if Self.isSavedNotice(notice) { notice = nil }
             retryDelay = 2
             nextAutomaticSync = Date().addingTimeInterval(4)
             removeTombstoneAudio()

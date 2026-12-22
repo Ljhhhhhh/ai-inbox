@@ -119,7 +119,7 @@ struct ReminderPresentation: Equatable {
             card.relative = reminder?.date.map { TodoTime.relative($0, now: now, calendar: calendar) }
             if pendingSync {
                 card.status = "等待同步"
-                card.tone = .orange
+                card.tone = .muted
                 card.note = "时间已存本机，跨端安排等待同步。旧提醒仍可能响起。"
             } else {
                 switch setupState {
@@ -243,12 +243,14 @@ struct ReminderCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 7) {
-                if card.done {
+                if card.tone == .rust && !card.warm {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(tone)
+                } else if card.done {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
                 } else {
                     Circle().fill(tone).frame(width: 7, height: 7)
                 }
-                Text(card.status).font(Palette.sans(13).weight(.semibold)).foregroundStyle(tone)
+                Text(card.status).font(Palette.sans(13).weight(.semibold)).foregroundStyle(card.tone == .orange ? Palette.badgeOrange : tone)
                 Spacer(minLength: 8)
                 if let relative = card.relative {
                     Text(relative).font(Palette.sans(12.5).weight(.medium))
@@ -269,7 +271,7 @@ struct ReminderCard: View {
             }
             if let note = card.note {
                 Text(note).font(Palette.sans(12.5))
-                    .foregroundStyle(card.tone == .green || card.tone == .muted ? Palette.muted : Palette.rust)
+                    .foregroundStyle(card.tone == .rust ? Palette.rust : Palette.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !card.actions.isEmpty {

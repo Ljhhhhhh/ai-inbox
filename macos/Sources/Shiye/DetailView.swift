@@ -25,7 +25,7 @@ private struct DetailPopoverRow: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(
                                 disabled ? Palette.muted.opacity(0.5)
-                                    : destructive ? Palette.orange
+                                    : destructive ? Palette.rust
                                     : selected ? Palette.green : Palette.muted
                             )
                     }
@@ -37,7 +37,7 @@ private struct DetailPopoverRow: View {
                         .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
                         .foregroundStyle(
                             disabled ? Palette.muted.opacity(0.55)
-                                : destructive ? Palette.orange
+                                : destructive ? Palette.rust
                                 : selected ? Palette.green : Palette.ink
                         )
                     if let subtitle {
@@ -467,7 +467,7 @@ struct DetailView: View {
                         }
                         if let failure = store.library.failedIntents.first(where: { $0.entryId == entry.id && $0.action == .upsert && $0.previous == nil }) {
                             VStack(alignment: .leading, spacing: 9) {
-                                Text(failure.error ?? "此条记录同步失败，原文仍在本机。").foregroundStyle(Palette.orange)
+                                FailureLabel(failure.error ?? "此条记录同步失败，原文仍在本机。", size: 13)
                                 HStack {
                                     ActionButton(title: "复制本机原文", face: .line) { copy(entry.originalText) }
                                     if !store.library.remoteEntries.contains(where: { $0.id == entry.id }) {
@@ -622,7 +622,7 @@ struct DetailView: View {
                 .foregroundStyle(selected ? Palette.green : Palette.muted)
                 .frame(height: HeaderMetrics.height)
                 .overlay(alignment: .bottom) {
-                    if selected { Rectangle().fill(Palette.orange).frame(height: 2) }
+                    if selected { Rectangle().fill(Palette.green).frame(height: 2) }
                 }
                 .contentShape(Rectangle())
         }
@@ -726,9 +726,7 @@ struct DetailView: View {
                         Text(entry.source.label)
                         Text("·")
                         Text(displayDate(entry.createdAt, timezone: entry.timezone))
-                        if store.isPending(entry.id) {
-                            Text("· 待同步").foregroundStyle(Palette.orange)
-                        }
+                        if store.isPending(entry.id) { pendingMark }
                     }
                     .font(Palette.sans(12))
                     .foregroundStyle(Palette.muted)
@@ -738,6 +736,8 @@ struct DetailView: View {
             Rectangle().fill(Palette.line.opacity(0.65)).frame(height: 1)
         }
     }
+
+    private var pendingMark: some View { Text(store.everPaired ? "· 待同步" : "· 仅本机") }
 
     private var sourceLine: some View {
         let label = entry.source.label
@@ -765,7 +765,7 @@ struct DetailView: View {
             Text(label)
             Text("·")
             Text(displayDate(entry.createdAt, timezone: entry.timezone))
-            if store.isPending(entry.id) { Text("· 待同步").foregroundStyle(Palette.orange) }
+            if store.isPending(entry.id) { pendingMark }
             if entry.audioId != nil {
                 ActionButton(title: playback ? "停止回听" : "回听录音", icon: playback ? "stop.fill" : "play.fill", face: .quiet) { play() }
             }
@@ -815,7 +815,7 @@ struct DetailView: View {
     @ViewBuilder private var reading: some View {
         if let reading = entry.reading {
             if entry.coverage == "partial" {
-                Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.orange)
+                Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.badgeOrange)
             }
             if reading.category != nil || !reading.judgment.isEmpty {
                 HStack(spacing: 10) {
@@ -837,7 +837,7 @@ struct DetailView: View {
                     Text("要点").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
                     ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(String(format: "%02d", index + 1)).font(Palette.title(15)).foregroundStyle(Palette.orange)
+                            Text(String(format: "%02d", index + 1)).font(Palette.title(15)).foregroundStyle(Palette.muted)
                             Text(point).font(Palette.sans(15)).lineSpacing(6).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -864,13 +864,22 @@ struct DetailView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(entry.processingError ?? (entry.processingPending ? "等待取得正文与提炼结果。" : "当前只有已保存的原始内容。"))
-                    .font(Palette.sans(15)).foregroundStyle(entry.processingError == nil ? Palette.muted : Palette.orange)
+                if let error = entry.processingError {
+                    FailureLabel(error, size: 15)
+                } else {
+                    Text(!store.connected ? "已存本机，连接服务器后可提炼。"
+                         : entry.processingPending ? "等待取得正文与提炼结果。" : "当前只有已保存的原始内容。")
+                        .font(Palette.sans(15)).foregroundStyle(Palette.muted)
+                }
                 HStack {
-                    ActionButton(title: entry.snapshotId == nil ? "重新提取" : "重新提炼", face: .line) {
-                        store.requestAnalysis(entry, skill: .general)
-                        Task { await store.sync() }
-                    }.disabled(store.isProcessing(entry.id))
+                    if store.connected {
+                        ActionButton(title: entry.snapshotId == nil ? "重新提取" : "重新提炼", face: .line) {
+                            store.requestAnalysis(entry, skill: .general)
+                            Task { await store.sync() }
+                        }.disabled(store.isProcessing(entry.id))
+                    } else {
+                        ActionButton(title: "连接服务器", face: .line) { store.openSettingsOverlay(tab: .sync) }
+                    }
                     ActionButton(title: "补录正文", face: .line) { bodyDraft = ""; showSupplement = true }
                 }
             }
@@ -922,7 +931,7 @@ struct DetailView: View {
                     Text("以下仅为已取得的部分正文。")
                         .font(Palette.sans(12.5))
                 }
-                .foregroundStyle(Palette.orange)
+                .foregroundStyle(Palette.badgeOrange)
             }
             let blocks = buildSnapshotBlocks(entry.paragraphs)
             VStack(alignment: .leading, spacing: 18) {
@@ -1048,7 +1057,7 @@ struct DetailView: View {
             HStack(spacing: 8) {
                 if major {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(highlighted ? .clear : Palette.orange)
+                        .fill(highlighted ? .clear : Palette.green)
                         .frame(width: 3, height: 14)
                 }
                 Text(text)
@@ -1179,7 +1188,7 @@ struct DetailView: View {
                 Text(entry.skill == .general ? "可以围绕这条记录提问，或在右上角选择一个 Skill 开始深挖。" : "已选择 \(entry.skill.label)。")
                     .font(Palette.sans(13.5))
                     .foregroundStyle(Palette.muted)
-                if waitingForReply { Text("等待同步或生成…").font(Palette.sans(13)).foregroundStyle(Palette.muted) }
+                if waitingForReply { Text(store.connected ? "等待同步或生成…" : "已存本机，连接服务器后自动发送。").font(Palette.sans(13)).foregroundStyle(Palette.muted) }
             }
             ForEach(entry.messages) { message in
                 VStack(alignment: .leading, spacing: 11) {
@@ -1199,10 +1208,10 @@ struct DetailView: View {
                                 .foregroundStyle(Palette.muted)
                         } else if store.api == nil {
                             HStack(spacing: 10) {
-                                Text("已存本机，配对后自动发送并生成回复")
+                                Text("已存本机，连接服务器后自动发送")
                                     .font(Palette.sans(13.5))
                                     .foregroundStyle(Palette.muted)
-                                ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                                ActionButton(title: "连接服务器", face: .line) { store.navigate(.settings) }
                             }
                         } else {
                             Text("正在思考…")
@@ -1224,7 +1233,7 @@ struct DetailView: View {
                         AttachmentsGalleryView(attachments: atts, store: store)
                     }
                     if let error = message.error {
-                        Text(error).font(Palette.sans(12)).foregroundStyle(Palette.orange)
+                        FailureLabel(error, size: 12)
                     }
                     ForEach(message.citations ?? []) { citation in
                         ActionButton(title: citation.source + " · " + citation.title, icon: "arrow.right", face: .quiet) {
@@ -1261,12 +1270,12 @@ struct DetailView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "clock")
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.orange)
-                    Text("已存本机，配对后自动发送")
+                        .foregroundStyle(Palette.muted)
+                    Text("已存本机，连接服务器后自动发送")
                         .font(Palette.sans(13))
                         .foregroundStyle(Palette.muted)
                     Spacer()
-                    ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                    ActionButton(title: "连接服务器", face: .line) { store.navigate(.settings) }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -1470,7 +1479,7 @@ private struct AssessmentCard: View {
     private var color: Color {
         switch mark.tone {
         case 1: Palette.green
-        case -1: Palette.orange
+        case -1: Palette.rust
         default: Palette.ink
         }
     }

@@ -7,6 +7,8 @@ final class Store: ObservableObject {
     @Published var notice: String?
     @Published var storageError: String?
     @Published var syncStatus: String?
+    /// 配对没有成功的原因，只在连接卡片里显示。
+    @Published var pairingError: String?
     @Published var syncing = false
     @Published var asking = false
     @Published var route: Route = .inbox
@@ -17,6 +19,10 @@ final class Store: ObservableObject {
     @Published var excerptDraft: Excerpt?
     @Published var notificationStatus = "站内提醒可用"
     @Published var hotKeyStatus = ""
+    /// 全局快捷键已开启并注册成功。
+    @Published var hotKeyReady = false
+    /// 本机每收下一条加一。
+    @Published private(set) var captureCount = 0
     @Published var capabilities: ServerCapabilities?
     @Published var searchAnswer: StandingAnswer?
     @Published var searchQuery = ""
@@ -77,7 +83,7 @@ final class Store: ObservableObject {
         }
         var subtitle: String {
             switch self {
-            case .sync: "个人服务器连接、智能体能力与离线队列"
+            case .sync: "个人服务器、设备与本机记录"
             case .general: "外观主题、全局快捷键与每日回顾偏好"
             case .judgment: "修改仅影响之后的提炼"
             case .reminders: "Mac 系统通知与外部知识库精选同步"
@@ -120,6 +126,8 @@ final class Store: ObservableObject {
             } else if fixture {
                 library.entries = Fixtures.entries()
                 try persist(library)
+            } else {
+                library.settings.onboarding = Onboarding()
             }
             if let id = library.settings.deviceId {
                 credentials = try CredentialStorage.read(id: id, directory: isolated ? directory : nil)
@@ -138,6 +146,33 @@ final class Store: ObservableObject {
         }.sorted { $0.createdAt > $1.createdAt }
     }
     var current: Entry? { visibleEntries.first { $0.id == selection } ?? visibleEntries.first }
+
+    /// 配对过服务器。断开或会话失效后仍为真。
+    var everPaired: Bool { library.settings.serverId != nil }
+    var connected: Bool { credentials != nil }
+
+    var hotKeyLabel: String? { hotKeyReady ? GlobalShortcut.display(library.settings) : nil }
+
+    var starterSteps: StarterSteps? {
+        .resolve(library.settings.onboarding, everPaired: everPaired, hasRecords: !entries.isEmpty)
+    }
+
+    func markWelcomeSeen() {
+        guard entries.isEmpty, library.settings.onboarding?.welcomeSeen == false else { return }
+        updateSettings { $0.onboarding?.welcomeSeen = true }
+    }
+
+    func dismissStarterSteps() { updateSettings { $0.onboarding?.dismissed = true } }
+
+    static let savedLocally = "已存本机。"
+    static let savedPendingSync = "已存本机，等待同步。"
+    var savedNotice: String { everPaired ? Self.savedPendingSync : Self.savedLocally }
+    static func isSavedNotice(_ notice: String?) -> Bool { notice == savedLocally || notice == savedPendingSync }
+
+    var syncState: SyncState {
+        .resolve(failed: library.failedIntents.count, problem: syncStatus != nil, pending: library.intents.count,
+                 syncing: syncing, everPaired: everPaired, connected: connected)
+    }
 
     var pendingEntries: [Entry] {
         let ids = Set(library.intents.map(\.entryId))
@@ -339,8 +374,25 @@ final class Store: ObservableObject {
         }
     }
 
+    /// - Parameter fromPanel: 在浮窗里收下的。
     @discardableResult
-    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
+    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool,
+                 keepBlankBody: Bool = false, fromPanel: Bool = false) -> Bool {
+        let first = entries.isEmpty
+        let count = library.entries.count
+        guard record(text, kind: kind, audioId: audioId, attachments: attachments, thoughtful: thoughtful,
+                     keepBlankBody: keepBlankBody) else { return false }
+        guard library.entries.count > count else { return true }
+        captureCount += 1
+        if var progress = library.settings.onboarding {
+            if first { progress.firstCaptured = true }
+            if fromPanel { progress.panelCaptured = true }
+            if progress != library.settings.onboarding { updateSettings { $0.onboarding = progress } }
+        }
+        return true
+    }
+
+    private func record(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment], thoughtful: Bool, keepBlankBody: Bool) -> Bool {
         let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submitted = blankBody ? "" : text
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil || !attachments.isEmpty else { return false }
@@ -391,12 +443,12 @@ final class Store: ObservableObject {
                 db.intents.append(Intent(action: .upsert, entryId: record.id, entry: record, previous: nil))
                 db.intents.append(Intent(action: .upsert, entryId: record.id, entry: patched, previous: prior, wire: patch))
             }) else { return false }
-            notice = "已存本机，等待同步。"
+            notice = savedNotice
             open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
             return true
         }
         guard put(record) else { return false }
-        notice = "已存本机，等待同步。"
+        notice = savedNotice
         open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
         return true
     }
@@ -604,6 +656,21 @@ final class Store: ObservableObject {
 
     func isProcessing(_ id: UUID) -> Bool {
         library.intents.contains { $0.entryId == id && ($0.action == .reply || $0.action == .analyze) }
+    }
+}
+
+/// 窗口顶部的同步状态。
+enum SyncState: Equatable {
+    case synced, syncing, pending(count: Int), attention(count: Int), localOnly
+
+    /// 从未配对时，存在本机就是正常状态，待传内容不算待办；真正的失败始终要提示。
+    static func resolve(failed: Int, problem: Bool, pending: Int, syncing: Bool, everPaired: Bool, connected: Bool) -> SyncState {
+        if failed > 0 { return .attention(count: failed) }
+        if problem { return .attention(count: 1) }
+        guard everPaired else { return .localOnly }
+        if pending > 0 { return .pending(count: pending) }
+        if syncing { return .syncing }
+        return connected ? .synced : .localOnly
     }
 }
 

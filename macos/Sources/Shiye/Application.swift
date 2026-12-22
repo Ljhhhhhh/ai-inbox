@@ -57,6 +57,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if !store.isolated || environment["SHIYE_TEST_HOTKEY"] == "1" || store.fixture {
             let registered = shortcut.configure(code: settings.hotKeyCode, modifiers: settings.hotKeyModifiers,
                                                 enabled: settings.hotKeyEnabled)
+            store.hotKeyReady = registered && settings.hotKeyEnabled
             store.hotKeyStatus = registered ? (settings.hotKeyEnabled ? "全局快捷键可用。" : "全局快捷键已关闭。")
                 : "此组合无法注册。可在同步与设置中改键。"
         }
@@ -112,6 +113,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             let main = NSHostingController(rootView: MainView(store: store, draft: captureDraft, voice: voice, capture: { [weak self] in
                 self?.toggleComposer()
+            }, tryPanel: { [weak self] in
+                self?.showCapturePanel()
             }, saveShortcut: { [weak self] code, modifiers, enabled in
                 self?.applyShortcut(code, modifiers, enabled)
             }))
@@ -123,8 +126,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mainWindow = window
         }
         if panel?.isVisible == true { hideCapture() }
-        NSApp.activate(ignoringOtherApps: true)
-        mainWindow?.makeKeyAndOrderFront(nil)
+        // 隔离测试可在后台打开窗口，不抢用户正在用的应用。
+        if store.isolated && environment["SHIYE_BACKGROUND"] == "1" {
+            mainWindow?.orderBack(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow?.makeKeyAndOrderFront(nil)
+        }
         showDailyReview()
     }
 
@@ -266,6 +274,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             $0.hotKeyModifiers = modifiers
             $0.hotKeyEnabled = enabled
         }
+        store.hotKeyReady = enabled
         store.hotKeyStatus = enabled ? "全局快捷键已更新。" : "全局快捷键已关闭。"
     }
 

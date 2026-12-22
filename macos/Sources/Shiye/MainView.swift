@@ -7,6 +7,8 @@ struct MainView: View {
     @ObservedObject var voice: VoiceCapture
     /// 打开或收起右栏书写页。
     let capture: () -> Void
+    /// 打开浮窗，试一次在其他应用里的收录方式。
+    let tryPanel: () -> Void
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
     @State private var splitWidth: CGFloat = 352
     @State private var dragStart: CGFloat?
@@ -49,7 +51,7 @@ struct MainView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(Palette.orange)
+                            .foregroundStyle(Palette.rust)
                         Text(error).font(Palette.sans(12.5)).textSelection(.enabled)
                         Spacer()
                     }
@@ -92,7 +94,7 @@ struct MainView: View {
                 .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: notice) {
-                    let delay: Duration = notice == "已存本机，等待同步。" ? .seconds(2.2) : .seconds(3.6)
+                    let delay: Duration = Store.isSavedNotice(notice) ? .seconds(2.2) : .seconds(3.6)
                     try? await Task.sleep(for: delay)
                     if !Task.isCancelled && store.notice == notice {
                         withAnimation(.easeOut(duration: 0.2)) { store.notice = nil }
@@ -143,16 +145,33 @@ struct MainView: View {
         } else if let entry = store.current {
             DetailView(store: store, entry: entry).id(entry.id)
         } else {
-            VStack(spacing: 0) {
-                HeaderDragRegion().frame(height: HeaderMetrics.height)
-                EmptyPanel(
-                    title: store.route == .archive ? "归档为空" : "这里还没有记录",
-                    detail: store.route == .archive
-                        ? "归档后仍可以通过「索问」检索与继续对话。"
-                        : "点搜索框旁的「随手记」，收下一条链接、语音或文字。"
-                )
-            }
+            emptyPane
         }
+    }
+
+    @ViewBuilder
+    private var emptyPane: some View {
+        if store.route == .archive {
+            EmptyStateView(title: "归档里还没有内容", detail: "读完、做完的记录可以归档到这里，之后仍能搜到。",
+                           action: "返回收件箱", perform: { store.navigate(.inbox) })
+        } else if store.entries.isEmpty {
+            WelcomeView(store: store, start: startCapture)
+        } else if let kind = store.filter {
+            let copy = kind.emptyCopy
+            EmptyStateView(kind: kind, title: copy.title, detail: copy.example, action: copy.action,
+                           perform: { startCapture(kind) })
+                .id(kind)
+        } else {
+            EmptyStateView(title: "收件箱清空了", detail: "处理过的内容都在归档里，随时可以找回。",
+                           action: "再记一条", perform: { store.compose() },
+                           secondary: ("查看归档", { store.navigate(.archive) }))
+        }
+    }
+
+    private func startCapture(_ kind: Kind) {
+        let blank = draft.text.isEmpty && draft.attachments.isEmpty && voice.audioId == nil
+        draft.begin(kind, link: kind == .article && blank ? ClipboardLink.read() : nil, hasAudio: voice.audioId != nil)
+        store.compose()
     }
 
     // MARK: - Left Index Pane (Sidebar-Free)
@@ -164,35 +183,54 @@ struct MainView: View {
             seekTriggerRow
             if store.route == .archive {
                 archiveBannerRow
-            } else {
+            } else if !store.entries.isEmpty {
                 kindTabsRow
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.visibleEntries) { entry in
-                            row(entry).id(entry.id)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .paperScrollbars()
-                }
-                .onChange(of: store.selection) { _, selection in
-                    if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
-                }
-            }
+            entryList
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("条目")
+    }
+
+    /// 始终挂载：启动后才创建的滚动视图会被系统换回带灰底槽的滚动条。
+    private var entryList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if store.route != .archive && store.entries.isEmpty {
+                        KindPreviewList().padding(.horizontal, -10).padding(.vertical, -8)
+                    }
+                    if store.route != .archive, let steps = store.starterSteps {
+                        StarterStepsCard(
+                            steps: steps, combo: store.hotKeyLabel, tryPanel: tryPanel,
+                            setShortcut: { store.openSettingsOverlay(tab: .general) },
+                            connect: { store.openSettingsOverlay(tab: .sync) },
+                            dismiss: { withAnimation(.easeOut(duration: 0.16)) { store.dismissStarterSteps() } }
+                        )
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
+                    }
+                    ForEach(store.visibleEntries) { entry in
+                        row(entry).id(entry.id)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .paperScrollbars()
+            }
+            .onChange(of: store.selection) { _, selection in
+                if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
+            }
+        }
     }
 
     // Row 1: 窗口头部（52pt，与系统红绿灯同一中线）
     private var windowSafeBar: some View {
         HStack(spacing: 6) {
             HStack(spacing: 7) {
-                BrandMark(size: 28)
+                BrandMark(size: 28, flips: store.captureCount)
                 Text("拾页")
                     .font(Palette.title(20).weight(.bold))
                     .tracking(1)
@@ -204,7 +242,7 @@ struct MainView: View {
             Spacer(minLength: 8)
 
             WindowSyncUtility(
-                state: syncUtilityState,
+                state: store.syncState,
                 compact: HeaderMetrics.isCompact(paneWidth: splitWidth),
                 showPopover: $showSyncPopover,
                 store: store
@@ -261,14 +299,17 @@ struct MainView: View {
 
             Spacer(minLength: 8)
 
-            DailyReviewBookmarkButton(
-                count: store.reviewCount,
-                viewing: store.route == .review
-            ) {
-                if store.route == .review {
-                    store.navigate(.inbox)
-                } else {
-                    store.navigate(.review)
+            // 没有待看内容时不占位，仍可从左侧菜单进入。
+            if store.reviewCount > 0 || store.route == .review {
+                DailyReviewBookmarkButton(
+                    count: store.reviewCount,
+                    viewing: store.route == .review
+                ) {
+                    if store.route == .review {
+                        store.navigate(.inbox)
+                    } else {
+                        store.navigate(.review)
+                    }
                 }
             }
         }
@@ -388,9 +429,14 @@ struct MainView: View {
         } label: {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Text(label)
-                    .font(Palette.sans(13).weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Palette.green : Palette.muted)
+                HStack(spacing: 3.5) {
+                    if let kind { KindGlyph(glyph: kind.glyph, color: Palette.kind(kind), size: 13) }
+                    Text(label)
+                        .font(Palette.sans(13).weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Palette.green : Palette.muted)
+                        .lineLimit(1)
+                }
+                .fixedSize()
                 Spacer(minLength: 0)
                 RoundedRectangle(cornerRadius: 1)
                     .fill(selected ? Palette.green : .clear)
@@ -404,23 +450,28 @@ struct MainView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func statusColor(for entry: Entry) -> Color {
-        let status = entry.statusLabel
-        let needsAttention = status == "提取失败" || status == "待确认" || status == "已到期"
-            || store.library.failedIntents.contains(where: { $0.entryId == entry.id })
-        if needsAttention { return Palette.orange }
+    private func failed(_ entry: Entry) -> Bool {
+        (entry.kind == .article && entry.reading == nil && entry.processingError != nil)
+            || store.library.failedIntents.contains { $0.entryId == entry.id }
+    }
+
+    private func statusColor(_ status: String, failed: Bool, selected: Bool) -> Color {
+        if failed { return Palette.rust }
+        // 选中底上橙色小字对比度不够，改用锈红。
+        if status == "待确认" || status == "已到期" { return selected ? Palette.rust : Palette.badgeOrange }
         if status == "讨论中" || status == "已确认时间" || status == "已完成" { return Palette.green }
         return Palette.muted
     }
 
     private func row(_ entry: Entry) -> some View {
         let isSelected = !store.composing && store.route != .review && store.current?.id == entry.id
-        let status = entry.statusLabel
+        let status = entry.statusLabel(connected: store.connected)
+        let failed = failed(entry)
+        let color = statusColor(status, failed: failed, selected: isSelected)
         return VStack(spacing: 0) {
             Button { store.select(entry.id) } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    KindGlyph(glyph: entry.source == .voice ? .voice : entry.glyph, color: Palette.kind(entry.kind))
-                        .frame(width: 28, height: 28)
+                    KindTile(kind: entry.kind, glyph: entry.source == .voice ? .voice : entry.glyph)
                         .accessibilityElement()
                         .accessibilityLabel(entry.kind.label)
                     VStack(alignment: .leading, spacing: 4) {
@@ -448,9 +499,15 @@ struct MainView: View {
                             if !status.isEmpty {
                                 Text("·")
                                     .foregroundStyle(Palette.muted.opacity(0.6))
+                                if failed {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(color)
+                                        .accessibilityLabel("需处理")
+                                }
                                 Text(status)
-                                    .fontWeight(statusColor(for: entry) == Palette.muted ? .regular : .medium)
-                                    .foregroundStyle(statusColor(for: entry))
+                                    .fontWeight(color == Palette.muted ? .regular : .medium)
+                                    .foregroundStyle(color)
                             }
                         }
                         .font(Palette.sans(11))
@@ -474,25 +531,6 @@ struct MainView: View {
                     .padding(.horizontal, 10)
             }
         }
-    }
-
-    private var syncUtilityState: WindowSyncUtility.Status {
-        if !store.library.failedIntents.isEmpty {
-            return .attention(count: store.library.failedIntents.count)
-        }
-        if store.syncStatus != nil {
-            return .attention(count: 1)
-        }
-        if !store.library.intents.isEmpty {
-            return .pending(count: store.library.intents.count)
-        }
-        if store.syncing {
-            return .syncing
-        }
-        if store.credentials == nil {
-            return .unpaired
-        }
-        return .synced
     }
 }
 
@@ -675,11 +713,7 @@ private struct DailyReviewBookmarkButton: View {
 // MARK: - Window-Top Sync Utility (6 States)
 
 private struct WindowSyncUtility: View {
-    enum Status {
-        case synced, syncing, pending(count: Int), attention(count: Int), unpaired
-    }
-
-    let state: Status
+    let state: SyncState
     let compact: Bool
     @Binding var showPopover: Bool
     @ObservedObject var store: Store
@@ -690,7 +724,7 @@ private struct WindowSyncUtility: View {
             switch state {
             case .attention, .pending:
                 store.openSettingsOverlay(tab: .sync, expandQueue: true)
-            case .unpaired:
+            case .localOnly:
                 store.openSettingsOverlay(tab: .sync, expandQueue: false)
             case .synced, .syncing:
                 showPopover.toggle()
@@ -766,21 +800,20 @@ private struct WindowSyncUtility: View {
             HStack(spacing: 4) {
                 Image(systemName: "icloud.and.arrow.up")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.orange)
                 Text(compact ? "\(count)" : "\(count) 待同步")
                     .font(Palette.sans(11).weight(.medium))
-                    .foregroundStyle(Palette.rust)
             }
+            .foregroundStyle(Palette.green)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Palette.warm, in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.warmBorder, lineWidth: 1))
+            .background(Palette.selected, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.syncBorder, lineWidth: 1))
             .contentShape(Capsule())
         case .attention(let count):
             HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.circle.fill")
+                Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.orange)
+                    .foregroundStyle(Palette.rust)
                 if !compact || count > 1 {
                     Text(compact ? "\(count)" : count > 1 ? "\(count) 项需处理" : "同步需处理")
                         .font(Palette.sans(11).weight(.semibold))
@@ -790,14 +823,14 @@ private struct WindowSyncUtility: View {
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(Palette.warm, in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.orange, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Palette.rust.opacity(0.45), lineWidth: 1))
             .contentShape(Capsule())
-        case .unpaired:
+        case .localOnly:
             HStack(spacing: 5) {
                 Circle()
                     .strokeBorder(Palette.muted, lineWidth: 1.5)
                     .frame(width: 7, height: 7)
-                Text("未配对")
+                Text("仅本机")
                     .font(Palette.sans(11))
                     .foregroundStyle(Palette.muted)
             }
@@ -813,6 +846,7 @@ private struct WindowSyncUtility: View {
         switch state {
         case .pending(let c): "\(c) 待同步"
         case .attention(let c): c > 1 ? "\(c) 项需处理" : "同步需处理"
+        case .localOnly: "仅本机，点击可连接服务器"
         default: helpLabel
         }
     }
@@ -823,7 +857,7 @@ private struct WindowSyncUtility: View {
         case .syncing: "正在同步…"
         case .pending(let c): "\(c) 项待同步，点击查看队列"
         case .attention(let c): "\(c > 1 ? "\(c) 项需处理" : "同步需处理")，点击查看并重试"
-        case .unpaired: "当前仅本机模式，点击配对个人服务器"
+        case .localOnly: "内容都存在这台 Mac 上，点击可连接服务器"
         }
     }
 }
