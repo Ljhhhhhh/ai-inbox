@@ -20,6 +20,8 @@ object Reminders {
     private const val CHANNEL = "confirmed_tasks"
     const val ACTION = "app.shiye.mobile.REMIND"
     const val OPEN = "app.shiye.mobile.OPEN"
+    const val DONE = "app.shiye.mobile.REMINDER_DONE"
+    const val SNOOZE = "app.shiye.mobile.REMINDER_SNOOZE"
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
 
@@ -32,9 +34,9 @@ object Reminders {
 
     fun revision(record: JSONObject): String = record.str("remind_at")
 
-    private fun alarm(context: Context, id: String, revision: String): PendingIntent =
+    private fun alarm(context: Context, id: String, revision: String, event: String = ACTION): PendingIntent =
         PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).apply {
-            action = ACTION
+            action = event
             data = Uri.parse("shiye://reminder/$id")
             putExtra("revision", revision)
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -58,6 +60,7 @@ object Reminders {
                     .put("review_after", "")
                 store.action("reminder", id, json("base_version" to record.optLong("reminder_version"),
                     "remind_at" to normalized, "timezone" to timezone), updated)
+                manager(context).cancel(id, 10)
             }
             "completed", "cancelled", "unscheduled" -> {
                 val status = when (action) {
@@ -67,12 +70,12 @@ object Reminders {
                 }
                 updated.put("reminder_state", action).put("remind_at", "").put("proposed_at", "")
                 if (action == "unscheduled") updated.put("review_after", "no-date")
-                manager(context).cancel(id, 10)
                 if (action == "unscheduled" && (record.active() || record.optLong("reminder_version") > 0)) {
                     store.action("reminder", id, json("base_version" to record.optLong("reminder_version")), updated)
                 } else {
                     store.action("task", id, json("status" to status), updated)
                 }
+                manager(context).cancel(id, 10)
             }
         }
         refresh(context)
@@ -146,6 +149,24 @@ object Reminders {
         network.store.set("delivery:$id", stamp)
     }
 
+    /** 通知上的按钮。完成只要事项还开着就生效；延后只作用于通知对应的那个时间。 */
+    fun respond(context: Context, event: String, id: String, revision: String) {
+        val store = Store.of(context)
+        store.atomicRead {
+            val record = store.record(id)
+            val handled = runCatching {
+                if (record == null) return@runCatching
+                if (event == DONE && record.openTask()) {
+                    update(context, record, "completed")
+                } else if (event == SNOOZE && record.active() && revision(record) == revision) {
+                    update(context, record, "rescheduled", java.time.Instant.now().plusSeconds(3600).toString())
+                }
+            }.isSuccess
+            // 没写成就留着通知，免得以为已经处理了。
+            if (handled) manager(context).cancel(id, 10)
+        }
+    }
+
     fun fire(context: Context, id: String, revision: String) {
         val store = Store.of(context)
         store.atomicRead {
@@ -166,6 +187,8 @@ object Reminders {
                 .setContentTitle("提醒时间到了")
                 .setContentText(record.str("title"))
                 .setContentIntent(open)
+                .addAction(0, "标为完成", alarm(context, id, revision, DONE))
+                .addAction(0, "一小时后再提醒", alarm(context, id, revision, SNOOZE))
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .build())
@@ -181,9 +204,12 @@ object Reminders {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Reminders.ACTION) {
+        val event = intent.action.orEmpty()
+        if (event in listOf(Reminders.ACTION, Reminders.DONE, Reminders.SNOOZE)) {
             val id = intent.data?.lastPathSegment ?: return
-            Reminders.fire(context, id, intent.getStringExtra("revision").orEmpty())
+            val revision = intent.getStringExtra("revision").orEmpty()
+            if (event == Reminders.ACTION) Reminders.fire(context, id, revision)
+            else Reminders.respond(context, event, id, revision)
         } else {
             Reminders.refresh(context)
             SyncWorker.enqueue(context)
