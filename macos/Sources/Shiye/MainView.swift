@@ -470,7 +470,7 @@ struct MainView: View {
         }
     }
 
-    private var syncUtilityState: WindowSyncUtility.State {
+    private var syncUtilityState: WindowSyncUtility.Status {
         if !store.library.failedIntents.isEmpty {
             return .attention(count: store.library.failedIntents.count)
         }
@@ -656,11 +656,11 @@ private struct DailyReviewBookmarkButton: View {
 // MARK: - Window-Top Sync Utility (6 States)
 
 private struct WindowSyncUtility: View {
-    enum State {
+    enum Status {
         case synced, syncing, pending(count: Int), attention(count: Int), unpaired
     }
 
-    let state: State
+    let state: Status
     @Binding var showPopover: Bool
     @ObservedObject var store: Store
     @State private var hovered = false
