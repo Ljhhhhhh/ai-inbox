@@ -196,6 +196,8 @@ struct DraftAttachmentsStrip: View {
                                 Image(systemName: "xmark.circle.fill")
                                     .font(.system(size: 13))
                                     .foregroundStyle(Palette.muted)
+                                    .frame(width: 18, height: 18)
+                                    .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
                             .pointer()
@@ -216,6 +218,8 @@ struct DraftAttachmentsStrip: View {
             Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 14))
                 .foregroundStyle(.white, Palette.ink.opacity(0.75))
+                .frame(width: 18, height: 18)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .pointer()
@@ -311,6 +315,7 @@ struct AttachmentsGalleryView: View {
                             .padding(.vertical, 9)
                             .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .pointer()
@@ -424,6 +429,7 @@ private struct AttachmentImageSheet: View {
                         .foregroundStyle(Palette.muted)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
+                        .paperScrollbars()
                 }
                 .frame(maxHeight: 110)
                 .padding(10)

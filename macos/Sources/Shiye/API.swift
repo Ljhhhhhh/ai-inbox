@@ -169,13 +169,23 @@ struct ServerCapabilities {
     }
     let aiAvailable: Bool
     let aiDescription: String
+    let aiProvider: String?
+    let aiModel: String?
+    let aiInferenceLocation: String?
+    let aiDataSent: String?
+    let aiReason: String?
     let knowledge: [Knowledge]
 
     init(_ json: JSON) {
         let ai = json.object("ai")
         aiAvailable = ai.flag("available")
-        aiDescription = [ai.string("provider"), ai.string("model"), ai.string("inference_location"),
-                         ai.string("data_sent"), ai.string("reason")].compactMap { $0 }.joined(separator: " · ")
+        aiProvider = ai.string("provider")
+        aiModel = ai.string("model")
+        aiInferenceLocation = ai.string("inference_location")
+        aiDataSent = ai.string("data_sent")
+        aiReason = ai.string("reason")
+        aiDescription = [aiProvider, aiModel, aiInferenceLocation, aiDataSent, aiReason]
+            .compactMap { $0 }.joined(separator: " · ")
         knowledge = json.objects("knowledge").compactMap {
             guard let target = $0.string("target").flatMap(KnowledgeTarget.init(rawValue:)) else { return nil }
             return Knowledge(target: target, available: $0.flag("available") && $0.flag("writable"),

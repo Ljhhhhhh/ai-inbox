@@ -25,6 +25,12 @@ final class Store: ObservableObject {
     @Published var knowledgeUnavailable: [String] = []
     @Published var searchedKnowledge = false
     @Published var remoteQuestionIds: [UUID] = []
+    @Published var showSeekOverlay = false
+    @Published var showSettingsOverlay = false
+    @Published var settingsTab: SettingsTab = .sync
+    @Published var settingsExpandQueue = false
+    @Published var returnContext: ReturnContext?
+    @Published var recentSeekQueries: [String] = []
     var authBlocked = false
     var nextAutomaticSync = Date.distantPast
     var retryDelay: TimeInterval = 2
@@ -39,7 +45,7 @@ final class Store: ObservableObject {
     let notifications = ReminderNotifications()
 
     enum Route: String, CaseIterable {
-        case inbox = "收件箱", review = "今日回顾", search = "搜索与问答", archive = "归档"
+        case inbox = "收件箱", review = "今日回顾", search = "索问", archive = "归档"
         case settings = "同步与设置"
         var icon: String {
             switch self {
@@ -48,6 +54,43 @@ final class Store: ObservableObject {
             case .search: "magnifyingglass"
             case .archive: "archivebox"
             case .settings: "arrow.triangle.2.circlepath"
+            }
+        }
+    }
+
+    enum SettingsTab: String, CaseIterable, Identifiable {
+        case sync = "同步与设备"
+        case general = "通用与录入"
+        case judgment = "判断与分类"
+        case reminders = "提醒与知识库"
+
+        var id: String { rawValue }
+        var icon: String {
+            switch self {
+            case .sync: "arrow.triangle.2.circlepath"
+            case .general: "slider.horizontal.3"
+            case .judgment: "sparkles"
+            case .reminders: "bell"
+            }
+        }
+        var subtitle: String {
+            switch self {
+            case .sync: "个人服务器连接、智能体能力与离线队列"
+            case .general: "外观主题、全局快捷键与每日回顾偏好"
+            case .judgment: "修改仅影响之后的提炼"
+            case .reminders: "Mac 系统通知与外部知识库精选同步"
+            }
+        }
+    }
+
+    enum ReturnContext: Equatable {
+        case seek
+        case review
+
+        var label: String {
+            switch self {
+            case .seek: "回到索问"
+            case .review: "返回今日回顾"
             }
         }
     }
@@ -153,25 +196,67 @@ final class Store: ObservableObject {
         return nil
     }
 
-    func open(_ id: UUID, tab: DetailTab = .reading, anchor: String? = nil) {
+    func open(_ id: UUID, tab: DetailTab = .reading, anchor: String? = nil, returnTo: ReturnContext? = nil) {
         preserveReadingPosition()
         guard let entry = entries.first(where: { $0.id == id }) else { return }
+        showSeekOverlay = false
+        showSettingsOverlay = false
         route = entry.archived ? .archive : .inbox
         filter = nil
         selection = id
         self.tab = tab
         self.anchor = anchor
+        returnContext = returnTo
     }
 
     func navigate(_ destination: Route) {
         preserveReadingPosition()
-        route = destination
-        filter = nil
-        anchor = nil
+        switch destination {
+        case .search:
+            showSettingsOverlay = false
+            showSeekOverlay = true
+            returnContext = nil
+        case .settings:
+            openSettingsOverlay()
+        case .review:
+            showSeekOverlay = false
+            showSettingsOverlay = false
+            route = .review
+            anchor = nil
+            returnContext = nil
+        case .inbox, .archive:
+            showSeekOverlay = false
+            showSettingsOverlay = false
+            route = destination
+            filter = nil
+            anchor = nil
+            returnContext = nil
+        }
+    }
+
+    func openSettingsOverlay(tab: SettingsTab? = nil, expandQueue: Bool = false) {
+        showSeekOverlay = false
+        if let tab {
+            settingsTab = tab
+        } else if credentials == nil {
+            settingsTab = .sync
+        }
+        settingsExpandQueue = expandQueue
+        showSettingsOverlay = true
+    }
+
+    func recordRecentSeekQuery(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        recentSeekQueries.removeAll { $0 == trimmed }
+        recentSeekQueries.insert(trimmed, at: 0)
+        if recentSeekQueries.count > 4 { recentSeekQueries = Array(recentSeekQueries.prefix(4)) }
     }
 
     func select(_ id: UUID) {
         preserveReadingPosition()
+        if route == .review { route = .inbox }
+        returnContext = nil
         selection = id
         tab = readingPositions[id]?.0 ?? .reading
         anchor = readingPositions[id]?.1

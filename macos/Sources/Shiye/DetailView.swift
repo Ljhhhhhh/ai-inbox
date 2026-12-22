@@ -56,9 +56,8 @@ private struct DetailPopoverRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
         .onHover { hovering = $0 }
-        .pointer()
+        .pointer(disabled: disabled)
     }
 }
 
@@ -484,9 +483,10 @@ struct DetailView: View {
                         case .discussion: discussion
                         }
                     }
-                    .frame(maxWidth: 620, alignment: .leading)
-                    .padding(.horizontal, 36).padding(.vertical, 26)
+                    .frame(maxWidth: 640, alignment: .leading)
+                    .padding(.horizontal, 40).padding(.vertical, 28)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .paperScrollbars()
                 }
                 .onChange(of: store.anchor) { _, _ in moveToAnchor(using: proxy) }
                 .onChange(of: entry.paragraphs) { _, _ in moveToAnchor(using: proxy) }
@@ -520,7 +520,35 @@ struct DetailView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
+            if let returnContext = store.returnContext {
+                Button {
+                    let target = returnContext
+                    store.returnContext = nil
+                    switch target {
+                    case .seek: store.navigate(.search)
+                    case .review: store.navigate(.review)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(returnContext.label)
+                            .font(Palette.sans(12).weight(.medium))
+                    }
+                    .foregroundStyle(Palette.green)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Palette.line.opacity(0.75), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .pointer()
+            }
             if entry.kind == .article {
                 // 原文只作引用核对：从引用跳入时才显示该页签
                 ForEach(Store.DetailTab.allCases.filter { $0 != .snapshot || store.tab == .snapshot }, id: \.self) { tab in
@@ -734,8 +762,13 @@ struct DetailView: View {
                 Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.orange)
             }
             if reading.category != nil || !reading.judgment.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     if let category = reading.category { ReadingChip(text: category, strong: true) }
+                    if reading.category != nil && !reading.judgment.isEmpty {
+                        Text("|")
+                            .font(Palette.sans(12))
+                            .foregroundStyle(Palette.muted.opacity(0.45))
+                    }
                     if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment, strong: false) }
                 }
             }
@@ -1374,16 +1407,39 @@ struct DetailView: View {
     }
 }
 
+/// 静态元信息印记（浅底小圆角 R5 / 轻点文本），严格区别于实心松墨主按钮。
 private struct ReadingChip: View {
     let text: String
     let strong: Bool
 
     var body: some View {
-        Text(text)
-            .font(Palette.sans(12).weight(strong ? .semibold : .regular))
-            .foregroundStyle(strong ? Palette.onGreen : Palette.green)
-            .padding(.horizontal, 10).frame(height: 24)
-            .background(strong ? Palette.green : Palette.parchment, in: Capsule())
+        if strong {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Palette.green.opacity(0.75))
+                    .frame(width: 2.5, height: 10)
+                Text(text)
+                    .font(Palette.sans(11.5).weight(.medium))
+                    .foregroundStyle(Palette.green)
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .frame(height: 22)
+            .background(Palette.tagFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Palette.tagBorder, lineWidth: 1)
+            )
+        } else {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Palette.green.opacity(0.65))
+                    .frame(width: 5.5, height: 5.5)
+                Text(text)
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
     }
 }
 

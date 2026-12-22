@@ -94,7 +94,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func showMain() {
         if mainWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1190, height: 716),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 780),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
             window.title = "拾页"
@@ -109,7 +109,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }, saveShortcut: { [weak self] code, modifiers, enabled in
                 self?.applyShortcut(code, modifiers, enabled)
             }))
-            window.setContentSize(NSSize(width: 1190, height: 716))
+            window.setContentSize(NSSize(width: 1280, height: 780))
             window.center()
             mainWindow = window
         }
@@ -248,7 +248,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let viewItem = NSMenuItem()
         let view = NSMenu(title: "显示")
-        add("搜索与问答", action: #selector(openSearch), key: "f", to: view, target: self)
+        add("索问", action: #selector(openSearch), key: "f", to: view, target: self)
         add("今日回顾", action: #selector(openReview), key: "2", to: view, target: self)
         add("已归档记录", action: #selector(openArchive), key: "3", to: view, target: self)
         viewItem.submenu = view
@@ -339,9 +339,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             store.navigate(.search)
             store.searchQuery = "夜班交接要核对哪些信息？"
             let cites = LocalSearch.citations(for: "夜班交接", entries: store.entries)
+            store.searchHits = cites
             store.searchAnswer = StandingAnswer(text: "先记录，再核对三件事", citations: cites,
                 scope: "本次读取 \(cites.count) 个片段。",
                 points: ["推论 · 建议先用语音记录异常，再请班长核对发生了什么、谁负责、何时复查。"])
+        }
+        if board == "16" {
+            store.openSettingsOverlay(tab: .sync)
+        }
+        if board == "17" {
+            store.openSettingsOverlay(tab: .general)
         }
         if board == "12" {
             captureDraft.text = "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。"
