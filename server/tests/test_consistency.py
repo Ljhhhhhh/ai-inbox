@@ -25,6 +25,7 @@ def report(api, r, plan, state, at="2026-12-19T02:00:00Z", expect=200):
 
 def test_restore_raises_versions(phone, capture):
     i = capture("初始正文，也许")["id"]
+    phone("PATCH", f"/v1/items/{i}", {"base_version": 1, "read": True})
     t = capture("提醒我核对")["id"]
     r = remind(phone, t)
     report(phone, r, 1, "registered")
@@ -32,7 +33,8 @@ def test_restore_raises_versions(phone, capture):
     recover()
     phone("GET", f"/v1/sync/changes?cursor={cur}", expect=410)
     # 客户端在恢复前见过更高版本，离线修改仍能提交
-    assert phone("PATCH", f"/v1/items/{i}", {"base_version": 7, "body_text": "离线重要内容"})["body_text"] == "离线重要内容"
+    edited = phone("PATCH", f"/v1/items/{i}", {"base_version": 7, "body_text": "离线重要内容"})
+    assert edited["body_text"] == "离线重要内容" and edited["read"] is True
     n = phone("GET", f"/v1/items/{t}")["task"]["reminder"]
     assert n["plan_version"] > 1000 and n["deliveries"] == [] and n["setup_state"] == "awaiting_device"
     for c in phone("GET", "/v1/sync/changes")["changes"]:

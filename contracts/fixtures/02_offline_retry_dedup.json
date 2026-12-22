@@ -50,6 +50,7 @@
             "archived": false,
             "archived_at": null,
             "bookmarked": false,
+            "read": false,
             "read_paragraph_id": null,
             "processing": {
               "error": null,
@@ -148,6 +149,7 @@
             "body_text": "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。",
             "conflicts": [],
             "bookmarked": false,
+            "read": false,
             "created_at": "2026-12-19T19:32:54Z",
             "deleted_at": null,
             "extraction": {
@@ -228,6 +230,7 @@
             "archived": false,
             "archived_at": null,
             "bookmarked": false,
+            "read": false,
             "read_paragraph_id": null,
             "processing": {
               "error": null,

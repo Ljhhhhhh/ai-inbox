@@ -161,7 +161,7 @@ def _merge_duplicate(conn, target_id, body: m.ItemIn, text: str, url: str, devic
 
 
 # ---------- 修改与冲突 ----------
-LAST_WRITE_WINS = {"bookmarked", "read_paragraph_id"}
+LAST_WRITE_WINS = {"bookmarked", "read", "read_paragraph_id"}
 NULLABLE = {"read_paragraph_id"}
 
 

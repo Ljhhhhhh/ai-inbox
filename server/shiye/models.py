@@ -4,7 +4,16 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 
 def _tz(v: str) -> str:
@@ -96,6 +105,13 @@ class ItemIn(In):
     allow_duplicate: bool = False
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=20)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_read(cls, v: Any) -> Any:
+        if isinstance(v, dict) and "read" in v:
+            raise ValueError("收录时不能设置已读状态。")
+        return v
+
 
 class ItemPatch(In):
     base_version: int = Field(ge=1)
@@ -105,6 +121,7 @@ class ItemPatch(In):
     note: Text | None = None
     archived: bool | None = None
     bookmarked: bool | None = None
+    read: StrictBool = Field(default_factory=lambda: False, description="省略时保留已读状态")
     read_paragraph_id: str | None = Field(None, max_length=50)
 
 
@@ -545,6 +562,7 @@ class Item(Out):
     archived: bool
     archived_at: datetime | None
     bookmarked: bool
+    read: bool
     read_paragraph_id: str | None
     processing: Processing
     extraction: Extraction

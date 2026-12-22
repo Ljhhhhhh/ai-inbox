@@ -11533,6 +11533,10 @@
       "type": "boolean",
       "title": "Bookmarked"
      },
+     "read": {
+      "type": "boolean",
+      "title": "Read"
+     },
      "read_paragraph_id": {
       "anyOf": [
        {
@@ -11670,6 +11674,7 @@
      "archived",
      "archived_at",
      "bookmarked",
+     "read",
      "read_paragraph_id",
      "processing",
      "extraction",
@@ -11903,6 +11908,11 @@
        }
       ],
       "title": "Bookmarked"
+     },
+     "read": {
+      "type": "boolean",
+      "title": "Read",
+      "description": "省略时保留已读状态"
      },
      "read_paragraph_id": {
       "anyOf": [
