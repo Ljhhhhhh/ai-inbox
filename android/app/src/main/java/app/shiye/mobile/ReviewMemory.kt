@@ -37,15 +37,16 @@ import java.time.ZonedDateTime
 @Composable
 private fun ReviewHeading(kind: String) {
     val colors = ShiyePalette
+    // 到期卡是暖色底，小字用锈红；圆点统一用橙色表示需要处理。
     val (label, tint) = when (kind) {
         "due" -> "提醒时间到了" to colors.rust
-        "unconfirmed_task" -> "时间待确认" to colors.orange
+        "unconfirmed_task" -> "时间待确认" to colors.orangeText
         "undated_task" -> "还没有日期" to colors.blue
         "relation" -> "关联发现" to colors.violet
         else -> "回看记录" to colors.pine
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (kind == "due" || kind == "unconfirmed_task") colors.orange else tint))
         Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }

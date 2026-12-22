@@ -523,7 +523,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
 
                         if (canCancel) {
                             Surface(
-                                color = palette.warm,
+                                color = palette.composerChip,
                                 shape = RoundedCornerShape(17.dp),
                                 modifier = Modifier
                                     .height(34.dp)
@@ -534,7 +534,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                                     }
                             ) {
                                 Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                    Text("停止", color = palette.rust, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("停止", color = palette.pine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         } else {

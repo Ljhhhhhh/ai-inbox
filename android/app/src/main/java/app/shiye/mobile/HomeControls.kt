@@ -69,14 +69,14 @@ private val sections = listOf(
 private val orderedKinds = listOf(Kind.idea, Kind.article, Kind.task, Kind.note)
 
 @Composable
-internal fun SectionMenu(route: String, go: (String) -> Unit) {
-    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, select = go) }
+internal fun SectionMenu(route: String, go: (String) -> Unit, fold: () -> Float) {
+    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, fold = fold, select = go) }
 }
 
 @Composable
 private fun <T> ChoiceMenu(
     options: List<Choice<T>>, current: T, label: String, header: Boolean,
-    enabled: Boolean = true, select: (T) -> Unit
+    enabled: Boolean = true, fold: () -> Float = { 0f }, select: (T) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val active = options.firstOrNull { it.value == current } ?: options.first()
@@ -90,7 +90,7 @@ private fun <T> ChoiceMenu(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShiyeMark(Modifier.size(28.dp))
+                ShiyeMark(Modifier.size(28.dp), fold)
                 Title(active.label, big = false)
                 Icon(painterResource(R.drawable.shiye_down), null, Modifier.size(16.dp), tint = colors.quiet)
             }
@@ -294,7 +294,8 @@ internal fun HomeComposer(
                                 if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
                             }
                         },
-                        enabled = !busy,
+                        // 保存期间只读而不是禁用，否则会丢焦点、收起键盘。
+                        readOnly = busy,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(focusRequester)
@@ -388,15 +389,6 @@ internal fun HomeComposer(
                                 Modifier.size(18.dp),
                                 tint = if (drawerOpen) palette.onPine else palette.pine
                             )
-                            if (!drawerOpen && draft.kind != Kind.idea) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 3.dp, end = 3.dp)
-                                        .size(6.dp)
-                                        .background(palette.orange, CircleShape)
-                                )
-                            }
                         }
 
                         if (offerThink) ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
@@ -542,12 +534,7 @@ internal fun HomeComposer(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    model.error,
-                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = palette.rust,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Box(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) { WarningText(model.error) }
                 if (draft.canSubmit) TextButton(onClick = model::submit) { Text("重试") }
             }
         }

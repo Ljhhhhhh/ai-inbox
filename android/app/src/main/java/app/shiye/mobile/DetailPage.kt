@@ -256,7 +256,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         val failure = pending.firstOrNull { it.error.isNotBlank() }?.error
         val reminderPending = pending.any { it.kind == "reminder" }
         if (failure != null || rejectedCreate != null || (badge == SyncBadge.Offline && reminderPending)) Panel(true) {
-            Text("这次修改还没传上去", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.rust)
+            WarningText("这次修改还没传上去", style = MaterialTheme.typography.titleMedium)
             Meta(failure ?: "内容已存在本机，联网后会自动重试。")
             if (reminderPending) Meta("改期尚未跨端生效，旧安排仍可能在其他设备响起。", true)
             if (rejectedCreate != null) Secondary("修正同步稿") {
@@ -539,7 +539,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
     }
     when {
         failure -> Panel(true) {
-            Section("只收到了链接")
+            WarningText("只收到了链接", style = MaterialTheme.typography.titleMedium)
             Text(record.str("extraction_error").ifBlank { "暂时读不到正文。链接已保留。" })
             Meta("正文补全后才能生成阅读建议。")
         }
@@ -570,7 +570,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             points.forEachIndexed { index, point ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("%02d".format(index + 1), color = ShiyePalette.orange, fontFamily = FontFamily.Serif, fontSize = 15.sp)
+                    Text("%02d".format(index + 1), color = ShiyePalette.pine, fontFamily = FontFamily.Serif, fontSize = 15.sp)
                     Text(point, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 24.sp, color = ShiyePalette.ink)
                 }
             }
@@ -877,7 +877,8 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (highlighted) {
-                            Meta("第 ${paragraph.optInt("section_index", block.index + 1)} 段", true)
+                            Text("第 ${paragraph.optInt("section_index", block.index + 1)} 段", color = ShiyePalette.pine,
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
                             text,

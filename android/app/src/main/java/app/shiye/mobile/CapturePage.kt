@@ -148,7 +148,7 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
                 }
                 // Keep the controls still when the first sample arrives or recording restarts.
                 val waveActive by animateColorAsState(
-                    if (state == "recording") ShiyePalette.orange else ShiyePalette.pine,
+                    if (state == "recording") ShiyePalette.green else ShiyePalette.pine,
                     tween(FeedbackMillis), label = "wave-tail"
                 )
                 val waveBase = ShiyePalette.pine

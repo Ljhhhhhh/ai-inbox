@@ -54,10 +54,10 @@ internal fun rememberNow(): Instant {
 private val cardShape = RoundedCornerShape(18.dp)
 
 @Composable
-private fun toneColor(tone: Tone): Color = when (tone) {
+private fun toneColor(tone: Tone, warm: Boolean): Color = when (tone) {
     Tone.Green -> ShiyePalette.pine
-    Tone.Orange -> ShiyePalette.orange
-    Tone.Rust -> ShiyePalette.rust
+    // 都是在等用户处理：纸面上用橙字，暖色底上用锈红。
+    Tone.Orange, Tone.Rust -> if (warm) ShiyePalette.rust else ShiyePalette.orangeText
     Tone.Muted -> ShiyePalette.quiet
 }
 
@@ -112,10 +112,10 @@ private fun TodoSurface(warm: Boolean, hills: Boolean, sun: Boolean = true, cont
 }
 
 @Composable
-private fun StatusLabel(text: String, color: Color, done: Boolean = false) {
+private fun StatusLabel(text: String, color: Color, done: Boolean = false, dot: Color = color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         if (done) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = color)
-        else Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        else Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -123,13 +123,13 @@ private fun StatusLabel(text: String, color: Color, done: Boolean = false) {
 @Composable
 internal fun ReminderCardView(card: ReminderCardModel, enableNotifications: () -> Unit) {
     val colors = ShiyePalette
-    val tone = toneColor(card.tone)
+    val tone = toneColor(card.tone, card.warm)
     // 只有一行状态的矮卡片放不下装饰，会压到文字。
     // 带日期的写法更长：缩小字号，并且不画暖日。
     val long = (card.headline?.length ?: 0) > 9
     TodoSurface(card.warm, hills = card.headline != null || card.title != null, sun = !long) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Box(Modifier.weight(1f)) { StatusLabel(card.status, tone, card.done) }
+            Box(Modifier.weight(1f)) { StatusLabel(card.status, tone, card.done, if (card.tone == Tone.Orange || card.tone == Tone.Rust) colors.orange else tone) }
             card.relative?.let {
                 // 倒计时只在已经到期时变红。
                 Text(it, color = if (card.warm) colors.rust else colors.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
@@ -147,7 +147,7 @@ internal fun ReminderCardView(card: ReminderCardModel, enableNotifications: () -
         }
         card.note?.let {
             Text(it, fontSize = 13.sp, lineHeight = 19.sp,
-                color = if (card.tone == Tone.Green || card.tone == Tone.Muted) colors.quiet else colors.rust)
+                color = if (card.warm) colors.rust else colors.quiet)
         }
         if (card.offerNotifications) OutlinedButton(enableNotifications, Modifier.heightIn(min = 48.dp)) { Text("开启系统通知") }
     }
@@ -222,7 +222,7 @@ internal fun ReminderConflictCard(local: String, server: String, message: String
                                   localLabel: String, localChoice: () -> Unit) {
     val colors = ShiyePalette
     TodoSurface(warm = true, hills = false) {
-        StatusLabel("两台设备改得不一样", colors.rust)
+        StatusLabel("两台设备改得不一样", colors.rust, dot = colors.orange)
         for ((label, value) in listOf("本机离线修改" to local, "服务器当前" to server)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(label, fontSize = 13.sp, color = colors.quiet)
@@ -285,7 +285,7 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
             .padding(end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = if (proposed) Alignment.Top else Alignment.CenterVertically
     ) {
-        val ring = if (warm) colors.rust else if (proposed) colors.orange else colors.quiet
+        val ring = if (warm || proposed) colors.orange else colors.quiet
         Box(
             Modifier.size(48.dp).clip(CircleShape)
                 .then(if (closed) Modifier else Modifier.clickable(role = Role.Checkbox, onClick = complete)
@@ -304,10 +304,10 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
                 Text(todoMeta(group, record, now), Modifier.weight(1f, fill = false), fontSize = 12.sp, lineHeight = 17.sp,
                     color = when (group) {
                         TodoGroup.Overdue -> colors.rust
-                        TodoGroup.Proposed -> colors.orange
+                        TodoGroup.Proposed -> colors.orangeText
                         else -> colors.quiet
                     })
-                SyncNotice(sync)
+                SyncNotice(sync, warm)
             }
             if (proposed) {
                 // 建议时间还没过去时，列表里就能直接拍板。
@@ -343,8 +343,7 @@ internal fun LazyListScope.todoList(
         item(key = "group-${group.name}") {
             val colors = ShiyePalette
             val color = when (group) {
-                TodoGroup.Overdue -> colors.rust
-                TodoGroup.Proposed -> colors.orange
+                TodoGroup.Overdue, TodoGroup.Proposed -> colors.orangeText
                 TodoGroup.Today, TodoGroup.Tomorrow, TodoGroup.Later -> colors.pine
                 else -> colors.quiet
             }

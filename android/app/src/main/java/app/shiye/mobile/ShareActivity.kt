@@ -447,7 +447,7 @@ private fun ShareSheet(
                 )
 
                 if (error.isNotBlank()) {
-                    Text(error, color = ShiyePalette.rust, style = MaterialTheme.typography.bodySmall)
+                    WarningText(error)
                 }
 
                 if (canThink && kind != Kind.article) Row(

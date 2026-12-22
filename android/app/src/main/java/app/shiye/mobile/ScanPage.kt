@@ -197,7 +197,7 @@ internal fun ScanPage(network: Network, show: (String) -> Unit, back: () -> Unit
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.pine)
-            if (message.isNotBlank()) Text(message, color = colors.rust, fontSize = 13.sp)
+            if (message.isNotBlank()) WarningText(message, colors.rust)
             listOf("在已连接的 Mac 上打开「设置 → 添加手机」", "或在服务器上运行 shiye pair-code 显示二维码").forEachIndexed { index, text ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("${index + 1}", color = colors.pine, fontSize = 13.sp, fontWeight = FontWeight.Bold)
