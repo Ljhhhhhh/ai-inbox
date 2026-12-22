@@ -57,6 +57,8 @@ docker compose up -d --build --wait
 docker compose exec api shiye pair-code
 ```
 
+在终端里执行时，`pair-code` 会同时打印二维码，安卓客户端可直接扫码连接；二维码里的服务器地址取自 `SHIYE_PUBLIC_BASE_URL`。
+
 使用云端转写时，在 `.env` 设置 `SHIYE_STT_PROVIDER=openai_compatible`、`SHIYE_STT_BASE_URL`、`SHIYE_STT_MODEL`、`SHIYE_STT_API_KEY`（示例见 `.env.example`）。需要在容器内本地转写时，在 `.env` 设置 `SHIYE_IMAGE_TARGET=with-whisper`、`SHIYE_MODELS_PATH`、`SHIYE_STT_PROVIDER` 和 `SHIYE_STT_WHISPER_MODEL`。
 
 云端语音转写与识图、文本调用一起计入 `SHIYE_AI_MAX_CALLS_PER_DAY`（本机 whisper 不计）。查看近几天的次数、失败数、token、音频时长和费用：

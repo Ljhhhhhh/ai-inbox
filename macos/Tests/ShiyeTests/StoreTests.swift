@@ -13,6 +13,29 @@ final class StoreTests: XCTestCase {
         return directory
     }
 
+    @MainActor
+    func testComposerKeepsPlaceAndLandsOnNewRecord() throws {
+        let store = Store(directory: try profile(), isolated: true)
+        XCTAssertTrue(store.capture("先记一条", kind: .note, audioId: nil, thoughtful: false))
+        let first = try XCTUnwrap(store.current?.id)
+
+        store.compose()
+        XCTAssertTrue(store.composing)
+        XCTAssertEqual(store.selection, first)
+        store.select(first)
+        XCTAssertFalse(store.composing)
+
+        store.compose()
+        store.navigate(.review)
+        XCTAssertFalse(store.composing)
+
+        store.compose()
+        XCTAssertTrue(store.capture("要不要做夜班清单", kind: .idea, audioId: nil, thoughtful: true))
+        XCTAssertFalse(store.composing)
+        XCTAssertNotEqual(store.current?.id, first)
+        XCTAssertEqual(store.tab, .discussion)
+    }
+
     func testJudgmentConfigValidationAndAssessmentTone() throws {
         var config = try XCTUnwrap(JudgmentConfig([
             "version": 3,

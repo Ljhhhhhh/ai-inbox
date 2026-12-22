@@ -109,6 +109,11 @@ dependencies {
     implementation 'androidx.compose.material:material-icons-core'
     implementation 'androidx.work:work-runtime-ktx:2.10.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // 扫码配对：CameraX 取景，ZXing 解码与生成二维码。
+    implementation 'androidx.camera:camera-camera2:1.4.2'
+    implementation 'androidx.camera:camera-lifecycle:1.4.2'
+    implementation 'androidx.camera:camera-view:1.4.2'
+    implementation 'com.google.zxing:core:3.5.3'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20250107'
     androidTestImplementation 'androidx.test:runner:1.6.2'

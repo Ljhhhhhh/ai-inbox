@@ -12,10 +12,11 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Star
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -45,8 +46,9 @@ import java.time.ZonedDateTime
 import java.time.ZoneId
 
 @Composable
-fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject, queue: List<Pending>, revision: Long,
-               show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit) {
+internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject, queue: List<Pending>, revision: Long,
+                        show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit,
+                        badge: SyncBadge, archive: (String) -> Unit, scheduled: (String) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = ShiyePalette
@@ -80,14 +82,27 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
     val view = LocalView.current
     fun updateTask(action: String, time: String = "") {
         runCatching { Reminders.update(context, record, action, time, taskZone) }
-            .onSuccess { if (action == "completed") view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+            .onSuccess {
+                if (action == "completed") view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                if (action == "confirmed" || action == "rescheduled") scheduled(time)
+            }
             .onFailure { show(it.message ?: "无法保存提醒。") }
     }
+    // 归档后回到上一页，提示条上可以撤销。
     fun toggleArchive() {
-        val archived = !record.optBoolean("archived")
-        store.save(record.copy().put("archived", archived))
-        sync()
-        show(if (archived) "已归档，可从搜索找到。" else "已恢复到收件箱。")
+        if (record.optBoolean("archived")) {
+            store.save(record.copy().put("archived", false))
+            sync()
+            show("已恢复到收件箱。")
+        } else {
+            archive(id)
+            back()
+        }
+    }
+    fun delete() {
+        network.queue("DELETE", "/items/$id?remove_external_copies=false", null, id, "delete",
+            record.copy().put("deleted_at", now()))
+        Reminders.refresh(context); sync(); deletePrompt = false; go("inbox")
     }
     val rejectedCreate = pending.firstOrNull { it.kind in listOf("create", "duplicate") &&
         store.get("pending_error:${it.id}") in listOf("validation_error", "unsupported_null_character") }
@@ -102,23 +117,18 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
     }
 
     Column(Modifier.fillMaxSize().background(colors.paper)) {
-        // 21B: Dedicated clean header with 编辑 + ⋯ overflow menu
         Column(Modifier.background(colors.paper).statusBarsPadding()) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = colors.pine) }
-                Text(
-                    kind.label,
-                    Modifier.weight(1f),
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.ink
-                )
-                TextButton(onClick = ::toggleEdit) {
-                    Text(if (edit) "取消" else "编辑", color = colors.pine, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(kind.label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+                    SyncChip(badge) { go("sync") }
                 }
+                if (edit) TextButton(onClick = ::toggleEdit) { Text("取消编辑", color = colors.pine) }
                 Box {
                     IconButton({ menuOpen = true }) {
                         Icon(Icons.Outlined.MoreVert, "更多操作", tint = colors.pine)
@@ -129,32 +139,32 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                         containerColor = colors.elevated,
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) },
-                            text = { Text(if (edit) "取消编辑" else "编辑正文", color = colors.ink) },
-                            onClick = { menuOpen = false; toggleEdit() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(painterResource(R.drawable.shiye_archive), null, Modifier.size(18.dp), tint = colors.ink) },
-                            text = { Text(if (record.optBoolean("archived")) "恢复到收件箱" else "归档记录", color = colors.ink) },
-                            onClick = { menuOpen = false; toggleArchive() }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) },
-                            text = { Text("精选到知识库", color = colors.ink) },
-                            onClick = { menuOpen = false; go("memory:$id") }
-                        )
+                        @Composable
+                        fun item(label: String, icon: @Composable () -> Unit, danger: Boolean = false, action: () -> Unit) =
+                            DropdownMenuItem(
+                                leadingIcon = icon,
+                                text = { Text(label, color = if (danger) colors.rust else colors.ink) },
+                                onClick = { menuOpen = false; action() }
+                            )
+                        item(if (edit) "取消编辑" else "编辑",
+                            { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) }) { toggleEdit() }
+                        item("精选到知识库",
+                            { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            go("memory:$id")
+                        }
+                        item(if (record.optBoolean("archived")) "恢复到收件箱" else "归档",
+                            { Icon(painterResource(R.drawable.shiye_archive), null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            toggleArchive()
+                        }
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = colors.rule)
-                        if (isTask && !taskDone) DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(18.dp), tint = colors.rust) },
-                            text = { Text("取消事项", color = colors.rust) },
-                            onClick = { menuOpen = false; cancelPrompt = true }
-                        )
-                        DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp), tint = colors.rust) },
-                            text = { Text("删除记录", color = colors.rust, fontWeight = FontWeight.Medium) },
-                            onClick = { menuOpen = false; deletePrompt = true }
-                        )
+                        if (isTask && !taskDone) item("取消事项",
+                            { Icon(Icons.Outlined.Close, null, Modifier.size(18.dp), tint = colors.rust) }, danger = true) {
+                            cancelPrompt = true
+                        }
+                        item("删除",
+                            { Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp), tint = colors.rust) }, danger = true) {
+                            deletePrompt = true
+                        }
                     }
                 }
             }
@@ -166,56 +176,26 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .then(if (isTask && !edit) Modifier else Modifier.navigationBarsPadding())
                 .padding(horizontal = 20.dp)
                 .padding(top = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val typed = record.str("original_text").isNotBlank() && recordText != record.str("original_text")
             if (isTask) {
                 TaskMasthead(record, recordText, showBody = audio.isBlank() || recordText != transcript)
             } else {
-                val rawTitle = record.str("title").trim()
-                val rawBody = recordText.trim()
-                val duplicatedShortText = kind != Kind.article && rawBody.isNotBlank() && (
-                    rawTitle == rawBody || rawBody.startsWith(rawTitle) || rawTitle.startsWith(rawBody)
-                )
-                if (duplicatedShortText) {
-                    Text(
-                        rawBody,
-                        fontSize = 18.sp,
-                        lineHeight = 29.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.ink
-                    )
-                } else {
-                    Title(record.str("title"))
-                    if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
-                        Text(recordText, style = MaterialTheme.typography.bodyLarge)
-                    }
+                // 标题只是正文开头时，直接按正文排版，不重复显示。
+                val short = kind != Kind.article && repeats(record.str("title"), recordText)
+                if (!short) Title(record.str("title"), big = false)
+                KindMeta(record)
+                if (short) Text(recordText.trim(), fontSize = 17.sp, lineHeight = 28.sp, color = colors.ink)
+                else if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
+                    Text(recordText, style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            if (kind != Kind.article && record.str("original_text").isNotBlank() && recordText != record.str("original_text")) {
+            if (kind != Kind.article && typed) {
                 Meta("原始输入")
                 Text(record.str("original_text"))
-            }
-
-            if (!isTask) {
-                // Compact type badge + source & time metadata
-                val tint = kind.tint(colors)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(painterResource(kind.icon), null, Modifier.size(12.dp), tint = tint)
-                            Text(kind.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint)
-                        }
-                    }
-                    Meta(Capture.sourceLabel(record.str("source_type")) + " · " + displayTime(record.str("created_at")))
-                }
-                HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.7f))
             }
         val preserved = record.str("local_original_text")
         if (record.str("input_warning").isNotBlank()) Meta(record.str("input_warning"), true)
@@ -272,10 +252,13 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 }
             }
         }
-        if (pending.isNotEmpty()) Panel(pending.any { it.error.isNotBlank() }) {
-            Section("已存本机")
-            Meta(pending.firstOrNull { it.error.isNotBlank() }?.error ?: "待同步，其他设备暂时看不到这些修改。")
-            if (pending.any { it.kind == "reminder" }) Meta("改期尚未跨端生效，旧安排仍可能在其他设备响起。", true)
+        // 正常的待传只在标题旁显示小状态；失败或离线改期时才展开说明。
+        val failure = pending.firstOrNull { it.error.isNotBlank() }?.error
+        val reminderPending = pending.any { it.kind == "reminder" }
+        if (failure != null || rejectedCreate != null || (badge == SyncBadge.Offline && reminderPending)) Panel(true) {
+            Text("这次修改还没传上去", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.rust)
+            Meta(failure ?: "内容已存在本机，联网后会自动重试。")
+            if (reminderPending) Meta("改期尚未跨端生效，旧安排仍可能在其他设备响起。", true)
             if (rejectedCreate != null) Secondary("修正同步稿") {
                 val body = rejectedCreate.payload.optJSONObject("body")
                 repairText = (body?.str("text") ?: record.str("original_text")).replace('\u0000', '�')
@@ -283,7 +266,10 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 repairNote = (body?.str("note") ?: record.str("note")).replace('\u0000', '�')
                 repair = true
             }
-            TextButton({ go("sync") }, Modifier.heightIn(min = 48.dp)) { Text("查看待传队列") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton({ scope.launch { network.sync(manual = true) } }) { Text("立即重试") }
+                TextButton({ go("sync") }) { Text("查看待传内容", color = colors.quiet) }
+            }
         }
         Reveal(repair) {
             Section("修正同步稿")
@@ -351,6 +337,12 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 }
             }
         }
+        val analyses = remember(id, revision) {
+            store.readPrefix("message:$id:").filter {
+                it.str("role") == "assistant" && it.str("skill_id") in listOf("think", "value_feasibility")
+            }
+        }
+        val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
             Kind.article -> ReadingCard(record, show, go, network, sync)
             Kind.task -> {
@@ -365,86 +357,15 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 ReminderTimeline(record)
             }
             Kind.idea, Kind.note -> {
-                val discussion = remember(id, revision) { store.readPrefix("message:$id:") }
-                val latestAnalysis = discussion.filter {
-                    it.str("role") == "assistant" && it.str("skill_id") in listOf("think", "value_feasibility")
-                }.maxByOrNull { it.optLong("seq") }
                 val thinking = record.str("processing_mode") == "think" || record.str("capture_mode") == "think"
                 if (thinking || latestAnalysis != null) Panel(latestAnalysis?.str("status") == "failed") {
-                    Section("主动思考")
+                    Text(if (analyses.size > 1) "拾页的最新想法" else "拾页的第一轮想法",
+                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine)
                     val answer = latestAnalysis?.str("text").orEmpty()
-                    if (answer.isNotBlank()) Text(answer)
+                    if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
                     else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
                         .ifBlank { record.str("processing_error") }
                         .ifBlank { "已保留原始想法，等待分析结果。" })
-                    if (latestAnalysis != null) Secondary("查看分析与追问") { go("conversation:$id") }
-                }
-
-                // 21B: Grouped Skill Card with icons and right chevrons
-                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("想继续聊聊吗？", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
-                        Text("仅用于当前记录", fontSize = 11.sp, color = colors.quiet.copy(alpha = 0.78f))
-                    }
-                    Surface(
-                        color = colors.elevated,
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(0.5.dp, colors.rule),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(Modifier.fillMaxWidth()) {
-                            SkillCardRow(
-                                iconRes = R.drawable.shiye_sparkle,
-                                iconBg = colors.moss,
-                                iconTint = colors.pine,
-                                title = "Grill Me",
-                                description = "每次追问一个关键问题，帮你理清思路"
-                            ) {
-                                startSkill(store, network, record, "grill_me"); sync(); go("conversation:$id")
-                            }
-                            HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.6f))
-                            SkillCardRow(
-                                iconRes = R.drawable.shiye_idea,
-                                iconBg = colors.warm,
-                                iconTint = colors.amber,
-                                title = "价值与可行性",
-                                description = "看看谁会受益，能不能小范围先试用"
-                            ) {
-                                startSkill(store, network, record, "value_feasibility"); sync(); go("conversation:$id")
-                            }
-                        }
-                    }
-                }
-
-                // 21B: Balanced Primary + Secondary CTA Row
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = { go("conversation:$id") },
-                        shape = RoundedCornerShape(23.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
-                    ) {
-                        Text("继续这条对话", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                    OutlinedButton(
-                        onClick = { go("memory:$id") },
-                        shape = RoundedCornerShape(23.dp),
-                        border = BorderStroke(0.5.dp, colors.rule),
-                        colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.elevated, contentColor = colors.pine),
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        modifier = Modifier.height(46.dp)
-                    ) {
-                        Icon(Icons.Outlined.Star, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(5.dp))
-                        Text("精选", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
                 }
             }
         }
@@ -493,6 +414,27 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
             }
         }
         }
+    if (!isTask && !edit) {
+        if (kind == Kind.article) DetailBar(primary = "继续追问" to { go("conversation:$id") })
+        else {
+            val asked = remember(id, revision) {
+                store.readPrefix("message:$id:").filter { it.str("role") == "assistant" }
+                    .maxByOrNull { it.optLong("seq") }?.str("text").orEmpty().let { '？' in it || '?' in it }
+            }
+            DetailBar(primary = (if (asked) "回答这个问题" else "继续聊") to { go("conversation:$id") }) {
+                Text("换个聊法", Modifier.fillMaxWidth(), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("追问澄清", R.drawable.shiye_sparkle) {
+                        startSkill(store, network, record, "grill_me"); sync(); go("conversation:$id")
+                    }
+                    Pill("价值与可行性", R.drawable.shiye_idea) {
+                        startSkill(store, network, record, "value_feasibility"); sync(); go("conversation:$id")
+                    }
+                }
+            }
+        }
+    }
     if (isTask && !edit) {
         val suggested = record.str("proposed_at")
         val now = rememberNow()
@@ -526,14 +468,50 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
         dismissButton = { TextButton({ cancelPrompt = false }) { Text("返回") } })
     if (deletePrompt) AlertDialog(
         onDismissRequest = { deletePrompt = false }, title = { Text("删除这条记录？") },
-        text = { Text("记录将从收件箱、通知与搜索中移除。已写入知识库的副本仍会保留。") },
-        confirmButton = { TextButton({
-            network.queue("DELETE", "/items/$id?remove_external_copies=false", null, id, "delete",
-                record.copy().put("deleted_at", now()))
-            Reminders.refresh(context); sync(); deletePrompt = false; go("inbox")
-        }) { Text("确认删除") } },
-        dismissButton = { TextButton({ deletePrompt = false }) { Text("取消") } }
+        text = {
+            Text("记录将从收件箱、通知与搜索中移除，应用里无法找回。已写入知识库的副本仍会保留。" +
+                if (record.optBoolean("archived")) "" else "只是暂时不想看到的话，可以归档。")
+        },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Button(::delete, Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.rust, contentColor = colors.paper)) {
+                    Text("删除")
+                }
+                if (!record.optBoolean("archived")) OutlinedButton({ deletePrompt = false; toggleArchive() },
+                    Modifier.fillMaxWidth().heightIn(min = 46.dp), border = BorderStroke(1.dp, colors.rule)) { Text("改为归档") }
+                TextButton({ deletePrompt = false }) { Text("取消", color = colors.quiet) }
+            }
+        }
     )
+}
+
+/** 详情页类型与来源的一行小字。 */
+@Composable
+private fun KindMeta(record: JSONObject) {
+    val colors = ShiyePalette
+    val kind = Kind.from(record.str("type"))
+    val last = record.str("category").takeIf { kind == Kind.article && it.isNotBlank() }
+        ?: instantOf(record.str("created_at"))?.let { TodoTime.headline(it, rememberNow(), ZoneId.systemDefault()) }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Icon(painterResource(kind.icon), null, Modifier.size(14.dp), tint = kind.tint(colors))
+        Text(listOfNotNull(kind.label, Capture.sourceLabel(record.str("source_type")), last).joinToString(" · "),
+            fontSize = 12.sp, color = colors.quiet)
+    }
+}
+
+/** 阅读、想法、笔记的底部操作区：一个主按钮，上面可放次要入口。 */
+@Composable
+private fun DetailBar(primary: Pair<String, () -> Unit>, extra: @Composable ColumnScope.() -> Unit = {}) {
+    Column(
+        Modifier.fillMaxWidth().background(ShiyePalette.paper).navigationBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        extra()
+        Button(primary.second, Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text(primary.first, fontSize = 15.sp) }
+    }
 }
 
 @Composable
@@ -545,8 +523,18 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
     val failure = record.str("extraction_state") == "failed"
     val ready = record.str("snapshot_id").isNotBlank() || record.objects("paragraphs").isNotEmpty()
     if (source.isNotBlank()) {
-        TextButton({ if (!openLink(context, source)) show("无法打开来源链接。") }, Modifier.heightIn(min = 48.dp)) {
-            Text(source)
+        val colors = ShiyePalette
+        val shape = RoundedCornerShape(14.dp)
+        Row(
+            Modifier.fillMaxWidth().clip(shape).border(1.dp, colors.rule, shape)
+                .clickable(role = Role.Button) { if (!openLink(context, source)) show("无法打开来源链接。") }
+                .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("打开原文 · " + runCatching { java.net.URI(source).host }.getOrNull().orEmpty().ifBlank { source },
+                Modifier.weight(1f), fontSize = 14.sp, color = colors.ink, maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet)
         }
     }
     when {
@@ -569,14 +557,8 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
     }
     val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
     if (summarized) {
-        val category = record.str("category")
         val verdict = record.str("verdict")
-        if (category.isNotBlank() || verdict.isNotBlank()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (category.isNotBlank()) ReadingChip(category, true)
-                if (verdict.isNotBlank()) ReadingChip(verdict, false)
-            }
-        }
+        if (verdict.isNotBlank()) ReadingChip(verdict)
         Section("内容提炼")
         Text(record.str("summary"), style = MaterialTheme.typography.bodyLarge)
     }
@@ -595,12 +577,10 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
     val marks = record.objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }
     if (summarized && marks.isNotEmpty()) {
         Section("内容判断")
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            marks.chunked(2).forEach { pair ->
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    pair.forEach { AssessmentCard(it, Modifier.weight(1f).fillMaxHeight()) }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
+        CardGroup {
+            marks.forEachIndexed { index, mark ->
+                if (index > 0) Line()
+                AssessmentRow(mark)
             }
         }
     }
@@ -617,7 +597,6 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
             sync(); show("已加入处理队列。")
         }
         Secondary("补充正文") { go("manual:$id") }
-        Secondary("继续追问") { go("conversation:$id") }
     }
 }
 
@@ -636,63 +615,39 @@ internal fun assessmentTone(dimension: String, level: String, higherIsBetter: Bo
 }
 
 @Composable
-private fun ReadingChip(text: String, strong: Boolean) {
+private fun ReadingChip(text: String) {
     val colors = ShiyePalette
-    Text(text, Modifier.clip(RoundedCornerShape(50)).background(if (strong) colors.pine else colors.moss)
-        .padding(horizontal = 10.dp, vertical = 4.dp),
-        color = if (strong) colors.onPine else colors.pine, fontSize = 12.sp,
-        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal)
+    Text(text, Modifier.clip(RoundedCornerShape(50)).background(colors.moss).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = colors.pine, fontSize = 12.sp)
 }
 
+/** 一行一个维度：名称在左，圆点和结论在右；点开看判断理由。 */
 @Composable
-private fun AssessmentCard(mark: JSONObject, modifier: Modifier) {
+private fun AssessmentRow(mark: JSONObject) {
     val colors = ShiyePalette
     val tone = assessmentTone(mark.str("dimension"), mark.str("level"),
         if (mark.has("higher_is_better") && !mark.isNull("higher_is_better")) mark.optBoolean("higher_is_better") else null)
-    val accent = when (tone) { 1 -> colors.pine; -1 -> colors.rust; else -> colors.ink }
-    val filled = when (mark.str("level")) { "low" -> 1; "medium" -> 2; "high" -> 3; else -> 0 }
-    Column(modifier.clip(RoundedCornerShape(12.dp)).background(if (tone == -1) colors.warm else colors.moss)
-        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(mark.str("label"), Modifier.weight(1f), color = colors.quiet, fontSize = 12.sp)
-            repeat(3) { i ->
-                Box(Modifier.padding(start = 3.dp).size(6.dp).clip(RoundedCornerShape(50))
-                    .background(if (i < filled) accent else colors.rule))
-            }
-        }
-        Text(mark.str("level_label"), color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (mark.str("reason").isNotBlank()) Text(mark.str("reason"), color = colors.quiet, fontSize = 12.sp, lineHeight = 18.sp)
+    val accent = when {
+        tone == 1 -> colors.green
+        tone == -1 -> colors.rust
+        mark.str("level") == "medium" -> colors.amber
+        else -> colors.quiet
     }
-}
-
-@Composable
-private fun SkillCardRow(
-    iconRes: Int,
-    iconBg: androidx.compose.ui.graphics.Color,
-    iconTint: androidx.compose.ui.graphics.Color,
-    title: String,
-    description: String,
-    action: () -> Unit
-) {
-    val colors = ShiyePalette
-    PressScale(Modifier.fillMaxWidth(), action = action) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(painterResource(iconRes), null, Modifier.size(18.dp), tint = iconTint)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
-                Text(description, fontSize = 12.sp, color = colors.quiet)
-            }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet.copy(alpha = 0.7f))
+    val reason = mark.str("reason")
+    var open by rememberSaveable(mark.str("dimension")) { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().animateContentSize(tween(ExpandMillis))
+            .then(if (reason.isBlank()) Modifier else Modifier.clickable(
+                role = Role.Button, onClickLabel = if (open) "收起理由" else "查看理由") { open = !open })
+            .heightIn(min = 44.dp).padding(vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(mark.str("label"), Modifier.weight(1f), color = colors.quiet, fontSize = 13.sp)
+            Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(accent))
+            Text(mark.str("level_label"), color = accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         }
+        if (open && reason.isNotBlank()) Text(reason, color = colors.quiet, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
@@ -1064,7 +1019,10 @@ private fun TaskMasthead(record: JSONObject, recordText: String, showBody: Boole
     val created = instantOf(record.str("created_at"))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(painterResource(Kind.task.icon), "待办", Modifier.size(14.dp), tint = colors.quiet)
+            if (record.done()) Box(contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.shiye_task_done), "已完成待办", Modifier.size(14.dp), tint = colors.quiet)
+                Icon(painterResource(R.drawable.shiye_task_check), null, Modifier.size(14.dp), tint = colors.paper)
+            } else Icon(painterResource(Kind.task.icon), "待办", Modifier.size(14.dp), tint = colors.quiet)
             Text(
                 Capture.sourceLabel(record.str("source_type")) +
                     created?.let { " · " + TodoTime.headline(it, rememberNow(), zone) }.orEmpty(),

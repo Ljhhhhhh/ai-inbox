@@ -147,6 +147,7 @@ object Protocol {
             put("assessments", analysis.optJSONArray("assessments") ?: JSONArray())
             put("proposed_at", proposal.str("remind_at"))
             put("proposed_timezone", proposal.str("timezone"))
+            put("proposed_note", proposal.str("explanation"))
             put("skill", value.optJSONObject("conversation")?.str("active_skill").orEmpty())
             put("reminder_state", when {
                 task.str("status") == "done" -> "completed"
@@ -351,6 +352,9 @@ class Network(private val context: Context) {
     }
 
     suspend fun get(path: String): JSONObject = withContext(Dispatchers.IO) { call("GET", path) }
+
+    /** 为另一台设备申请一次性配对码。 */
+    suspend fun newPairingCode(): JSONObject = withContext(Dispatchers.IO) { call("POST", "/pairing/codes", JSONObject()) }
 
     suspend fun fetchSnapshot(id: String, snapshotId: String): JSONObject = withContext(Dispatchers.IO) {
         val suffix = if (snapshotId.isBlank()) "" else "?snapshot_id=${encode(snapshotId)}"

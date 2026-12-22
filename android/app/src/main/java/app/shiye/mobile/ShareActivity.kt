@@ -1,5 +1,14 @@
 package app.shiye.mobile
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -307,7 +316,6 @@ private fun ShareSheet(
         Surface(
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
             color = ShiyePalette.paper,
-            tonalElevation = 4.dp,
             shadowElevation = 12.dp,
             modifier = Modifier
                 .fillMaxWidth()
@@ -394,56 +402,27 @@ private fun ShareSheet(
                     }
                 }
 
-                // Kind pills + Think toggle
+                // 类型胶囊
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     listOf(Kind.article, Kind.idea, Kind.task, Kind.note).forEach { item ->
                         val selected = kind == item
-                        Surface(
-                            color = if (selected) ShiyePalette.pine else ShiyePalette.paper,
-                            border = BorderStroke(1.dp, if (selected) ShiyePalette.pine else ShiyePalette.rule),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 36.dp)
-                                .clickable(enabled = !saving) { kind = item }
+                        val shape = RoundedCornerShape(19.dp)
+                        val tint = if (selected) ShiyePalette.pine else ShiyePalette.quiet
+                        Row(
+                            Modifier.heightIn(min = 38.dp).clip(shape)
+                                .background(if (selected) ShiyePalette.moss else ShiyePalette.paper)
+                                .border(1.dp, if (selected) ShiyePalette.pine else ShiyePalette.rule, shape)
+                                .selectable(selected, enabled = !saving, role = Role.RadioButton) { kind = item }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    item.label,
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                    ),
-                                    color = if (selected) ShiyePalette.onPine else ShiyePalette.quiet
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Surface(
-                        color = if (think) ShiyePalette.moss else ShiyePalette.paper,
-                        border = BorderStroke(1.dp, if (think) ShiyePalette.pine else ShiyePalette.rule),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .clickable(enabled = !saving) { think = !think }
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                if (think) "✓ 主动思考" else "仅保存",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = if (think) FontWeight.SemiBold else FontWeight.Normal
-                                ),
-                                color = if (think) ShiyePalette.pine else ShiyePalette.quiet
-                            )
+                            Icon(painterResource(item.icon), null, Modifier.size(14.dp), tint = tint)
+                            Text(item.label, style = MaterialTheme.typography.bodySmall, color = tint,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
                 }
@@ -464,24 +443,25 @@ private fun ShareSheet(
                     Text(error, color = ShiyePalette.rust, style = MaterialTheme.typography.bodySmall)
                 }
 
-                // Action buttons
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Modifier.fillMaxWidth().toggleable(think, enabled = !saving, role = Role.Switch) { think = it }
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { submit(openAfter = true) },
-                        enabled = !saving,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Text("保存并打开")
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("保存后思考", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ShiyePalette.ink)
+                        Text("给出价值判断和一个要验证的问题", fontSize = 12.sp, color = ShiyePalette.quiet)
                     }
+                    ShiyeSwitch(think)
+                }
+
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Button(
                         onClick = { submit(openAfter = false) },
                         enabled = !saving,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1.25f).heightIn(min = 48.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                     ) {
                         if (saving) {
                             CircularProgressIndicator(
@@ -491,6 +471,9 @@ private fun ShareSheet(
                             )
                         }
                         Text(if (saving) "正在保存…" else "保存到拾页")
+                    }
+                    TextButton({ submit(openAfter = true) }, enabled = !saving) {
+                        Text("保存并打开", color = ShiyePalette.quiet)
                     }
                 }
             }

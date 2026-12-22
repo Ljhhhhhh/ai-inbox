@@ -3,6 +3,9 @@ import SwiftUI
 
 struct MainView: View {
     @ObservedObject var store: Store
+    @ObservedObject var draft: CaptureDraft
+    @ObservedObject var voice: VoiceCapture
+    /// 打开或收起右栏书写页。
     let capture: () -> Void
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
     @State private var splitWidth: CGFloat = 352
@@ -132,7 +135,10 @@ struct MainView: View {
 
     @ViewBuilder
     private var rightPane: some View {
-        if store.route == .review {
+        if store.composing {
+            CaptureView(store: store, voice: voice, draft: draft, page: true,
+                        close: { store.endComposing() }, showInbox: {})
+        } else if store.route == .review {
             ReviewView(store: store)
         } else if let entry = store.current {
             DetailView(store: store, entry: entry).id(entry.id)
@@ -143,7 +149,7 @@ struct MainView: View {
                     title: store.route == .archive ? "归档为空" : "这里还没有记录",
                     detail: store.route == .archive
                         ? "归档后仍可以通过「索问」检索与继续对话。"
-                        : "用右下角「随手记」收下一条链接、语音或文字。"
+                        : "点搜索框旁的「随手记」，收下一条链接、语音或文字。"
                 )
             }
         }
@@ -162,41 +168,20 @@ struct MainView: View {
                 kindTabsRow
             }
 
-            ZStack(alignment: .bottomTrailing) {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(store.visibleEntries) { entry in
-                                row(entry).id(entry.id)
-                            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(store.visibleEntries) { entry in
+                            row(entry).id(entry.id)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.top, 8)
-                        .padding(.bottom, 68)
-                        .paperScrollbars()
                     }
-                    .onChange(of: store.selection) { _, selection in
-                        if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
-                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .paperScrollbars()
                 }
-
-                // 44pt subtle bottom paper mist so bottom row never clashes with floating button
-                LinearGradient(
-                    colors: [
-                        Palette.index.opacity(0),
-                        Palette.index.opacity(0.76),
-                        Palette.index.opacity(0.96)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 44)
-                .allowsHitTesting(false)
-
-                FloatingCapturePill(action: capture)
-                    .accessibilityIdentifier("quick-capture")
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 16)
+                .onChange(of: store.selection) { _, selection in
+                    if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -338,8 +323,18 @@ struct MainView: View {
 
     // Row 3: `索问` Paper Trigger Bar
     private var seekTriggerRow: some View {
-        SeekTriggerBar {
-            store.navigate(.search)
+        let compact = splitWidth < 330
+        return HStack(spacing: 8) {
+            SeekTriggerBar(compact: compact) {
+                store.navigate(.search)
+            }
+            CaptureEntryButton(
+                compact: compact,
+                active: store.composing,
+                hasDraft: !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !draft.attachments.isEmpty || voice.audioId != nil,
+                action: capture
+            )
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
@@ -419,15 +414,15 @@ struct MainView: View {
     }
 
     private func row(_ entry: Entry) -> some View {
-        let isSelected = store.route != .review && store.current?.id == entry.id
+        let isSelected = !store.composing && store.route != .review && store.current?.id == entry.id
+        let status = entry.statusLabel
         return VStack(spacing: 0) {
             Button { store.select(entry.id) } label: {
-                HStack(alignment: .top, spacing: 9) {
-                    Image(systemName: entry.source == .voice ? "mic" : entry.kind.icon)
-                        .font(.system(size: 13))
-                        .foregroundStyle(entry.kind == .task && entry.reminder?.status == .proposed ? Palette.orange : Palette.green)
-                        .frame(width: 16)
-                        .padding(.top, 2)
+                HStack(alignment: .top, spacing: 10) {
+                    KindGlyph(glyph: entry.source == .voice ? .voice : entry.glyph, color: Palette.kind(entry.kind))
+                        .frame(width: 28, height: 28)
+                        .accessibilityElement()
+                        .accessibilityLabel(entry.kind.label)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .top, spacing: 8) {
                             Text(entry.displayTitle)
@@ -450,11 +445,13 @@ struct MainView: View {
                         HStack(spacing: 5) {
                             Text(entry.source.label)
                                 .foregroundStyle(Palette.muted)
-                            Text("·")
-                                .foregroundStyle(Palette.muted.opacity(0.6))
-                            Text(entry.statusLabel)
-                                .fontWeight(statusColor(for: entry) == Palette.muted ? .regular : .medium)
-                                .foregroundStyle(statusColor(for: entry))
+                            if !status.isEmpty {
+                                Text("·")
+                                    .foregroundStyle(Palette.muted.opacity(0.6))
+                                Text(status)
+                                    .fontWeight(statusColor(for: entry) == Palette.muted ? .regular : .medium)
+                                    .foregroundStyle(statusColor(for: entry))
+                            }
                         }
                         .font(Palette.sans(11))
                     }
@@ -499,46 +496,62 @@ struct MainView: View {
     }
 }
 
-// MARK: - Compact Floating Capture Pill (88x34, bottom-right of left pane, no shortcut keycap)
+// MARK: - 随手记入口（与索问同一行）
 
-private struct FloatingCapturePill: View {
+private struct CaptureEntryButton: View {
+    /// 左栏较窄时只留加号。
+    let compact: Bool
+    let active: Bool
+    let hasDraft: Bool
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: "plus")
-                    .font(.system(size: 12.5, weight: .semibold))
-                Text("随手记")
-                    .font(Palette.sans(12.5).weight(.semibold))
+                    .font(.system(size: 12, weight: .semibold))
+                if !compact {
+                    Text("随手记")
+                        .font(Palette.sans(12.5).weight(.semibold))
+                        .fixedSize()
+                }
             }
-            .foregroundStyle(Palette.onGreen)
-            .padding(.horizontal, 13)
-            .frame(minWidth: 88, minHeight: 34, maxHeight: 34)
+            .foregroundStyle(active ? Palette.green : Palette.onGreen)
+            .frame(width: compact ? 34 : 92, height: 34)
             .background(
-                Capsule()
-                    .fill(hovered ? Palette.greenPressed : Palette.green)
-                    .shadow(color: Color.black.opacity(hovered ? 0.22 : 0.16), radius: hovered ? 12 : 8, y: hovered ? 5 : 3)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(active ? Palette.selected : hovered ? Palette.greenPressed : Palette.green)
             )
             .overlay(
-                Capsule()
-                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(active ? Palette.green : .clear, lineWidth: 1)
             )
-            .offset(y: hovered ? -1 : 0)
-            .animation(.easeOut(duration: 0.14), value: hovered)
-            .contentShape(Capsule())
+            .overlay(alignment: .topTrailing) {
+                if hasDraft && !active {
+                    Circle()
+                        .fill(Palette.orange)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(Palette.index, lineWidth: 1.5))
+                        .offset(x: 3, y: -3)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .pointer()
-        .help("随手记")
+        .help(active ? "收起随手记 (Esc)" : hasDraft ? "继续写草稿 (⌘N)" : "随手记 (⌘N)")
+        .accessibilityLabel(hasDraft && !active ? "随手记，有未发的草稿" : "随手记")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("quick-capture")
     }
 }
 
 // MARK: - Seek Trigger Bar (`索问`)
 
 private struct SeekTriggerBar: View {
+    let compact: Bool
     let action: () -> Void
     @State private var hovered = false
 
@@ -548,21 +561,23 @@ private struct SeekTriggerBar: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(hovered ? Palette.green : Palette.muted)
-                Text("索问 · 搜旧页或向资料库提问…")
+                Text(compact ? "索问 · 搜旧页…" : "索问 · 搜旧页或提问…")
                     .font(Palette.sans(12.5))
                     .foregroundStyle(hovered ? Palette.ink : Palette.muted)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text("⌘F")
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(Palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Palette.line, lineWidth: 1)
-                    )
+                if !compact {
+                    Text("⌘F")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Palette.muted)
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .background(Palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(Palette.line, lineWidth: 1)
+                        )
+                }
             }
             .padding(.leading, 11)
             .padding(.trailing, 8)

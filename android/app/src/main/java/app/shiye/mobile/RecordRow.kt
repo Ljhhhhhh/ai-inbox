@@ -1,21 +1,19 @@
 package app.shiye.mobile
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
+import java.time.Instant
 
 internal val Kind.icon get() = when (this) {
     Kind.task -> R.drawable.shiye_task
@@ -41,38 +39,34 @@ internal fun recordSync(item: JSONObject, operations: List<Pending>, conflict: B
     else -> RecordSync.Local
 }
 
+/** 行内只提示需要留意的同步状态；正常的待传由标题旁的小状态表达。 */
 @Composable
 internal fun SyncNotice(sync: RecordSync) {
     val colors = ShiyePalette
     val (label, color) = when (sync) {
-        RecordSync.Pending -> "· 待同步" to colors.amber
         RecordSync.Failed -> "· 同步失败" to colors.rust
         RecordSync.Conflict -> "· 冲突待处理" to colors.rust
         RecordSync.Local -> "· 仅本机" to colors.quiet
-        RecordSync.Synced -> return // 稳态已同步不刷屏
+        RecordSync.Pending, RecordSync.Synced -> return
     }
     Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Medium)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, action: () -> Unit) {
+internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, now: Instant = Instant.now(),
+                     action: () -> Unit) {
     val kind = Kind.from(item.str("type"))
     val colors = ShiyePalette
-    val tint = kind.tint(colors)
+    val done = item.done()
+    val title = item.str("title")
     PressScale(Modifier.fillMaxWidth(), action = action) {
         Row(
             Modifier.fillMaxWidth().padding(vertical = 11.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Icon(
-                painterResource(kind.icon), kind.label,
-                Modifier.size(36.dp)
-                    .background(tint.copy(alpha = .12f), RoundedCornerShape(10.dp))
-                    .padding(8.dp),
-                tint = tint
-            )
+            TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" })
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -80,10 +74,11 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                     verticalAlignment = Alignment.Top
                 ) {
                     Text(
-                        item.str("title"),
+                        title,
                         Modifier.weight(1f),
-                        color = colors.ink,
+                        color = if (done) colors.quiet else colors.ink,
                         style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (done) FontWeight.Normal else FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -105,7 +100,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         else -> ""
                     }
                 }
-                if (preview.isNotBlank() && preview.trim() != item.str("title").trim() && !preview.trim().startsWith(item.str("title").trim())) {
+                if (!done && preview.isNotBlank() && !repeats(title, preview)) {
                     Text(
                         preview,
                         maxLines = 1,
@@ -122,7 +117,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                     if (recent) {
                         Text("已存本机", fontSize = 12.sp, color = colors.green, fontWeight = FontWeight.Medium)
                         if (item.str("processing_mode") == "think") {
-                            Text("· 主动思考已开启", fontSize = 12.sp, color = colors.amber)
+                            Text("· 保存后思考", fontSize = 12.sp, color = colors.amber)
                         }
                     } else {
                         val source = item.str("source_type")
@@ -135,15 +130,21 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                             }
                         }
                         Text(sourceLabel, fontSize = 12.sp, color = colors.quiet)
-                        val state = recordState(item)
-                        if (state.isNotBlank() && state != "仅保存") {
-                            val stateColor = when {
-                                item.str("extraction_state") == "failed" -> colors.rust
-                                state in listOf("待确认", "已到期") -> colors.rust
-                                state in listOf("已取消", "无日期") -> colors.quiet
-                                else -> colors.pine
+                        if (kind == Kind.task) {
+                            val due = dueOf(item, now)
+                            val tint = if (due.warn) colors.orange else if (due.bell) colors.pine else colors.quiet
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text("·", fontSize = 12.sp, color = colors.quiet)
+                                if (due.bell) Icon(painterResource(R.drawable.shiye_bell), null, Modifier.size(12.dp), tint = tint)
+                                Text(due.text, fontSize = 12.sp, color = tint,
+                                    fontWeight = if (due.bell || due.warn) FontWeight.Medium else FontWeight.Normal)
                             }
-                            Text("· $state", fontSize = 12.sp, color = stateColor, fontWeight = FontWeight.Medium)
+                        } else {
+                            val state = recordState(item)
+                            if (state.isNotBlank() && state != "仅保存") {
+                                Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                                    color = if (item.str("extraction_state") == "failed") colors.rust else colors.pine)
+                            }
                         }
                     }
                     SyncNotice(sync)
@@ -151,19 +152,14 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
             }
         }
     }
-    Line()
 }
 
+/** 非待办记录在列表里的处理状态。 */
 fun recordState(item: JSONObject): String = when {
-    item.str("type") == "task" -> when (item.str("reminder_state")) {
-        "proposed" -> "待确认"
-        "completed" -> "已完成"
-        "cancelled" -> "已取消"
-        "scheduled" -> if ((epoch(item.str("remind_at")) ?: Long.MAX_VALUE) <= System.currentTimeMillis()) "已到期" else displayTime(item.str("remind_at"), item.str("timezone"))
-        else -> "无日期"
-    }
     item.str("extraction_state") == "failed" -> "提取失败"
     item.str("verdict").isNotBlank() -> item.str("verdict")
+    item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
+    item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "思考中…"
     item.str("type") == "idea" && item.str("processing_state") in listOf("", "idle") -> "仅保存"
     else -> ""
 }

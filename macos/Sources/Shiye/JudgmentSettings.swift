@@ -601,9 +601,9 @@ struct JudgmentSettingsSection: View {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     if !isFallback {
-                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(isEditing ? Palette.orange : Palette.green.opacity(0.45))
-                            .frame(width: 3, height: 12)
+                        Circle()
+                            .fill(isEditing ? Palette.orange : Palette.green.opacity(0.55))
+                            .frame(width: 6, height: 6)
                     }
                     Text(row.name.isEmpty ? "未命名分类" : row.name)
                         .font(Palette.sans(13).weight(.semibold))

@@ -244,7 +244,7 @@ struct ReminderCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 7) {
                 if card.done {
-                    Image(systemName: "checkmark.square").font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
                 } else {
                     Circle().fill(tone).frame(width: 7, height: 7)
                 }

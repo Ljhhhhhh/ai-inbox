@@ -110,8 +110,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.minSize = NSSize(width: 960, height: 560)
             window.backgroundColor = Palette.nsPaper
             window.delegate = self
-            let main = NSHostingController(rootView: MainView(store: store, capture: { [weak self] in
-                self?.toggleCapture()
+            let main = NSHostingController(rootView: MainView(store: store, draft: captureDraft, voice: voice, capture: { [weak self] in
+                self?.toggleComposer()
             }, saveShortcut: { [weak self] code, modifiers, enabled in
                 self?.applyShortcut(code, modifiers, enabled)
             }))
@@ -137,8 +137,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.updateSettings { $0.reviewOpenedAt = Date() }
     }
 
+    /// 快捷键、菜单与菜单栏图标：拾页在前台时用主窗口右栏，否则弹出浮窗。
     @objc func toggleCapture() {
         if panel?.isVisible == true { hideCapture(); return }
+        if NSApp.isActive, let window = mainWindow, window.isVisible, !window.isMiniaturized {
+            window.makeKeyAndOrderFront(nil)
+            toggleComposer()
+            return
+        }
+        showCapturePanel()
+    }
+
+    func toggleComposer() {
+        if store.composing && !store.showSeekOverlay && !store.showSettingsOverlay {
+            store.endComposing()
+        } else {
+            if panel?.isVisible == true { hideCapture() }
+            store.compose()
+        }
+    }
+
+    func showCapturePanel() {
         if panel == nil {
             let panel = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 220),
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -217,6 +236,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         bar.alphaValue = 0
         bar.ignoresMouseEvents = true
         hiddenTitlebar = bar
+    }
+
+    // 书写页里录音时关掉主窗口：视图仍在，需要在这里结束录音。
+    func windowWillClose(_ notification: Notification) {
+        if notification.object as? NSWindow === mainWindow, panel?.isVisible != true, voice.recording {
+            voice.finishRecording()
+        }
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -354,7 +380,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 if NSApp.isActive { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            statusItem?.button?.performClick(nil)
+            showCapturePanel()
             guard let panel else { NSApp.terminate(nil); return }
             for _ in 0..<15 {
                 if panel.isKeyWindow { break }
@@ -399,7 +425,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         if board == "12" {
             captureDraft.text = "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。"
-            toggleCapture()
+            showCapturePanel()
         }
         if let destination = environment["SHIYE_BOARD_OUTPUT"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self] in

@@ -47,6 +47,20 @@ enum Palette {
     static let syncBorder = Color(nsColor: dynamic((199, 218, 205), (42, 59, 53)))
     static let dotHalo = Color(nsColor: dynamic((212, 229, 217), (36, 59, 52)))
     static let line = Color(nsColor: dynamic((207, 218, 208), (42, 59, 53)))
+
+    /// 四类内容的识别色，与安卓端一致。
+    static func kind(_ kind: Kind) -> Color {
+        switch kind {
+        case .article: kindRead
+        case .idea: kindIdea
+        case .task: kindTask
+        case .note: kindNote
+        }
+    }
+    private static let kindRead = Color(nsColor: dynamic((36, 112, 90), (129, 205, 176)))
+    private static let kindIdea = Color(nsColor: dynamic((146, 84, 0), (244, 186, 98)))
+    private static let kindTask = Color(nsColor: dynamic((40, 96, 149), (145, 197, 252)))
+    private static let kindNote = Color(nsColor: dynamic((114, 81, 152), (198, 167, 239)))
     static let index = Color(nsColor: dynamic((255, 255, 251), (15, 21, 19)))
     static let settingsNav = Color(nsColor: dynamic((244, 244, 237), (14, 20, 18)))
     static let parchment = Color(nsColor: dynamic((243, 244, 235), (27, 40, 36)))

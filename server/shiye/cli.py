@@ -57,6 +57,12 @@ def main() -> None:
             if a.cmd == "pair-code":
                 c = auth.new_code(conn)
                 print(f"{c['code']}\n有效至 {c['expires_at']}\n{c['pairing_uri']}")
+                # 只在终端里画二维码；脚本读取输出时仍然只有上面三行。
+                if sys.stdout.isatty():
+                    import segno
+
+                    print("用手机上的拾页扫码连接：")
+                    segno.make(c["pairing_uri"], error="m").terminal(compact=True, border=2)
             elif a.cmd == "devices":
                 for d in conn.execute("SELECT * FROM devices ORDER BY paired_at"):
                     print(d["id"], d["platform"], d["name"], "已撤销" if d["revoked_at"] else "有效")

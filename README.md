@@ -81,7 +81,7 @@ inbox.example.com {
 
 ### 3. 安装客户端
 
-从 [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest) 下载，打开设置，填服务器地址和配对码。
+从 [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest) 下载，打开设置，填服务器地址和配对码。手机也可以直接扫码连接：扫 `pair-code` 打印的二维码，或在 Mac 端设置里点「添加手机」。扫码要求服务器地址是 HTTPS。
 
 | 平台 | 要求 | 说明 |
 |---|---|---|

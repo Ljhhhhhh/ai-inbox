@@ -4,6 +4,8 @@ import SwiftUI
 
 private struct DetailPopoverRow: View {
     let icon: String
+    /// 分类行用类型图形代替系统图标。
+    var glyph: Kind?
     let title: String
     var subtitle: String?
     var selected = false
@@ -15,15 +17,21 @@ private struct DetailPopoverRow: View {
     var body: some View {
         Button(action: action) {
             HStack(alignment: subtitle == nil ? .center : .top, spacing: 9) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(
-                        disabled ? Palette.muted.opacity(0.5)
-                            : destructive ? Palette.orange
-                            : selected ? Palette.green : Palette.muted
-                    )
-                    .frame(width: 16)
-                    .padding(.top, subtitle == nil ? 0 : 2)
+                Group {
+                    if let glyph {
+                        KindGlyph(glyph: glyph.glyph, color: Palette.kind(glyph), size: 15)
+                    } else {
+                        Image(systemName: icon)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(
+                                disabled ? Palette.muted.opacity(0.5)
+                                    : destructive ? Palette.orange
+                                    : selected ? Palette.green : Palette.muted
+                            )
+                    }
+                }
+                .frame(width: 16)
+                .padding(.top, subtitle == nil ? 0 : 2)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
@@ -198,7 +206,8 @@ private struct RecordActionsPopover: View {
                     .padding(.top, 2)
                 ForEach(Kind.allCases, id: \.self) { kind in
                     DetailPopoverRow(
-                        icon: kind.icon,
+                        icon: "",
+                        glyph: kind,
                         title: kind.label,
                         selected: kind == entry.kind,
                         disabled: kind == entry.kind
@@ -697,9 +706,7 @@ struct DetailView: View {
                             .font(Palette.sans(14).weight(.semibold))
                             .foregroundStyle(Palette.green)
                     } else {
-                        Image(systemName: entry.kind.icon)
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Palette.green)
+                        KindGlyph(glyph: entry.glyph, color: Palette.kind(entry.kind), size: 19)
                     }
                 }
                 .frame(width: 36, height: 36)
@@ -743,7 +750,7 @@ struct DetailView: View {
         } ?? false
         return HStack(spacing: 6) {
             if entry.kind == .task {
-                Image(systemName: entry.kind.icon)
+                KindGlyph(glyph: entry.glyph, color: Palette.kind(entry.kind), size: 14)
                 Text(entry.kind.label)
                 Text("·")
             }
@@ -1429,9 +1436,9 @@ private struct ReadingChip: View {
     var body: some View {
         if strong {
             HStack(spacing: 5) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous)
-                    .fill(Palette.green.opacity(0.75))
-                    .frame(width: 2.5, height: 10)
+                Circle()
+                    .fill(Palette.green)
+                    .frame(width: 5.5, height: 5.5)
                 Text(text)
                     .font(Palette.sans(11.5).weight(.medium))
                     .foregroundStyle(Palette.green)
