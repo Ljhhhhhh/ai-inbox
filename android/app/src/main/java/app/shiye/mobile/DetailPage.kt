@@ -624,7 +624,9 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
         }
         ready -> Panel {
             Section(if (coverage == "partial") "仅读到部分正文" else "正文已取得")
-            Meta(record.str("processing_error").ifBlank { "正在提炼要点与内容判断。" })
+            // 重试期间服务端仍带着上一次的错误，不能说成已经失败。
+            val working = record.str("processing_state") in listOf("queued", "running", "retrying")
+            Meta(record.str("processing_error").takeIf { it.isNotBlank() && !working } ?: "正在提炼要点与内容判断。")
         }
         else -> Panel {
             Section(if (network.paired) "链接已保留" else "已存本机")
