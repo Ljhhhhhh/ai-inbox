@@ -167,6 +167,8 @@ internal fun HomeComposer(
     canThink: Boolean,
     show: (String) -> Unit,
     modifier: Modifier = Modifier,
+    voiceAvailable: Boolean = false,
+    voiceCapture: VoiceCaptureController? = null,
     onAskLibrary: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -281,21 +283,38 @@ internal fun HomeComposer(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Row 1: 100% width multiline text input + lightweight clear button
+                val canHoldVoice = voiceAvailable && voiceCapture != null && !busy
+                val recordingVoice = voiceCapture?.recording == true
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp)
+                        .then(
+                            if (voiceCapture != null) Modifier.holdToRecord(
+                                enabled = canHoldVoice && draft.text.isEmpty(),
+                                controller = voiceCapture,
+                                holdDelayMs = INPUT_HOLD_DELAY_MS,
+                                onBeforeStart = {
+                                    drawerOpen = false
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                },
+                                onRecorded = { audioId, duration -> model.submitVoice(audioId, duration) }
+                            ) else Modifier
+                        ),
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BasicTextField(
                         value = field,
                         onValueChange = {
-                            if (!busy) {
+                            if (!busy && !recordingVoice) {
                                 field = it
                                 if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
                             }
                         },
-                        // 保存期间只读而不是禁用，否则会丢焦点、收起键盘。
-                        readOnly = busy,
+                        // 保存和录音期间只读而不是禁用，否则会丢焦点、收起键盘。
+                        readOnly = busy || recordingVoice,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(focusRequester)
@@ -319,13 +338,21 @@ internal fun HomeComposer(
                         decorationBox = { inner ->
                             Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
                                 if (draft.text.isEmpty()) {
+                                    val hint = when {
+                                        voiceAvailable && draft.think -> "记下想法，保存后思考，或长按说话…"
+                                        voiceAvailable -> "记下想法、粘贴链接，或长按说话…"
+                                        draft.think -> "记下想法或链接，保存后自动思考…"
+                                        else -> "记下想法或粘贴链接…"
+                                    }
                                     Text(
                                         when {
-                                            draft.think && offerThink -> "写下来，保存后自动思考…"
+                                            draft.think && offerThink ->
+                                                if (voiceAvailable) "写下来或长按说话，保存后思考…" else "写下来，保存后自动思考…"
                                             draft.chosen == Kind.article -> "粘贴一个链接…"
                                             draft.chosen == Kind.idea -> "写下想法，一句话就够…"
                                             draft.chosen == Kind.task -> "要做什么？例如明天下午三点交清单"
                                             draft.chosen == Kind.note -> "写一条笔记…"
+                                            voiceAvailable -> "记下想法、粘贴链接，或长按说话…"
                                             else -> "记下想法或粘贴链接…"
                                         },
                                         color = palette.quiet.copy(alpha = 0.72f),
@@ -444,11 +471,24 @@ internal fun HomeComposer(
                         }
                     }
 
-                    CircularSendButton(
-                        enabled = draft.canSubmit && !busy,
-                        busy = busy,
-                        onClick = model::submit
-                    )
+                    if (voiceAvailable && !busy && !draft.canSubmit && voiceCapture != null) {
+                        VoiceHoldButton(
+                            enabled = !busy,
+                            controller = voiceCapture,
+                            onBeforeStart = {
+                                drawerOpen = false
+                                focusManager.clearFocus()
+                                keyboard?.hide()
+                            },
+                            onRecorded = { audioId, duration -> model.submitVoice(audioId, duration) }
+                        )
+                    } else {
+                        CircularSendButton(
+                            enabled = draft.canSubmit && !busy,
+                            busy = busy,
+                            onClick = model::submit
+                        )
+                    }
                 }
 
                 // Streamlined Plus Drawer expanded INSIDE the same 24dp floating card

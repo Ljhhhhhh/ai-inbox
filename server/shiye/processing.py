@@ -60,6 +60,41 @@ VISION_PROMPT = """你正在帮用户整理收件箱中的图片，以便后续�
 不要猜测图中看不清的内容；如果图中没有文字，ocr_text 输出空字符串。"""
 
 
+def _advance_message_reply(conn, item_id, message_id, last_err: dict | None = None) -> None:
+    """当消息的全部附件都已完成上传与提取后，推进或失败对应的排队回复。"""
+    still_pending = conn.execute(
+        "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
+        (message_id,),
+    ).fetchone()
+    if still_pending:
+        return
+    reply = conn.execute(
+        "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
+        (message_id,),
+    ).fetchone()
+    if not reply:
+        return
+    msg = conn.execute("SELECT text FROM messages WHERE id = %s", (message_id,)).fetchone()
+    atts = conn.execute("SELECT kind, extract_state, extract_error FROM attachments WHERE message_id = %s",
+                        (message_id,)).fetchall()
+    has_text = bool(msg and (msg["text"] or "").strip())
+    has_usable_att = any(a["kind"] != "audio" or a["extract_state"] == "succeeded" for a in atts)
+    if not has_text and not has_usable_att:
+        err = last_err or next((a["extract_error"] for a in atts if a["extract_error"]), None) or {
+            "code": "transcription_failed", "message": "语音转写未完成，无法生成回复。", "retryable": True,
+        }
+        conn.execute("UPDATE messages SET status = 'failed', error = %s, updated_at = now() WHERE id = %s",
+                     (J(err), reply["id"]))
+        touch(conn, "message", reply["id"])
+        return
+    if not conn.execute(
+        "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
+        (reply["id"],),
+    ).fetchone():
+        from .jobs import enqueue
+        enqueue(conn, "reply", item_id=item_id, entity_id=reply["id"])
+
+
 def run_extract_attachment(job: dict, cancelled) -> None:
     with tx() as conn:
         it = _item(conn, job)
@@ -97,6 +132,17 @@ def run_extract_attachment(job: dict, cancelled) -> None:
             text = clean("\n\n".join(parts)).strip()[:40_000] or None
             state = "succeeded" if text else "not_applicable"
             err = None
+    elif a["kind"] == "audio":
+        stt_ok, stt_why = transcribe.status()
+        if not stt_ok:
+            state = "unavailable"
+            text = None
+            err = {"code": "transcription_unavailable", "message": stt_why or "服务器未配置语音转写。", "retryable": False}
+        else:
+            r = transcribe.transcribe(path, cancelled, job_id=job["id"])
+            text = clean(r["text"]).strip()[:40_000] or None
+            state = "succeeded" if text else "failed"
+            err = None if text else {"code": "no_speech", "message": "没有识别到语音内容。可以回听或手动输入。", "retryable": False}
     else:
         state, text, err = "not_applicable", None, None
 
@@ -106,22 +152,12 @@ def run_extract_attachment(job: dict, cancelled) -> None:
         conn.execute("UPDATE attachments SET extract_state = %s, extracted_text = %s, extract_error = %s WHERE id = %s",
                      (state, text, J(err) if err else None, a["id"]))
         if a["message_id"] is not None:
+            if a["kind"] == "audio" and state == "succeeded" and text:
+                msg_row = conn.execute("SELECT role, text FROM messages WHERE id = %s", (a["message_id"],)).fetchone()
+                if msg_row and msg_row["role"] == "user" and not (msg_row["text"] or "").strip():
+                    conn.execute("UPDATE messages SET text = %s, updated_at = now() WHERE id = %s", (text, a["message_id"]))
             touch(conn, "message", a["message_id"])
-            still_pending = conn.execute(
-                "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
-                (a["message_id"],),
-            ).fetchone()
-            if not still_pending:
-                reply = conn.execute(
-                    "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
-                    (a["message_id"],),
-                ).fetchone()
-                if reply and not conn.execute(
-                    "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
-                    (reply["id"],),
-                ).fetchone():
-                    from .jobs import enqueue
-                    enqueue(conn, "reply", item_id=it["id"], entity_id=reply["id"])
+            _advance_message_reply(conn, it["id"], a["message_id"], err)
         elif it["capture_mode"] == "think":
             still_pending = conn.execute(
                 "SELECT 1 FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind IN ('image','file') "
@@ -139,7 +175,7 @@ def run_extract_attachment(job: dict, cancelled) -> None:
 def run_transcribe(job: dict, cancelled) -> None:
     with tx() as conn:
         _item(conn, job)
-        a = conn.execute("SELECT * FROM attachments WHERE item_id = %s AND kind = 'audio' AND state = 'ready' "
+        a = conn.execute("SELECT * FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind = 'audio' AND state = 'ready' "
                          "ORDER BY created_at LIMIT 1", (job["item_id"],)).fetchone()
     if not a:
         raise JobError("audio_missing", "录音尚未上传完成。")
@@ -630,13 +666,19 @@ def run_reply(job: dict, cancelled) -> None:
             "要点：\n" + "\n".join(f"- {p}" for p in a.get("key_points", [])), marks and "内容判断：\n" + marks,
             f"局限：{a['limitations']}"])), nonce))
     if atts:
+        msg_texts = {str(m["id"]): (m["text"] or "").strip() for m in history}
         att_lines = []
         for a in atts:
+            if a["kind"] == "audio" and a["message_id"] is not None:
+                ext = (a.get("extracted_text") or "").strip()
+                if ext and ext == msg_texts.get(str(a["message_id"]), ""):
+                    continue
             label = f"- [{a['kind']}] {a['filename']} ({a['mime_type']})"
             if a.get("extracted_text"):
                 label += "\n" + a["extracted_text"][:8000]
             att_lines.append(label)
-        parts.append(llm.wrap("附件内容", "\n\n".join(att_lines)[:24000], nonce))
+        if att_lines:
+            parts.append(llm.wrap("附件内容", "\n\n".join(att_lines)[:24000], nonce))
     vision_images: list[tuple[str, bytes]] = []
     if llm.vision_status()[0]:
         ask_id = str(ask["id"]) if ask else None
@@ -1029,21 +1071,7 @@ def record_failure(conn, job: dict, err: dict, retry_at: str | None) -> None:
         if a:
             if a["message_id"] is not None:
                 touch(conn, "message", a["message_id"])
-                still_pending = conn.execute(
-                    "SELECT 1 FROM attachments WHERE message_id = %s AND (state <> 'ready' OR extract_state = 'pending')",
-                    (a["message_id"],),
-                ).fetchone()
-                if not still_pending:
-                    reply = conn.execute(
-                        "SELECT id FROM messages WHERE reply_to = %s AND role = 'assistant' AND status = 'queued'",
-                        (a["message_id"],),
-                    ).fetchone()
-                    if reply and not conn.execute(
-                        "SELECT 1 FROM jobs WHERE kind = 'reply' AND entity_id = %s AND state IN ('queued','running')",
-                        (reply["id"],),
-                    ).fetchone():
-                        from .jobs import enqueue
-                        enqueue(conn, "reply", item_id=a["item_id"], entity_id=reply["id"])
+                _advance_message_reply(conn, a["item_id"], a["message_id"], err)
             else:
                 it = conn.execute("SELECT id, capture_mode FROM items WHERE id = %s AND deleted_at IS NULL", (a["item_id"],)).fetchone()
                 if it and it["capture_mode"] == "think":

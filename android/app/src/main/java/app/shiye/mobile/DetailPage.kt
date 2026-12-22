@@ -63,7 +63,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
     var menuOpen by remember(id) { mutableStateOf(false) }
     var draftTitle by rememberSaveable(id) { mutableStateOf(record.str("title")) }
     var draftType by rememberSaveable(id) { mutableStateOf(kind.name) }
-    val transcript = record.str("transcript").ifBlank { record.str("local_transcript") }
+    val transcript = record.str("transcript")
     val recordText = if (record.has("body_text")) record.str("body_text") else record.str("original_text")
     var draftBody by rememberSaveable(id) { mutableStateOf(recordText) }
     var draftNote by rememberSaveable(id) { mutableStateOf(record.str("note")) }
@@ -212,8 +212,9 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
             AttachmentsGallery(itemAttachments, store, network, show)
         }
         if (audio.isNotBlank()) {
+            val durationLabel = record.optLong("voice_duration").takeIf { it > 0L }?.let { " · ${formatVoiceDuration(it)}" }.orEmpty()
             Actions {
-                Secondary(if (playing) "停止回听" else "回听录音", !loadingAudio) {
+                Secondary(if (playing) "停止回听" else "回听录音$durationLabel", !loadingAudio) {
                     if (playing) { voice.closePlayback(); playing = false }
                     else scope.launch {
                         loadingAudio = true
@@ -234,10 +235,16 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 }
             }
             if (record.str("transcript_error").isNotBlank()) Meta(record.str("transcript_error"), true)
-            else if (transcript.isBlank()) Meta(if (network.paired) "核对录音后可补充文字。上传后，服务器可转写。" else "已存本机。可以先补充文字，连接后可转写。")
+            else if (transcript.isBlank()) Meta(
+                when {
+                    !network.paired -> "已存本机。可以先补充文字，连接后可转写。"
+                    record.str("transcript_state") in listOf("queued", "running") -> "正在云端转写，完成后会自动填入文字…"
+                    else -> "上传完成后由云端自动转写，也可以手动补充文字。"
+                }
+            )
             else {
                 Panel {
-                    Section(if (record.str("transcript").isNotBlank()) "转写结果" else "本机转写")
+                    Section("转写结果")
                     Text(transcript)
                     if (record.str("body_text") != transcript && record.str("body_text").isNotBlank()) {
                         Meta("记录文字和机器转写分别保留。")

@@ -106,6 +106,10 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         imgs > 0 && files > 0 -> "图片 ×$imgs · 文件 ×$files"
                         imgs > 0 -> if (imgs == 1) "图片附件" else "图片 ×$imgs"
                         files > 0 -> if (files == 1) atts.first { it.str("kind") == "file" }.str("filename") else "文件 ×$files"
+                        item.str("audio_id").isNotBlank() -> {
+                            val dur = item.optLong("voice_duration")
+                            if (dur > 0L) "语音 · ${formatVoiceDuration(dur)}" else "语音录音"
+                        }
                         else -> ""
                     }
                 }
@@ -150,7 +154,8 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                             }
                         } else {
                             val state = recordState(item, paired)
-                            if (item.str("extraction_state") == "failed") RowWarning(state, colors.rust)
+                            val failed = item.str("extraction_state") == "failed" || item.str("transcript_state") == "failed"
+                            if (failed && state.isNotBlank()) RowWarning(state, colors.rust)
                             else if (state.isNotBlank() && state != "仅保存") {
                                 Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
                                     color = if (state.startsWith("连接后")) colors.quiet else colors.pine)
@@ -167,6 +172,10 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
 /** 非待办记录在列表里的处理状态。未连接服务器时只说连接后可以做什么。 */
 fun recordState(item: JSONObject, paired: Boolean = true): String = when {
     item.str("extraction_state") == "failed" -> "提取失败"
+    item.str("transcript_state") == "failed" -> "转写失败"
+    !paired && item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() -> "连接后可转写"
+    item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() &&
+        item.str("transcript_state") in listOf("", "queued", "running", "pending") -> "转写中…"
     item.str("verdict").isNotBlank() -> item.str("verdict")
     item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
     !paired && item.str("type") == "article" && item.str("snapshot_id").isBlank() -> "连接后可提炼"

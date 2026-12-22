@@ -13,14 +13,6 @@ class PageMotionTest {
         assertEquals("detail:123", pageLayer("detail:123"))
     }
 
-    @Test fun captureClosesOnBackAndSave() {
-        for (route in listOf("capture", "voice")) {
-            assertEquals(PageMotion.OpenCapture, pageMotion("inbox", route, false))
-            assertEquals(PageMotion.CloseCapture, pageMotion(route, "inbox", true))
-            assertEquals(PageMotion.CloseCapture, pageMotion(route, "detail:123", false))
-        }
-    }
-
     @Test fun nestedRouteUsesStackDirection() {
         assertEquals(PageMotion.Forward, pageMotion("detail:a", "snapshot:a/b|c", false))
         assertEquals(PageMotion.Back, pageMotion("snapshot:a/b|c", "detail:a", true))

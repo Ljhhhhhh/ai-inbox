@@ -30,24 +30,17 @@ class VoiceBlankBodyValidationTest {
         assertTrue("Stage synthetic audio at ${fixture.absolutePath}", fixture.isFile && fixture.length() > 0)
         val expectedTranscript = arguments.getString("expected_transcript") ?: "夜班交接，请核对负责人和复查时间。"
 
-        // 1. Cleared voice draft enqueues [create, PATCH body_text:""] atomically in durable outbox.
+        // 1. Cleared voice enqueues [create, PATCH body_text:""] atomically in durable outbox.
         val clearedAudio = uuid()
         fixture.copyTo(store.audio(clearedAudio), overwrite = true)
-        val clearedDraft = CaptureDraft().completed(clearedAudio, 3000L)
-            .recognized(clearedAudio, LocalTranscript.Text("误识别文字"))
-            .editText("")
-        assertTrue(clearedDraft.shouldKeepBlank)
         val clearedRecord = Capture.record("", "", clearedAudio, false, null)
-        val (clearedId, _) = store.submitCaptureDraft(clearedRecord, keepBlankBody = clearedDraft.shouldKeepBlank)
+        val (clearedId, _) = store.capture(clearedRecord, keepBlankBody = true)
 
-        // 2. Uncleared / failed / unedited voice draft enqueues ONLY [create], no PATCH.
+        // 2. Plain voice enqueues ONLY [create], no PATCH.
         val plainAudio = uuid()
         fixture.copyTo(store.audio(plainAudio), overwrite = true)
-        val plainDraft = CaptureDraft().completed(plainAudio, 3000L)
-            .recognized(plainAudio, LocalTranscript.Failed)
-        assertFalse(plainDraft.shouldKeepBlank)
         val plainRecord = Capture.record("", "", plainAudio, false, null)
-        val (plainId, _) = store.submitCaptureDraft(plainRecord, keepBlankBody = plainDraft.shouldKeepBlank)
+        val (plainId, _) = store.capture(plainRecord, keepBlankBody = false)
 
         val clearedOps = store.pending().filter { it.target == clearedId }
         val plainOps = store.pending().filter { it.target == plainId }
@@ -92,7 +85,7 @@ class VoiceBlankBodyValidationTest {
         val audioId = uuid()
         fixture.copyTo(store.audio(audioId), overwrite = true)
         val record = Capture.record("", "", audioId, false, null)
-        val (id, _) = store.submitCaptureDraft(record, keepBlankBody = true)
+        val (id, _) = store.capture(record, keepBlankBody = true)
         val ops = store.pending().filter { it.target == id }
         assertEquals(listOf("create", "record"), ops.map { it.kind })
         store.set("qa_blank_item_id", id)

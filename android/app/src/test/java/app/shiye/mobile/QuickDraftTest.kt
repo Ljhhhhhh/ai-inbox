@@ -36,7 +36,6 @@ class QuickDraftTest {
         assertEquals("article", record.str("type"))
         // 明确把类型发给服务器，同步后不会被改判。
         assertEquals("article", Protocol.create(record, null).str("type"))
-        assertEquals("article", CaptureDraft(text = draft.text).kind.name)
     }
 
     @Test fun defaultPlainTextIsAlwaysIdeaEvenWhenItSoundsLikeATask() {
@@ -46,7 +45,6 @@ class QuickDraftTest {
             val record = draft.record()
             assertEquals("idea", record.str("type"))
             assertEquals("idea", Protocol.create(record, null).str("type"))
-            assertEquals(Kind.idea, CaptureDraft(text = text).kind)
         }
     }
 
@@ -55,8 +53,6 @@ class QuickDraftTest {
         assertEquals(Kind.idea, draft.kind)
         assertEquals("idea", draft.record().str("type"))
         assertEquals(Kind.idea, QuickDraft.decode(draft.encode()).chosen)
-        val capture = CaptureDraft(text = "https://example.org", chosen = Kind.idea)
-        assertEquals(Kind.idea, CaptureDraft.decode(org.json.JSONObject(capture.encode())).kind)
     }
 
     @Test fun oldDraftsStillDecode() {
@@ -67,7 +63,6 @@ class QuickDraftTest {
         assertEquals(Kind.idea, old("idea", "提醒我取快递").kind)
         assertEquals(Kind.note, old("note", "https://example.org").chosen)
         assertTrue(old("task", "取快递").think)
-        assertNull(CaptureDraft.decode(json("text" to "https://example.org")).chosen)
     }
 
     @Test fun oneTapOnTheTypeLabelGoesBackToIdea() {

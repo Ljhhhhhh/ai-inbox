@@ -68,27 +68,17 @@ internal const val FeedbackMillis = 160
 internal const val ExpandMillis = 220
 internal const val FoldMillis = 200
 
-internal enum class PageMotion { OpenCapture, CloseCapture, Forward, Back }
+internal enum class PageMotion { Forward, Back }
 
-internal fun pageMotion(from: String, to: String, back: Boolean): PageMotion = when {
-    to == "capture" || to == "voice" -> PageMotion.OpenCapture
-    from == "capture" || from == "voice" -> PageMotion.CloseCapture
-    back -> PageMotion.Back
-    else -> PageMotion.Forward
-}
+internal fun pageMotion(from: String, to: String, back: Boolean): PageMotion =
+    if (back) PageMotion.Back else PageMotion.Forward
 
 internal fun pageTransition(motion: PageMotion): ContentTransform {
     val enter = fadeIn(tween(170, delayMillis = 65, easing = LinearOutSlowInEasing))
     val exit = fadeOut(tween(95, easing = FastOutLinearInEasing))
-    val (incoming, outgoing) = when (motion) {
-        PageMotion.OpenCapture -> (enter + slideInVertically(tween(280, easing = LinearOutSlowInEasing)) { it / 9 }) to exit
-        PageMotion.CloseCapture -> enter to (fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 10 })
-        PageMotion.Forward, PageMotion.Back -> {
-            val sign = if (motion == PageMotion.Forward) 1 else -1
-            (enter + slideInHorizontally(tween(260, easing = LinearOutSlowInEasing)) { sign * it / 8 }) to
-                (exit + slideOutHorizontally(tween(160)) { -sign * it / 14 })
-        }
-    }
+    val sign = if (motion == PageMotion.Forward) 1 else -1
+    val incoming = enter + slideInHorizontally(tween(260, easing = LinearOutSlowInEasing)) { sign * it / 8 }
+    val outgoing = exit + slideOutHorizontally(tween(160)) { -sign * it / 14 }
     return ContentTransform(incoming, outgoing, sizeTransform = null)
 }
 

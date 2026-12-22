@@ -206,7 +206,7 @@ class ColdBootAndSequentialEditValidationTest {
         val audioId = uuid()
         audioFixture().copyTo(store.audio(audioId), overwrite = true)
         val record = Capture.record("", "", audioId, false, null)
-        val (id, _) = store.submitCaptureDraft(record, keepBlankBody = false)
+        val (id, _) = store.capture(record, keepBlankBody = false)
         assertTrue(network.sync(manual = true))
         awaitTranscribed(network, id)
         assertTrue(network.sync(manual = true))

@@ -113,7 +113,7 @@ def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
                  "VALUES (%s,%s,%s,'user',%s,%s,'succeeded',%s)",
                  (b.id, item_id, _next_seq(conn, item_id), sid, clean(b.text), sel))
     for a in b.attachments:
-        ext_state = "pending" if a.kind in ("image", "file") else "not_applicable"
+        ext_state = "pending" if a.kind in ("image", "file", "audio") else "not_applicable"
         conn.execute("INSERT INTO attachments (id, item_id, message_id, kind, filename, mime_type, byte_size, sha256, duration_ms, extract_state) "
                      "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                      (a.id, item_id, b.id, a.kind, clean(a.filename), a.mime_type, a.byte_size, a.sha256.lower(),
@@ -169,7 +169,21 @@ def retry(conn, message_id) -> tuple[int, dict]:
     if conn.execute("SELECT 1 FROM messages WHERE item_id = %s AND seq > %s", (r["item_id"], r["seq"])).fetchone():
         raise invalid_state("对话已经继续，请直接发送新消息。")
     conn.execute("UPDATE messages SET status = 'queued', error = NULL, updated_at = now() WHERE id = %s", (message_id,))
-    enqueue(conn, "reply", item_id=r["item_id"], entity_id=message_id)
+    requeued_audio = False
+    if r["reply_to"] is not None:
+        failed_audios = conn.execute(
+            "SELECT id FROM attachments WHERE message_id = %s AND kind = 'audio' AND state = 'ready' "
+            "AND extract_state IN ('failed', 'unavailable')",
+            (r["reply_to"],),
+        ).fetchall()
+        for a in failed_audios:
+            conn.execute("UPDATE attachments SET extract_state = 'pending', extract_error = NULL WHERE id = %s", (a["id"],))
+            enqueue(conn, "extract_attachment", item_id=r["item_id"], entity_id=a["id"])
+            requeued_audio = True
+        if requeued_audio:
+            touch(conn, "message", r["reply_to"])
+    if not requeued_audio:
+        enqueue(conn, "reply", item_id=r["item_id"], entity_id=message_id)
     touch(conn, "message", message_id)
     return 202, message_json(conn, message_id)
 

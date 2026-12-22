@@ -347,7 +347,7 @@ class Store private constructor(private val context: Context) :
         val merged = remote.copy()
         if (local != null) {
             for (field in listOf("review_after", "local_audio_id", "messages", "snapshot_id_cached", "paragraphs",
-                "memory_draft", "memory_target", "memory_preview_id", "voice_duration", "local_transcript", "local_plan",
+                "memory_draft", "memory_target", "memory_preview_id", "voice_duration", "local_plan",
                 "local_original_text", "input_warning", "local_capture_notes")) {
                 if (local.has(field) && !merged.has(field)) merged.put(field, local.opt(field))
             }
@@ -576,18 +576,20 @@ class Store private constructor(private val context: Context) :
         entries.forEach { (key, value) -> db.meta(key, value) }
     }
 
-    // Only the former text-only editor moves to the home screen. Never consume a voice draft.
     @Synchronized
     internal fun quickDraft(): QuickDraft {
         val saved = get("quick_draft")
         if (saved.isNotBlank()) return QuickDraft.decode(saved)
-        val legacy = captureDraft()
-        if (legacy.hasVoice || legacy.text.isEmpty()) return QuickDraft()
-        val draft = QuickDraft(text = legacy.text, chosen = legacy.chosen)
+        // 旧收录页的草稿存在 capture_draft，更早的版本存在 capture_text。带录音的草稿不动。
+        val old = get("capture_draft").takeIf(String::isNotBlank)?.let(::JSONObject)
+        val legacyText = old?.str("text") ?: get("capture_text")
+        val hasVoice = get("capture_audio").isNotBlank() ||
+            old != null && (old.str("audio") + old.str("recording")).isNotBlank()
+        if (legacyText.isEmpty() || hasVoice) return QuickDraft()
+        val draft = QuickDraft(text = legacyText)
         update { db ->
             db.meta("quick_draft", draft.encode())
-            db.meta("capture_draft", CaptureDraft().encode())
-            db.delete("metadata", "key=?", arrayOf("capture_text"))
+            db.delete("metadata", "key IN (?,?)", arrayOf("capture_draft", "capture_text"))
         }
         return draft
     }
@@ -604,27 +606,6 @@ class Store private constructor(private val context: Context) :
         update { db ->
             result = capture(draft.record(canThink))
             db.meta("quick_draft", QuickDraft().encode())
-        }
-        return result
-    }
-
-    internal fun captureDraft(): CaptureDraft {
-        val saved = get("capture_draft")
-        if (saved.isNotBlank()) return CaptureDraft.decode(JSONObject(saved))
-        val text = get("capture_text")
-        return CaptureDraft(text = text, audio = get("capture_audio"),
-            duration = get("capture_duration").toLongOrNull() ?: 0L, edited = text.isNotEmpty(), recognition = "pending")
-    }
-
-    internal fun saveCaptureDraft(draft: CaptureDraft) = set("capture_draft", draft.encode())
-
-    @Synchronized
-    internal fun submitCaptureDraft(record: JSONObject, keepBlankBody: Boolean = false): Pair<String, Boolean> {
-        lateinit var result: Pair<String, Boolean>
-        update { db ->
-            result = capture(record, keepBlankBody)
-            db.meta("capture_draft", CaptureDraft().encode())
-            db.delete("metadata", "key IN (?,?,?)", arrayOf("capture_text", "capture_audio", "capture_duration"))
         }
         return result
     }
