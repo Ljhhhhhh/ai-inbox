@@ -833,8 +833,8 @@ struct DetailView: View {
         let marks = reading.assessments ?? []
         if reading.category != nil || !reading.judgment.isEmpty || !marks.isEmpty {
             TagFlow(spacing: 8) {
-                if let category = reading.category { ReadingChip(text: category, strong: true) }
-                if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment, strong: false).frame(minHeight: 22) }
+                if let category = reading.category { CategoryChip(text: category) }
+                if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment).frame(minHeight: 22) }
                 ForEach(Array(reading.highlights(3).enumerated()), id: \.offset) { _, mark in HighlightTag(mark: mark) }
                 if !marks.isEmpty {
                     Button { marksJump += 1 } label: {
@@ -1563,38 +1563,32 @@ struct DetailView: View {
     }
 }
 
-/// 静态元信息印记（浅底小圆角 R5 / 轻点文本），严格区别于实心松墨主按钮。
-private struct ReadingChip: View {
+/// 分类只是归档信息，样式要和带圆点的判断亮点分得开。
+private struct CategoryChip: View {
     let text: String
-    let strong: Bool
 
     var body: some View {
-        if strong {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(Palette.green)
-                    .frame(width: 5.5, height: 5.5)
-                Text(text)
-                    .font(Palette.sans(11.5).weight(.medium))
-                    .foregroundStyle(Palette.green)
-            }
-            .padding(.leading, 6)
-            .padding(.trailing, 8)
+        Text(text)
+            .font(Palette.sans(11.5))
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 8)
             .frame(height: 22)
-            .background(Palette.tagFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Palette.tagBorder, lineWidth: 1)
-            )
-        } else {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(Palette.green.opacity(0.65))
-                    .frame(width: 5.5, height: 5.5)
-                Text(text)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-            }
+            .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
+/// 总评：轻点文本，不带底色。
+private struct ReadingChip: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(Palette.green.opacity(0.65))
+                .frame(width: 5.5, height: 5.5)
+            Text(text)
+                .font(Palette.sans(12))
+                .foregroundStyle(Palette.muted)
         }
     }
 }

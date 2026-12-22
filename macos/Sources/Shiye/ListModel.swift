@@ -4,7 +4,7 @@ import Foundation
 
 /// 「待办」标签下的分组，顺序即显示顺序。
 enum TodoGroup: String, CaseIterable {
-    case overdue = "已到期", proposed = "待确认", today = "今天", later = "以后", undated = "无日期"
+    case overdue = "已到期", proposed = "待确认", today = "今天", tomorrow = "明天", later = "以后", undated = "无日期"
     case done = "已完成", cancelled = "已取消"
 
     var collapsible: Bool { self == .done || self == .cancelled }
@@ -17,7 +17,10 @@ enum TodoGroup: String, CaseIterable {
         case .scheduled:
             guard let reminder = entry.reminder, let date = reminder.date else { return .undated }
             if date <= now { return .overdue }
-            return TodoTime.calendar(reminder.timezone).isDate(date, inSameDayAs: now) ? .today : .later
+            let calendar = TodoTime.calendar(reminder.timezone)
+            if calendar.isDate(date, inSameDayAs: now) { return .today }
+            if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) { return .tomorrow }
+            return .later
         default: return .undated
         }
     }
@@ -63,7 +66,7 @@ struct ListSection: Identifiable, Equatable {
         let groups = Dictionary(grouping: entries.filter { $0.kind == .task }) { TodoGroup.of($0, now: now) }
         return TodoGroup.allCases.compactMap { group in
             guard let rows = groups[group] else { return nil }
-            let timed = [.overdue, .proposed, .today, .later].contains(group)
+            let timed = [.overdue, .proposed, .today, .tomorrow, .later].contains(group)
             let shown = group.collapsible && !expanded.contains(group) ? [] : timed ? byTime(rows) : rows
             return ListSection(id: "todo-" + group.rawValue, title: group.rawValue, style: .todo(group),
                                entries: shown, total: rows.count)
@@ -91,6 +94,33 @@ struct ListSection: Identifiable, Equatable {
            calendar.isDate(date, inSameDayAs: yesterday) { return "昨天" }
         let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
         return TodoTime.format(date, sameYear ? "M 月 d 日" : "yyyy 年 M 月 d 日", calendar)
+    }
+}
+
+/// 列表从上到下的每一项。
+enum ListRow: Identifiable, Equatable {
+    case header(ListSection)
+    case entry(Entry, showsTime: Bool)
+    case more(Int)
+
+    var id: String {
+        switch self {
+        case .header(let section): section.id
+        case .entry(let entry, _): entry.id.uuidString
+        case .more: "more"
+        }
+    }
+
+    /// 待办分组里的行不显示收录钟点：它和提醒时间挨着容易看错。
+    static func make(_ sections: [ListSection]) -> [ListRow] {
+        sections.flatMap { section -> [ListRow] in
+            var rows: [ListRow] = [.header(section)]
+            rows += section.entries.map { .entry($0, showsTime: section.style == .day) }
+            if section.style == .attention, section.total > section.entries.count {
+                rows.append(.more(section.total - section.entries.count))
+            }
+            return rows
+        }
     }
 }
 
@@ -141,19 +171,28 @@ struct RowMeta: Equatable {
         let time = shortTime(date, now: now, calendar: calendar)
         switch group {
         case .overdue:
-            return Part(text: "\(TodoTime.relative(date, now: now, calendar: calendar)) · \(time)", tone: .orange)
+            // 昨天到期的固定写「已过 1 天」，即使还不满 24 小时
+            let elapsed = isYesterday(date, now: now, calendar: calendar) ? "已过 1 天"
+                : TodoTime.relative(date, now: now, calendar: calendar)
+            return Part(text: "\(elapsed) · \(time)", tone: .orange)
         case .proposed: return Part(text: "按 \(time) 提醒？", tone: .orange)
         default: return Part(text: "\(time) 提醒")
         }
     }
 
-    /// 今天 23:00、明天 09:00、25 日 09:00、1 月 3 日 09:00。与 Android 一致。
+    private static func isYesterday(_ date: Date, now: Date, calendar: Calendar) -> Bool {
+        calendar.date(byAdding: .day, value: -1, to: now).map { calendar.isDate(date, inSameDayAs: $0) } ?? false
+    }
+
+    /// 今天 23:00、明天 09:00、昨天 15:00、25 日 09:00、1 月 3 日 09:00。
     static func shortTime(_ date: Date, now: Date, calendar: Calendar) -> String {
         let pattern: String
         if calendar.isDate(date, inSameDayAs: now) {
             pattern = "'今天' HH:mm"
         } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
             pattern = "'明天' HH:mm"
+        } else if isYesterday(date, now: now, calendar: calendar) {
+            pattern = "'昨天' HH:mm"
         } else if calendar.component(.year, from: date) != calendar.component(.year, from: now) {
             pattern = "yyyy 年 M 月 d 日 HH:mm"
         } else if calendar.component(.month, from: date) != calendar.component(.month, from: now) {

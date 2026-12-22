@@ -55,6 +55,7 @@ struct EntryRow: View {
     @ObservedObject var store: Store
     let entry: Entry
     let isSelected: Bool
+    let showsTime: Bool
     let delete: () -> Void
 
     private var syncFailed: Bool { store.library.failedIntents.contains { $0.entryId == entry.id } }
@@ -120,10 +121,12 @@ struct EntryRow: View {
                             .padding(.top, 4)
                             .accessibilityLabel("有书签")
                     }
-                    Text(entry.createdAt.formatted(.dateTime.hour().minute()))
-                        .font(Palette.sans(11))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.top, 2)
+                    if showsTime {
+                        Text(entry.createdAt.formatted(.dateTime.hour().minute()))
+                            .font(Palette.sans(11))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.top, 2)
+                    }
                 }
                 if let preview = entry.listPreview {
                     Text(preview)

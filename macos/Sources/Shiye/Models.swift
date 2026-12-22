@@ -497,6 +497,8 @@ struct Settings: Codable, Equatable {
     var isPrimary: Bool?
     var lastReportedPermission: String?
     var lastSync: Date?
+    /// 是否已为补齐 `read` 从头拉取过一次。
+    var readBackfilled: Bool?
     var hotKeyCode: UInt32 = 49
     var hotKeyModifiers: UInt32 = 2048
     var hotKeyEnabled = true
