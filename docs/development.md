@@ -71,7 +71,7 @@ cd android
 
 ## 持续集成
 
-每个 PR 和推送到 `main` 的提交都会运行 [CI](../.github/workflows/ci.yml)：服务端 `ruff` 与 `pytest`、macOS `swift test`、Android 单元测试与调试包构建。CI 不需要任何密钥。
+推送到 `main` 的提交和其他人发起的 PR 会运行 [CI](../.github/workflows/ci.yml)（仓库所有者发起的 PR 跳过，可直接合并）：服务端 `ruff` 与 `pytest`、macOS `swift test`、Android 单元测试与调试包构建。CI 不需要任何密钥。
 
 ## 开发约定
 

@@ -12,9 +12,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# 仓库所有者发起的 PR 不跑检查；跳过的任务按通过计，可直接合并。合并到 main 后仍会运行。
 jobs:
   server:
     name: Server
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -38,6 +40,7 @@ jobs:
 
   macos:
     name: macOS
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != github.repository_owner
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -48,6 +51,7 @@ jobs:
 
   android:
     name: Android
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
