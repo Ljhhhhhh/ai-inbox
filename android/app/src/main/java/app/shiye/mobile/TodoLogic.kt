@@ -33,18 +33,21 @@ internal object TodoTime {
         return "$day ${format(at, zone, "HH:mm")}"
     }
 
-    /** 按钮和列表里的短写法：今天 15:00、明天 09:00、25 日 09:00、1 月 3 日 09:00。 */
+    /** 同月的其他日期只显示日，不重复月份。 */
     fun short(at: Instant, now: Instant, zone: ZoneId): String {
         val then = at.atZone(zone).toLocalDate()
         val today = now.atZone(zone).toLocalDate()
-        val pattern = when {
-            dayDistance(at, now, zone) == 0L -> "今天 HH:mm"
-            dayDistance(at, now, zone) == 1L -> "明天 HH:mm"
-            then.year != today.year -> "yyyy 年 M 月 d 日 HH:mm"
-            then.month != today.month -> "M 月 d 日 HH:mm"
-            else -> "d 日 HH:mm"
+        val pattern = when (dayDistance(at, now, zone)) {
+            -1L -> "'昨天' HH:mm"
+            0L -> "'今天' HH:mm"
+            1L -> "'明天' HH:mm"
+            else -> when {
+                then.year != today.year -> "yyyy 年 M 月 d 日 HH:mm"
+                then.month != today.month -> "M 月 d 日 HH:mm"
+                else -> "d 日 HH:mm"
+            }
         }
-        return format(at, zone, pattern.replace("今天", "'今天'").replace("明天", "'明天'"))
+        return format(at, zone, pattern)
     }
 
     fun zoneName(zone: ZoneId): String =
@@ -65,6 +68,7 @@ internal object TodoTime {
         }
         val minutes = -millis / 60_000
         return when {
+            dayDistance(at, now, zone) == -1L -> "已过 1 天"
             minutes < 1 -> "刚刚到期"
             minutes < 60 -> "已过 $minutes 分钟"
             minutes < 24 * 60 -> "已过 ${minutes / 60} 小时"

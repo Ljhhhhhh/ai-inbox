@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
@@ -173,8 +174,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                                 null, Modifier.size(18.dp), tint = colors.ink) }) {
                             if (store.setItemFlag(id, ItemFlag.Bookmark, !bookmarked)) sync()
                         }
-                        if (record.hasReadingAnalysis() && ItemFlag.Read.supported(record) &&
-                            !record.optBoolean("archived")) {
+                        if (record.canMarkReading()) {
                             item("标为未读",
                                 { Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(colors.pine)) }) {
                                 suppressMarkRead()
@@ -182,7 +182,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                             }
                         }
                         item("精选到知识库",
-                            { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            { Icon(Icons.Outlined.Star, null, Modifier.size(18.dp), tint = colors.ink) }) {
                             go("memory:$id")
                         }
                         item(if (record.optBoolean("archived")) "恢复到收件箱" else "归档",
@@ -397,7 +397,8 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         }
         val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
-            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync) { summaryVisible = it }
+            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync,
+                retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
             Kind.task -> {
                 val now = rememberNow()
                 val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
@@ -567,15 +568,29 @@ private fun DetailBar(primary: Pair<String, () -> Unit>, extra: @Composable Colu
     }
 }
 
+internal fun readingRetryStage(record: JSONObject, legacyAnalysis: Boolean = false): String? {
+    val hasSnapshot = record.str("snapshot_id").isNotBlank()
+    val stopped = record.str("processing_state") in listOf("failed", "cancelled") ||
+        record.str("extraction_state") == "failed"
+    return when {
+        hasSnapshot && (stopped || legacyAnalysis) -> "analyze"
+        record.str("source_url").isNotBlank() &&
+            (stopped || (!hasSnapshot && record.objects("paragraphs").isEmpty())) -> "extract"
+        else -> null
+    }
+}
+
 @Composable
 private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: BringIntoViewRequester,
                         show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit,
-                        summaryVisibility: (Boolean) -> Unit) {
+                        retryQueued: Boolean, summaryVisibility: (Boolean) -> Unit) {
     val context = LocalContext.current
     val id = record.str("id")
     val source = record.str("source_url")
     val coverage = record.str("coverage")
-    val failure = record.str("extraction_state") == "failed"
+    val extractionFailed = record.str("extraction_state") == "failed"
+    val failed = extractionFailed || record.str("processing_state") == "failed"
+    val cancelled = record.str("processing_state") == "cancelled"
     val ready = record.str("snapshot_id").isNotBlank() || record.objects("paragraphs").isNotEmpty()
     if (source.isNotBlank()) {
         val colors = ShiyePalette
@@ -593,10 +608,16 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
         }
     }
     when {
-        failure -> Panel(true) {
-            WarningText("只收到了链接", style = MaterialTheme.typography.titleMedium)
-            Text(record.str("extraction_error").ifBlank { "暂时读不到正文。链接已保留。" })
-            Meta("正文补全后才能生成阅读建议。")
+        failed -> Panel(true) {
+            val hasSnapshot = record.str("snapshot_id").isNotBlank()
+            WarningText(if (extractionFailed && !hasSnapshot) "正文提取失败" else "提炼失败",
+                style = MaterialTheme.typography.titleMedium)
+            val error = if (extractionFailed && !hasSnapshot) record.str("extraction_error") else record.str("processing_error")
+            Text(error.ifBlank { if (hasSnapshot) "暂时无法生成内容提炼。" else "暂时读不到正文。" })
+        }
+        cancelled -> Panel {
+            Section("提炼已取消")
+            Meta(record.str("processing_error").ifBlank { "可以重新提炼。" })
         }
         record.str("summary").isNotBlank() && coverage != "none" -> {
             if (coverage == "partial") Meta("仅读到部分正文，以下基于已取得的片段。", true)
@@ -612,7 +633,7 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
             })
         }
     }
-    val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
+    val summarized = record.str("summary").isNotBlank() && coverage != "none" && !extractionFailed
     if (summarized) {
         val verdict = record.str("verdict")
         if (verdict.isNotBlank()) ReadingChip(verdict)
@@ -644,17 +665,18 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
             }
         }
     }
-    if (summarized && points.isEmpty() && marks.isEmpty()) {
+    val legacyAnalysis = summarized && points.isEmpty() && marks.isEmpty()
+    if (legacyAnalysis) {
         Meta("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
     }
     Actions {
-        if (network.paired && source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
-            network.queue("POST", "/items/$id/reprocess", json("stage" to "extract"), id, "processing")
-            sync(); show("已加入处理队列。")
-        }
-        if (summarized && points.isEmpty() && marks.isEmpty()) Secondary("重新提炼") {
-            network.queue("POST", "/items/$id/reprocess", json("stage" to "analyze"), id, "processing")
-            sync(); show("已加入处理队列。")
+        val retryStage = readingRetryStage(record, legacyAnalysis)
+        if (network.paired && retryStage != null) {
+            val label = if (failed || cancelled || retryStage == "analyze") "重新提炼" else "重试提取"
+            Secondary(label, enabled = !retryQueued) {
+                network.queue("POST", "/items/$id/reprocess", json("stage" to retryStage), id, "processing")
+                sync(); show("已加入处理队列。")
+            }
         }
         Secondary("补充正文") { go("manual:$id") }
     }

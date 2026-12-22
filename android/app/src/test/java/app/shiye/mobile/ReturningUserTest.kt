@@ -98,4 +98,31 @@ class ReturningUserTest {
         assertEquals("聊过", item.discussionLabel(emptyList()))
         assertEquals("", json().discussionLabel(emptyList()))
     }
+
+    @Test
+    fun rowActionsReflectBookmarkReadAndArchiveAvailability() {
+        val item = json("type" to "article", "summary" to "正文提炼", "read" to false)
+        assertEquals(listOf(RecordRowAction.AddBookmark, RecordRowAction.MarkRead, RecordRowAction.Archive), item.rowActions())
+        val saved = item.copy().put("bookmarked", true).put("read", true)
+        assertEquals(listOf(RecordRowAction.RemoveBookmark, RecordRowAction.MarkUnread, RecordRowAction.Archive), saved.rowActions())
+        assertEquals(listOf(RecordRowAction.RemoveBookmark, RecordRowAction.Restore),
+            saved.copy().put("archived", true).rowActions())
+        val basicActions = listOf(RecordRowAction.AddBookmark, RecordRowAction.Archive)
+        assertEquals(basicActions, item.copy().apply { remove("read") }.rowActions())
+        assertEquals(basicActions, item.copy().put("processing_state", "failed").rowActions())
+        assertEquals(basicActions, item.copy().put("type", "task").rowActions())
+    }
+
+    @Test
+    fun readingRetryUsesAnalysisOnlyWhenServerHasBodySnapshot() {
+        val failed = json("type" to "article", "source_url" to "https://example.org", "processing_state" to "failed")
+        assertEquals("extract", readingRetryStage(failed))
+        assertEquals("analyze", readingRetryStage(failed.copy().put("snapshot_id", "body")))
+        assertEquals("analyze", readingRetryStage(failed.copy().put("snapshot_id", "body").put("source_url", "")))
+        assertEquals("analyze", readingRetryStage(failed.copy().put("snapshot_id", "body").put("processing_state", "cancelled")))
+        assertNull(readingRetryStage(failed.copy().put("source_url", "")))
+        val completed = failed.copy().put("snapshot_id", "body").put("processing_state", "idle")
+        assertNull(readingRetryStage(completed))
+        assertEquals("analyze", readingRetryStage(completed, legacyAnalysis = true))
+    }
 }

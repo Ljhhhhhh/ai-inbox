@@ -50,13 +50,13 @@ private fun ReviewHeading(kind: String) {
 }
 
 @Composable
-private fun ReviewCard(warm: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+private fun ReviewCard(warm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = ShiyePalette
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
-            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(if (compact) 12.dp else 18.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
+            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content
     )
 }
@@ -64,7 +64,8 @@ private fun ReviewCard(warm: Boolean = false, compact: Boolean = false, content:
 @Composable
 private fun CardTitle(text: String, open: () -> Unit) = Text(
     text, Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "打开记录", onClick = open),
-    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp, color = ShiyePalette.ink
+    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = ShiyePalette.ink,
+    maxLines = 2, overflow = TextOverflow.Ellipsis
 )
 
 @Composable
@@ -72,8 +73,14 @@ private fun CardButtons(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 @Composable
-private fun RowScope.CardButton(label: String, action: () -> Unit) =
-    OutlinedButton(action, Modifier.weight(1f).heightIn(min = 44.dp), border = BorderStroke(1.dp, ShiyePalette.rule)) { Text(label) }
+private fun RowScope.CardButton(label: String, primary: Boolean = false, action: () -> Unit) {
+    val colors = ShiyePalette
+    val modifier = Modifier.weight(1f)
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+    if (primary) Button(action, modifier, contentPadding = padding,
+        colors = ButtonDefaults.buttonColors(containerColor = colors.pine, contentColor = colors.onPine)) { Text(label) }
+    else OutlinedButton(action, modifier, contentPadding = padding, border = BorderStroke(1.dp, colors.rule)) { Text(label) }
+}
 
 /** 当天在回顾里做过什么，清空后用来收尾。 */
 private fun tallyKey(): String = "review_tally:" + LocalDate.now()
@@ -204,16 +211,20 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
         ReviewCard {
             ReviewHeading(kind)
             CardTitle(title, open)
-            val note = record?.str("proposed_note").orEmpty().ifBlank { reason }
-            if (note.isNotBlank()) Meta(note)
             val suggested = record?.takeIf { it.str("reminder_state") == "proposed" }
                 ?.let { instantOf(it.str("proposed_at")) }?.takeIf { it.isAfter(now) }
-            if (record != null && suggested != null) Button(
-                { confirm(record, record.str("proposed_at")) }, Modifier.fillMaxWidth().heightIn(min = 46.dp)
-            ) { Text("就按 ${TodoTime.short(suggested, now, recordZone(record))}") }
+            val note = if (record != null && suggested != null) dueOf(record, now).text
+                else record?.str("proposed_note").orEmpty().ifBlank { reason }
+            if (note.isNotBlank()) Text(note, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (suggested != null) colors.orangeText else colors.quiet)
             CardButtons {
-                if (record != null) CardButton(if (suggested != null) "换个时间" else "补时间") { timing = record.str("id") }
-                CardButton("明天再看", later)
+                if (record != null) {
+                    if (suggested != null) CardButton("确认时间", primary = true) { confirm(record, record.str("proposed_at")) }
+                    CardButton(if (suggested != null) "换个时间" else "补时间", primary = suggested == null) {
+                        timing = record.str("id")
+                    }
+                }
+                CardButton("明天再看", action = later)
             }
         }
     }
@@ -223,15 +234,15 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
                 .padding(top = 14.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Meta(displayTime(now(), pattern = "M 月 d 日 EEEE") + if (count > 0) " · $count 项" else "")
             due.forEach { item ->
-                ReviewCard(warm = true, compact = true) {
+                ReviewCard(warm = true) {
                     CardTitle(item.str("title")) { go("detail:${item.str("id")}") }
                     Text(dueOf(item, now).text, fontSize = 12.sp, color = colors.orangeText)
                     CardButtons {
-                        CardButton("完成") { complete(item) }
+                        CardButton("完成", primary = true) { complete(item) }
                         CardButton("一小时后") { snooze(item) }
                     }
                 }

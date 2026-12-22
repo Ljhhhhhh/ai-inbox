@@ -41,9 +41,9 @@ import kotlin.math.roundToInt
 
 /** 类型图标的淡彩底块。待办未完成是空心圆，完成后才是带勾的实心圆。 */
 @Composable
-internal fun TypeTile(kind: Kind, done: Boolean = false, spoken: Boolean = false) {
+internal fun TypeTile(kind: Kind, done: Boolean = false, spoken: Boolean = false, attention: Boolean = false) {
     val colors = ShiyePalette
-    val tint = kind.tint(colors)
+    val tint = if (attention) colors.orangeText else kind.tint(colors)
     Box(
         Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (done) .07f else .12f)),
         contentAlignment = Alignment.Center

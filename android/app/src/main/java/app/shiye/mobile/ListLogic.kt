@@ -47,7 +47,22 @@ internal fun JSONObject.hasReadingAnalysis(): Boolean =
         str("extraction_state") != "failed" && str("processing_state") !in listOf("queued", "running", "retrying", "failed")
 
 internal fun JSONObject.unread(): Boolean =
-    hasReadingAnalysis() && !optBoolean("archived") && str("deleted_at").isBlank() && opt("read") == false
+    canMarkReading() && opt("read") == false
+
+internal fun JSONObject.canMarkReading(): Boolean =
+    hasReadingAnalysis() && !optBoolean("archived") && str("deleted_at").isBlank() && ItemFlag.Read.supported(this)
+
+internal enum class RecordRowAction(val label: String) {
+    AddBookmark("加书签"), RemoveBookmark("取消书签"),
+    MarkRead("标为已读"), MarkUnread("标为未读"),
+    Archive("归档"), Restore("移回收件箱")
+}
+
+internal fun JSONObject.rowActions(): List<RecordRowAction> = buildList {
+    add(if (optBoolean("bookmarked")) RecordRowAction.RemoveBookmark else RecordRowAction.AddBookmark)
+    if (canMarkReading()) add(if (unread()) RecordRowAction.MarkRead else RecordRowAction.MarkUnread)
+    add(if (optBoolean("archived")) RecordRowAction.Restore else RecordRowAction.Archive)
+}
 
 internal fun JSONObject.assessmentMarks(): List<JSONObject> =
     objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }

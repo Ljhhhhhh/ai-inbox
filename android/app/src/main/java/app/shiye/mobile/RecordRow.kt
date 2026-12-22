@@ -3,7 +3,9 @@ package app.shiye.mobile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -11,6 +13,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,47 +73,51 @@ private fun RowWarning(label: String, color: Color) = Row(verticalAlignment = Al
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, now: Instant = Instant.now(),
-                     paired: Boolean = true, discussion: String = "", bookmark: (() -> Unit)? = null,
+                     paired: Boolean = true, discussion: String = "", attention: Boolean = false,
+                     onRowAction: ((RecordRowAction) -> Unit)? = null,
                      action: () -> Unit) {
     val kind = Kind.from(item.str("type"))
     val colors = ShiyePalette
     val done = item.done()
     val title = item.str("title")
     val unread = item.unread()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        PressScale(Modifier.weight(1f).then(if (unread) Modifier.semantics { stateDescription = "未读" } else Modifier),
-            action = action) {
+    RecordRowMenu(item, onRowAction) { more ->
+        PressScale(Modifier.fillMaxWidth().then(if (unread) Modifier.semantics { stateDescription = "未读" } else Modifier),
+            action = action, more = more) {
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 11.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" })
+                TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" },
+                    attention = attention)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        if (unread) Box(Modifier.padding(top = 8.dp).size(7.dp).clip(CircleShape).background(colors.pine))
-                        Text(
-                            title,
-                            Modifier.weight(1f),
-                            color = if (done) colors.quiet else colors.ink,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = when {
-                                unread -> FontWeight.SemiBold
-                                done || kind == Kind.article -> FontWeight.Normal
-                                else -> FontWeight.Medium
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            displayTime(item.captureTime(), pattern = "HH:mm"),
-                            fontSize = 11.sp,
-                            color = colors.quiet
-                        )
+                        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (unread) Box(Modifier.padding(top = 8.dp).size(7.dp).clip(CircleShape).background(colors.pine))
+                            Text(
+                                title,
+                                Modifier.weight(1f),
+                                color = if (done) colors.quiet else colors.ink,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = when {
+                                    unread -> FontWeight.SemiBold
+                                    done || kind == Kind.article -> FontWeight.Normal
+                                    else -> FontWeight.Medium
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (!attention) Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            BookmarkMark(item)
+                            Text(displayTime(item.captureTime(), pattern = "HH:mm"), fontSize = 11.sp, color = colors.quiet)
+                        }
                     }
                     val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
                     val preview = rawPreview.ifBlank {
@@ -139,7 +149,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (recent) {
+                        if (recent && !attention) {
                             Text("已存本机", fontSize = 12.sp, color = colors.green, fontWeight = FontWeight.Medium)
                             if (item.str("processing_mode") == "think") {
                                 Text("· 保存后思考", fontSize = 12.sp, color = colors.amber)
@@ -152,6 +162,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                         if (due.bell) Icon(painterResource(R.drawable.shiye_bell), null, Modifier.size(12.dp), tint = tint)
                                         Text(due.text, fontSize = 12.sp, color = tint)
+                                        if (attention) BookmarkMark(item)
                                     }
                                 }
                                 Kind.article -> {
@@ -180,17 +191,36 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                 }
             }
         }
-        if (bookmark != null) BookmarkButton(item.optBoolean("bookmarked"), bookmark)
     }
 }
 
 @Composable
-internal fun BookmarkButton(bookmarked: Boolean, toggle: () -> Unit) {
+internal fun BookmarkMark(item: JSONObject) {
+    if (item.optBoolean("bookmarked")) {
+        Icon(painterResource(R.drawable.shiye_bookmark_filled), "已加书签", Modifier.size(12.dp), tint = ShiyePalette.pine)
+    }
+}
+
+@Composable
+internal fun RecordRowMenu(item: JSONObject, action: ((RecordRowAction) -> Unit)?,
+                           content: @Composable ((() -> Unit)?) -> Unit) {
+    var expanded by remember(item.str("id")) { mutableStateOf(false) }
     val colors = ShiyePalette
-    IconButton(toggle) {
-        Icon(painterResource(if (bookmarked) R.drawable.shiye_bookmark_filled else R.drawable.shiye_bookmark),
-            if (bookmarked) "取消书签" else "加书签", Modifier.size(16.dp),
-            tint = if (bookmarked) colors.pine else colors.quiet)
+    Box(Modifier.fillMaxWidth()) {
+        content(action?.let { { expanded = true } })
+        if (action != null) DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = colors.elevated,
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            item.rowActions().forEach { choice ->
+                DropdownMenuItem(text = { Text(choice.label, color = colors.ink) }, onClick = {
+                    expanded = false
+                    action(choice)
+                })
+            }
+        }
     }
 }
 
