@@ -40,7 +40,7 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
     var duration by remember { mutableLongStateOf(draft.duration) }
     var state by remember { mutableStateOf(if (draft.audio.isBlank()) "idle" else "ready") }
     var thinking by rememberSaveable { mutableStateOf(false) }
-    var chosen by rememberSaveable { mutableStateOf(Kind.idea.name) }
+    val canThink = remember { Network(context).everPaired }
     var recordingPage by rememberSaveable { mutableStateOf(openVoice || draft.hasVoice) }
     var playing by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -148,7 +148,7 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
                 }
                 // Keep the controls still when the first sample arrives or recording restarts.
                 val waveActive by animateColorAsState(
-                    if (state == "recording") ShiyePalette.orange else ShiyePalette.pine,
+                    if (state == "recording") ShiyePalette.green else ShiyePalette.pine,
                     tween(FeedbackMillis), label = "wave-tail"
                 )
                 val waveBase = ShiyePalette.pine
@@ -222,8 +222,9 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
             if (recordingPage) "核对文字" else "记下一件事", lines = 5)
         if (!recordingPage) Secondary("改用语音") { recordingPage = true }
         Line()
-        Section("这次怎么处理？")
-        listOf(false to ("仅保存" to "等我想聊的时候再说。"), true to ("主动思考" to "给出价值假设和一个验证问题。"))
+        // 从未连接服务器时不提供思考；阅读会自动提炼，也不需要选。
+        if (canThink && draft.kind != Kind.article) Section("这次怎么处理？")
+        if (canThink && draft.kind != Kind.article) listOf(false to ("仅保存" to "等我想聊的时候再说。"), true to ("主动思考" to "给出价值假设和一个验证问题。"))
             .forEach { (key, labels) ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).selectable(key == thinking, role = Role.RadioButton) {
                     thinking = key
@@ -232,11 +233,12 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
                     Column(Modifier.padding(start = 12.dp)) { Section(labels.first); Meta(labels.second) }
                 }
             }
-        Meta("只对本次生效，下次仍默认仅保存。")
+        if (canThink && draft.kind != Kind.article) Meta("只对本次生效，下次仍默认仅保存。")
         Section("类型")
         Actions {
-            Kind.entries.map { it.name to it.label }.forEach { (key, label) ->
-                FilterChip(selected = key == chosen, onClick = { chosen = key }, label = { Text(label) })
+            Kind.entries.forEach { option ->
+                FilterChip(selected = option == draft.kind, onClick = { if (!busy) persist(draft.copy(chosen = option)) },
+                    label = { Text(option.label) })
             }
         }
         if (recordingPage && (draft.hasVoice || input.isNotBlank())) {
@@ -249,14 +251,13 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
             scope.launch {
                 runCatching {
                     val submitText = if (keepBlank) "" else input
-                    val record = Capture.record(submitText, "", audio, thinking, Kind.from(chosen))
+                    val record = Capture.record(submitText, "", audio, thinking && canThink, draft.chosen ?: Capture.defaultKind(submitText))
                         .put("voice_duration", duration).put("local_transcript", draft.suggestion)
                     withContext(Dispatchers.IO) { store.submitCaptureDraft(record, keepBlank) }
                 }.onSuccess { (id, duplicate) ->
                     draft = CaptureDraft()
                     duration = 0L
                     thinking = false
-                    chosen = Kind.idea.name
                     state = "idle"
                     show(when {
                         containsNullCharacter(recordedInput) -> "已保留本机原文。内容含 U+0000，需修正同步稿后上传。"
@@ -285,7 +286,6 @@ fun CapturePage(store: Store, voice: Voice, openVoice: Boolean, active: Boolean,
                 playing = false
                 samples = emptyList()
                 thinking = false
-                chosen = ""
                 discarding = false
             }) { Text("丢弃草稿") }
         }

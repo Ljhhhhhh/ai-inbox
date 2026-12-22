@@ -7,6 +7,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,22 +40,30 @@ internal fun recordSync(item: JSONObject, operations: List<Pending>, conflict: B
     else -> RecordSync.Local
 }
 
-/** 行内只提示需要留意的同步状态；正常的待传由标题旁的小状态表达。 */
+/** 行内只提示需要留意的同步状态；正常的待传由标题旁的小状态表达。[warm] 表示画在暖色底上。 */
 @Composable
-internal fun SyncNotice(sync: RecordSync) {
+internal fun SyncNotice(sync: RecordSync, warm: Boolean = false) {
     val colors = ShiyePalette
-    val (label, color) = when (sync) {
-        RecordSync.Failed -> "· 同步失败" to colors.rust
-        RecordSync.Conflict -> "· 冲突待处理" to colors.rust
-        RecordSync.Local -> "· 仅本机" to colors.quiet
-        RecordSync.Pending, RecordSync.Synced -> return
+    when (sync) {
+        RecordSync.Failed -> RowWarning("同步失败", colors.rust)
+        // 冲突是在等用户决定，不是失败。
+        RecordSync.Conflict -> RowWarning("冲突待处理", if (warm) colors.rust else colors.orangeText)
+        RecordSync.Local -> Text("· 仅本机", fontSize = 12.sp, color = colors.quiet, fontWeight = FontWeight.Medium)
+        RecordSync.Pending, RecordSync.Synced -> Unit
     }
+}
+
+@Composable
+private fun RowWarning(label: String, color: Color) = Row(verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    Icon(painterResource(R.drawable.shiye_alert), null, Modifier.size(13.dp), tint = color)
     Text(label, fontSize = 12.sp, color = color, fontWeight = FontWeight.Medium)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, now: Instant = Instant.now(),
+                     paired: Boolean = true,
                      action: () -> Unit) {
     val kind = Kind.from(item.str("type"))
     val colors = ShiyePalette
@@ -132,7 +141,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         Text(sourceLabel, fontSize = 12.sp, color = colors.quiet)
                         if (kind == Kind.task) {
                             val due = dueOf(item, now)
-                            val tint = if (due.warn) colors.orange else if (due.bell) colors.pine else colors.quiet
+                            val tint = if (due.warn) colors.orangeText else if (due.bell) colors.pine else colors.quiet
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Text("·", fontSize = 12.sp, color = colors.quiet)
                                 if (due.bell) Icon(painterResource(R.drawable.shiye_bell), null, Modifier.size(12.dp), tint = tint)
@@ -140,10 +149,11 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                                     fontWeight = if (due.bell || due.warn) FontWeight.Medium else FontWeight.Normal)
                             }
                         } else {
-                            val state = recordState(item)
-                            if (state.isNotBlank() && state != "仅保存") {
+                            val state = recordState(item, paired)
+                            if (item.str("extraction_state") == "failed") RowWarning(state, colors.rust)
+                            else if (state.isNotBlank() && state != "仅保存") {
                                 Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                                    color = if (item.str("extraction_state") == "failed") colors.rust else colors.pine)
+                                    color = if (state.startsWith("连接后")) colors.quiet else colors.pine)
                             }
                         }
                     }
@@ -154,11 +164,13 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
     }
 }
 
-/** 非待办记录在列表里的处理状态。 */
-fun recordState(item: JSONObject): String = when {
+/** 非待办记录在列表里的处理状态。未连接服务器时只说连接后可以做什么。 */
+fun recordState(item: JSONObject, paired: Boolean = true): String = when {
     item.str("extraction_state") == "failed" -> "提取失败"
     item.str("verdict").isNotBlank() -> item.str("verdict")
     item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
+    !paired && item.str("type") == "article" && item.str("snapshot_id").isBlank() -> "连接后可提炼"
+    !paired && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "连接后可思考"
     item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "思考中…"
     item.str("type") == "idea" && item.str("processing_state") in listOf("", "idle") -> "仅保存"
     else -> ""

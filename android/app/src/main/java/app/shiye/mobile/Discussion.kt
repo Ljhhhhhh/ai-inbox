@@ -309,8 +309,8 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                                 } else if (paired) {
                                     Meta("已加入同步队列，等待服务端生成")
                                 } else {
-                                    Meta("已存本机，配对后自动发送")
-                                    Secondary("去配对") { go("sync") }
+                                    Meta("已存本机，连接后自动发送")
+                                    Secondary("连接服务器") { go("sync") }
                                 }
                             }
                             if (status == "failed" || status == "cancelled") {
@@ -523,7 +523,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
 
                         if (canCancel) {
                             Surface(
-                                color = palette.warm,
+                                color = palette.composerChip,
                                 shape = RoundedCornerShape(17.dp),
                                 modifier = Modifier
                                     .height(34.dp)
@@ -534,7 +534,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                                     }
                             ) {
                                 Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                    Text("停止", color = palette.rust, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("停止", color = palette.pine, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         } else {
@@ -654,10 +654,7 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
         val text = value.trim()
         if (text.isEmpty() || working) return
         remember(text)
-        if (!network.paired) {
-            remoteError = "当前未配对，仅显示本机搜索结果。"
-            return
-        }
+        if (!network.paired) return
         scope.launch {
             working = true
             runCatching { network.get("/search?q=${Network.encode(text)}&mode=hybrid&archived=all&limit=20") }
@@ -741,11 +738,10 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
                 }
             }
         }
-        if (query.isBlank()) Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(16.dp), tint = colors.pine)
-                Text("输入问句后，可以直接「问资料库」", fontSize = 13.sp, color = colors.pine)
-            }
+        if (query.isBlank()) SearchHints(records.any { it.str("deleted_at").isBlank() }, network.paired, connect = { go("scan") }) {
+            // 只填进输入框，要不要问由用户决定。
+            update(it)
+            focus.requestFocus()
         } else {
             Primary("问资料库") { manager.clearFocus(); ask() }
             if (canReadKnowledge) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -769,8 +765,8 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
                     "invalidated" -> Meta("引用已失效。请重新提问。")
                     "failed", "cancelled" -> Meta(question.optJSONObject("error")?.str("message").orEmpty().ifBlank { "这次问答未完成。" }, true)
                     else -> {
-                        Meta(if (network.paired) "已提交，等待服务端生成回答…" else "当前未配对，未生成 AI 回答。问题已存本机，配对后将自动发送。")
-                        if (!network.paired) Secondary("去配对") { go("sync") }
+                        Meta(if (network.paired) "已提交，等待服务端生成回答…" else "问题已存本机，连接服务器后会自动发送。")
+                        if (!network.paired) Secondary("连接服务器") { go("sync") }
                     }
                 }
                 store.pending().firstOrNull { it.target == questionId && it.error.isNotBlank() }?.let {
@@ -789,7 +785,7 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             }
         }
         if (query.isNotBlank()) {
-            Section("搜索结果")
+            Section(if (network.paired) "搜索结果" else "本机搜索结果")
             remoteHits.forEach { hit -> SkillChoice(hit.str("title"), hit.str("snippet")) { openHit(hit) } }
             val remoteIds = remoteHits.mapTo(hashSetOf()) { it.str("item_id") }
             local.filter { it.str("id") !in remoteIds }.forEach { item ->
@@ -809,6 +805,39 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             }
         }
     }
+    }
+}
+
+/** 还没输入时的提示：没有记录、未连接、可以提问，三种情况各说各的。 */
+@Composable
+private fun SearchHints(hasRecords: Boolean, paired: Boolean, connect: () -> Unit, fill: (String) -> Unit) {
+    val colors = ShiyePalette
+    when {
+        !hasRecords -> Panel {
+            Section("先收几条，再来这里找")
+            Meta("收下的链接、想法和待办，都能在这里搜到。")
+        }
+        !paired -> Panel {
+            Section("可以搜这台手机上的记录")
+            Meta("标题、正文和备注都能搜到。连接服务器后，还可以直接提问。")
+            TextButton(connect, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)) { Text("连接服务器") }
+        }
+        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("可以这样问", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
+            listOf("最近收的文章，哪几篇值得先读？", "我最近的想法里，有哪些可以放在一起看？", "这周还有哪些事没定时间？").forEach { text ->
+                val shape = RoundedCornerShape(12.dp)
+                Row(
+                    Modifier.fillMaxWidth().clip(shape).background(colors.composerSurface).border(1.dp, colors.rule, shape)
+                        .clickable(role = Role.Button, onClickLabel = "填入输入框") { fill(text) }
+                        .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(15.dp), tint = colors.pine)
+                    Text(text, fontSize = 13.sp, lineHeight = 19.sp, color = colors.ink)
+                }
+            }
+        }
     }
 }
 

@@ -73,7 +73,7 @@ object ShareIntake {
         subject?.trim().orEmpty().ifBlank { extraTitle?.trim().orEmpty() }
 
     fun defaultKind(text: String, hasUris: Boolean): Kind =
-        if (Capture.link(text).isNotBlank()) Kind.article else Kind.idea
+        Capture.defaultKind(text)
 
     fun sourceBadge(text: String, uriCount: Int, mimeType: String?): String {
         val url = Capture.link(text)
@@ -211,7 +211,7 @@ object ShareIntake {
         }
         val record = buildRecord(input.text, input.title, remark, audio, think, kind, attachments)
         if (audio.isNotBlank()) record.put("audio_mime", input.mimeType)
-        return store.capture(record)
+        return store.capture(record).also { if (store.get(Starter.Shared) != "true") store.set(Starter.Shared, "true") }
     }
 }
 
@@ -227,6 +227,8 @@ class ShareActivity : ComponentActivity() {
             finish()
             return
         }
+        val network = Network(this)
+        val canThink = network.everPaired
         enableEdgeToEdge()
         setContent {
             val revision by store.changes.collectAsState()
@@ -248,6 +250,8 @@ class ShareActivity : ComponentActivity() {
             ShiyeTheme(darkTheme = darkTheme) {
                 ShareSheet(
                     input = input,
+                    canThink = canThink,
+                    paired = network.paired,
                     onCancel = { finish() },
                     onSave = { remark, kind, think, openAfter ->
                         val result = withContext(Dispatchers.IO) {
@@ -258,7 +262,8 @@ class ShareActivity : ComponentActivity() {
                             containsNullCharacter(input.text) || containsNullCharacter(input.title) || containsNullCharacter(remark) ->
                                 "已保留原文。内容含 U+0000，需修正同步稿。"
                             result.second -> "已有这条记录，已合并到原记录"
-                            else -> "已保存到拾页"
+                            network.paired -> "已保存到拾页"
+                            else -> "已存本机"
                         }
                         Toast.makeText(this@ShareActivity, message, Toast.LENGTH_SHORT).show()
                         if (openAfter) {
@@ -280,6 +285,8 @@ class ShareActivity : ComponentActivity() {
 @Composable
 private fun ShareSheet(
     input: SharedInput,
+    canThink: Boolean,
+    paired: Boolean,
     onCancel: () -> Unit,
     onSave: suspend (remark: String, kind: Kind, think: Boolean, openAfter: Boolean) -> Unit
 ) {
@@ -295,7 +302,7 @@ private fun ShareSheet(
         saving = true
         error = ""
         scope.launch {
-            runCatching { onSave(remark, kind, think, openAfter) }.onFailure { err ->
+            runCatching { onSave(remark, kind, think && canThink && kind != Kind.article, openAfter) }.onFailure { err ->
                 if (err is CancellationException) throw err
                 saving = false
                 error = err.message ?: "保存失败，请重试。"
@@ -394,7 +401,7 @@ private fun ShareSheet(
                         }
                         if (input.uris.isNotEmpty()) {
                             Text(
-                                "附带 ${input.uris.size} 个媒体/文件，保存后将同步到服务器",
+                                "附带 ${input.uris.size} 个媒体/文件" + if (paired) "，保存后将同步到服务器" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ShiyePalette.quiet
                             )
@@ -440,10 +447,10 @@ private fun ShareSheet(
                 )
 
                 if (error.isNotBlank()) {
-                    Text(error, color = ShiyePalette.rust, style = MaterialTheme.typography.bodySmall)
+                    WarningText(error)
                 }
 
-                Row(
+                if (canThink && kind != Kind.article) Row(
                     Modifier.fillMaxWidth().toggleable(think, enabled = !saving, role = Role.Switch) { think = it }
                         .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,

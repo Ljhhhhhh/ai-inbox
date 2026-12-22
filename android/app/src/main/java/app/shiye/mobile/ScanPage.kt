@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,8 +34,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -143,8 +145,11 @@ internal fun ScanPage(network: Network, show: (String) -> Unit, back: () -> Unit
     var candidate by remember { mutableStateOf<PairingLink?>(null) }
     var message by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    LaunchedEffect(Unit) { if (!granted) request.launch(Manifest.permission.CAMERA) }
+    var denied by rememberSaveable { mutableStateOf(false) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        denied = !it
+    }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
         // 从系统设置返回后重新读一次权限。
@@ -165,46 +170,53 @@ internal fun ScanPage(network: Network, show: (String) -> Unit, back: () -> Unit
         HorizontalDivider(color = colors.rule)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF070B0A)),
+            if (!granted) Text("二维码从哪来", Modifier.semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.ink)
+            if (granted) Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF070B0A)),
                 contentAlignment = Alignment.Center) {
-                if (granted) {
-                    CameraPreview(
-                        found = { text ->
-                            if (candidate == null && !busy) {
-                                val link = parsePairingLink(text)
-                                if (link == null) message = "这不是拾页的配对二维码。"
-                                else {
-                                    message = ""
-                                    candidate = link
-                                }
+                CameraPreview(
+                    found = { text ->
+                        if (candidate == null && !busy) {
+                            val link = parsePairingLink(text)
+                            if (link == null) message = "这不是拾页的配对二维码。"
+                            else {
+                                message = ""
+                                candidate = link
                             }
-                        },
-                        failed = { message = "相机打不开，请手动输入地址和配对码。" }
-                    )
-                    Canvas(Modifier.fillMaxSize().padding(52.dp)) {
-                        val arm = 34.dp.toPx()
-                        val stroke = 4.dp.toPx()
-                        for ((x, dx) in listOf(0f to arm, size.width to -arm)) for ((y, dy) in listOf(0f to arm, size.height to -arm)) {
-                            drawLine(colors.pine, Offset(x, y), Offset(x + dx, y), stroke, StrokeCap.Round)
-                            drawLine(colors.pine, Offset(x, y), Offset(x, y + dy), stroke, StrokeCap.Round)
                         }
+                    },
+                    failed = { message = "相机打不开，请手动输入地址和配对码。" }
+                )
+                Canvas(Modifier.fillMaxSize().padding(52.dp)) {
+                    val arm = 34.dp.toPx()
+                    val stroke = 4.dp.toPx()
+                    for ((x, dx) in listOf(0f to arm, size.width to -arm)) for ((y, dy) in listOf(0f to arm, size.height to -arm)) {
+                        drawLine(colors.pine, Offset(x, y), Offset(x + dx, y), stroke, StrokeCap.Round)
+                        drawLine(colors.pine, Offset(x, y), Offset(x, y + dy), stroke, StrokeCap.Round)
                     }
-                } else Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("扫码需要相机权限。画面只用来识别二维码，不会保存或上传。", color = colors.ink, fontSize = 14.sp,
-                        lineHeight = 22.sp, textAlign = TextAlign.Center)
-                    TextButton({
-                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            Uri.parse("package:${context.packageName}")))
-                    }) { Text("去系统设置里打开", color = colors.pine) }
                 }
             }
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.pine)
-            if (message.isNotBlank()) Text(message, color = colors.rust, fontSize = 13.sp)
+            if (message.isNotBlank()) WarningText(message, colors.rust)
             listOf("在已连接的 Mac 上打开「设置 → 添加手机」", "或在服务器上运行 shiye pair-code 显示二维码").forEachIndexed { index, text ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("${index + 1}", color = colors.pine, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(text, color = colors.ink, fontSize = 13.sp, lineHeight = 20.sp)
+                }
+            }
+            if (!granted) {
+                Text(if (denied) "没有相机权限，暂时不能扫码。可以去系统设置里打开，或手动输入。"
+                    else "扫码需要相机权限。画面只用来识别二维码，不会保存或上传。",
+                    color = if (denied) colors.ink else colors.quiet, fontSize = 13.sp, lineHeight = 20.sp)
+                Button({ request.launch(Manifest.permission.CAMERA) }, Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.pine, contentColor = colors.onPine)) {
+                    Text("开始扫码")
+                }
+                if (denied) TextButton({
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:${context.packageName}")))
+                }, Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp)) {
+                    Text("去系统设置里打开", color = colors.pine)
                 }
             }
         }

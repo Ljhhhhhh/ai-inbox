@@ -11,15 +11,18 @@ internal data class CaptureDraft(
     val edited: Boolean = false,
     val recognition: String = "",
     val suggestion: String = "",
-    val clearedBlank: Boolean = false
+    val clearedBlank: Boolean = false,
+    /** 用户亲自选的类型；没选过是 null，由内容决定。 */
+    val chosen: Kind? = null
 ) {
+    val kind: Kind get() = chosen ?: Capture.defaultKind(text)
     val hasVoice: Boolean get() = audio.isNotBlank() || recording.isNotBlank() || interrupted
     val shouldKeepBlank: Boolean get() = audio.isNotBlank() && text.isBlank() && clearedBlank
 
     fun encode(): String = json(
         "text" to text, "audio" to audio, "duration" to duration, "recording" to recording,
         "interrupted" to interrupted, "edited" to edited, "recognition" to recognition, "suggestion" to suggestion,
-        "cleared_blank" to clearedBlank
+        "cleared_blank" to clearedBlank, "chosen" to chosen?.name
     ).toString()
 
     fun editText(next: String): CaptureDraft {
@@ -57,7 +60,7 @@ internal data class CaptureDraft(
         fun decode(data: JSONObject): CaptureDraft = CaptureDraft(
             data.str("text"), data.str("audio"), data.optLong("duration"), data.str("recording"),
             data.optBoolean("interrupted"), data.optBoolean("edited"), data.str("recognition"), data.str("suggestion"),
-            data.optBoolean("cleared_blank")
+            data.optBoolean("cleared_blank"), Kind.entries.find { it.name == data.str("chosen") }
         )
     }
 }

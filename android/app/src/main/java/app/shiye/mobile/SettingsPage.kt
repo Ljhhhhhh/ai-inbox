@@ -54,24 +54,32 @@ private fun GroupLabel(text: String) = Text(
     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ShiyePalette.quiet
 )
 
-private fun operationLabel(kind: String) = when (kind) {
-    "capture" -> "新增记录"
-    "message" -> "发送追问"
-    "message_retry" -> "重试回复"
-    "skill" -> "启用 Skill"
-    "skill_exit" -> "退出 Skill"
-    "reminder" -> "提醒变更"
-    "manual" -> "补充正文"
-    "memory" -> "精选同步"
-    "patch" -> "修改记录"
-    "delete" -> "删除记录"
-    else -> "待传操作"
-}
+/** 待传队列里每种操作的名称。新增入队种类时必须在这里补上，OperationLabelTest 会核对。 */
+internal val operationLabels = mapOf(
+    "create" to "新增记录",
+    "record" to "修改记录",
+    "duplicate" to "补充备注",
+    "delete" to "删除记录",
+    "task" to "更新待办状态",
+    "reminder" to "提醒变更",
+    "delivery" to "提醒送达回报",
+    "manual" to "补充正文",
+    "processing" to "重新处理",
+    "message" to "发送追问",
+    "message_retry" to "重试或停止回复",
+    "skill" to "换个聊法",
+    "skill_exit" to "结束当前聊法",
+    "question" to "跨历史问答",
+    "review" to "回顾操作",
+    "memory" to "精选同步"
+)
+
+internal fun operationLabel(kind: String) = operationLabels[kind] ?: "其他改动"
 
 /** 同步、提醒、外观与应用设置合在一页。 */
 @Composable
 internal fun SettingsPage(store: Store, network: Network, updater: UpdateController, records: List<JSONObject>,
-                          queue: List<Pending>, conflicts: Set<String>, paired: Boolean, show: (String) -> Unit,
+                          queue: List<Pending>, conflicts: Set<String>, paired: Boolean, everPaired: Boolean, show: (String) -> Unit,
                           go: (String) -> Unit, sync: () -> Unit) {
     val colors = ShiyePalette
     val context = LocalContext.current
@@ -130,7 +138,8 @@ internal fun SettingsPage(store: Store, network: Network, updater: UpdateControl
         GroupLabel("同步")
         CardGroup {
             val headline = when {
-                !paired -> "本机模式"
+                !paired && everPaired -> "需要重新连接"
+                !paired -> "仅本机"
                 needsRecovery -> "服务器地址未恢复"
                 syncError.isNotBlank() -> "同步遇到问题"
                 conflicts.isNotEmpty() -> "有同步冲突待处理"
@@ -140,14 +149,15 @@ internal fun SettingsPage(store: Store, network: Network, updater: UpdateControl
             }
             val detail = when {
                 needsRecovery -> syncError.ifBlank { Network.RECOVERY_REQUIRED_MESSAGE }
-                syncError.isNotBlank() -> syncError
+                paired && syncError.isNotBlank() -> syncError
+                !paired && everPaired -> syncError.ifBlank { "登录已失效，本机记录都在。重新连接后继续同步。" }
                 !paired -> "记录只保存在这台手机上。连接服务器后，其他设备可以接续。"
                 else -> listOfNotNull(
                     last.takeIf(String::isNotBlank)?.let { displayTime(it) },
                     runCatching { URI(configuredBase).host }.getOrNull()
                 ).joinToString(" · ")
             }
-            SettingRow(headline, detail, warning = needsRecovery || syncError.isNotBlank()) {
+            SettingRow(headline, detail, warning = needsRecovery || everPaired && (!paired || syncError.isNotBlank())) {
                 if (paired && !needsRecovery) TextButton({
                     busy = true
                     scope.launch {
@@ -176,33 +186,9 @@ internal fun SettingsPage(store: Store, network: Network, updater: UpdateControl
         }
         if (paired && !needsRecovery && featureError.isNotBlank()) Meta(featureError, true)
 
-        if (grouped.isNotEmpty() || conflicts.isNotEmpty()) {
-            GroupLabel("待传内容")
-            (grouped.keys + conflicts).forEach { id ->
-                val operations = grouped[id].orEmpty()
-                val record = store.record(id)
-                val message = operations.lastOrNull { it.error.isNotBlank() }?.error
-                if (record == null) {
-                    Text(when (operations.firstOrNull()?.kind) {
-                        "question" -> "跨历史问答"
-                        "memory" -> "精选知识"
-                        else -> "待传操作"
-                    }, fontSize = 14.sp, color = colors.ink)
-                    Meta(message ?: "等待同步", message != null)
-                } else {
-                    ItemRow(record, recordSync(record, operations, id in conflicts)) { go("detail:$id") }
-                    if (operations.isNotEmpty()) {
-                        Meta("待传操作（${operations.size} 项）：" + operations.map { operationLabel(it.kind) }.distinct().joinToString(" · "))
-                    }
-                    if (message != null) Meta(message, true)
-                    if (operations.any { it.kind == "reminder" }) Meta("改期未同步，其他设备上的旧提醒仍可能响起。", true)
-                }
-                Line()
-            }
-        }
-
+        // 没连上时先给连接入口，待传内容排在后面。
         if (!paired || needsRecovery) {
-            GroupLabel(if (needsRecovery) "恢复服务器连接" else "连接服务器")
+            GroupLabel(if (needsRecovery) "恢复服务器连接" else if (everPaired) "重新连接服务器" else "连接服务器")
             if (needsRecovery) {
                 Reveal(busy) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 Meta("设备令牌仍在，但启动后未能恢复服务器地址或配对信息。填入原服务器地址可先尝试恢复，也可使用新配对码重新配对，本机记录和待传队列均会保留。")
@@ -222,6 +208,27 @@ internal fun SettingsPage(store: Store, network: Network, updater: UpdateControl
                 }
             } else Primary("配对并同步", code.isNotBlank(), busy = busy) {
                 connect({ network.pair(base, code) }, "设备已配对。")
+            }
+        }
+
+        if (grouped.isNotEmpty() || conflicts.isNotEmpty()) {
+            GroupLabel(if (paired) "待传内容" else "连接后会上传")
+            (grouped.keys + conflicts).forEach { id ->
+                val operations = grouped[id].orEmpty()
+                val record = store.record(id)
+                val message = operations.lastOrNull { it.error.isNotBlank() }?.error
+                if (record == null) {
+                    Text(operationLabel(operations.firstOrNull()?.kind.orEmpty()), fontSize = 14.sp, color = colors.ink)
+                    if (message != null || paired) Meta(message ?: "等待同步", message != null)
+                } else {
+                    ItemRow(record, recordSync(record, operations, id in conflicts), paired = paired) { go("detail:$id") }
+                    if (operations.isNotEmpty()) {
+                        Meta((if (paired) "待传操作（${operations.size} 项）：" else "") + operations.map { operationLabel(it.kind) }.distinct().joinToString(" · "))
+                    }
+                    if (message != null) Meta(message, true)
+                    if (everPaired && operations.any { it.kind == "reminder" }) Meta("改期未同步，其他设备上的旧提醒仍可能响起。", true)
+                }
+                Line()
             }
         }
 

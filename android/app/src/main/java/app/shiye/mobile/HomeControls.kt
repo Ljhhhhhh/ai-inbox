@@ -44,8 +44,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
@@ -67,14 +69,14 @@ private val sections = listOf(
 private val orderedKinds = listOf(Kind.idea, Kind.article, Kind.task, Kind.note)
 
 @Composable
-internal fun SectionMenu(route: String, go: (String) -> Unit) {
-    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, select = go) }
+internal fun SectionMenu(route: String, go: (String) -> Unit, fold: () -> Float) {
+    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, fold = fold, select = go) }
 }
 
 @Composable
 private fun <T> ChoiceMenu(
     options: List<Choice<T>>, current: T, label: String, header: Boolean,
-    enabled: Boolean = true, select: (T) -> Unit
+    enabled: Boolean = true, fold: () -> Float = { 0f }, select: (T) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val active = options.firstOrNull { it.value == current } ?: options.first()
@@ -88,7 +90,7 @@ private fun <T> ChoiceMenu(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ShiyeMark(Modifier.size(28.dp))
+                ShiyeMark(Modifier.size(28.dp), fold)
                 Title(active.label, big = false)
                 Icon(painterResource(R.drawable.shiye_down), null, Modifier.size(16.dp), tint = colors.quiet)
             }
@@ -162,6 +164,7 @@ internal fun CircularSendButton(
 internal fun HomeComposer(
     model: QuickCapture,
     store: Store,
+    canThink: Boolean,
     show: (String) -> Unit,
     modifier: Modifier = Modifier,
     onAskLibrary: (String) -> Unit = {}
@@ -172,9 +175,14 @@ internal fun HomeComposer(
     val focusRequester = remember { FocusRequester() }
     val draft = model.draft
     val busy = model.busy
+    // 从未连接服务器时没有思考可用；阅读会自动提炼。
+    val offerThink = canThink && draft.kind != Kind.article
     val palette = ShiyePalette
     val scope = rememberCoroutineScope()
 
+    // 从外部填入内容（粘贴链接、清空、恢复草稿）时光标落在末尾。
+    var field by remember { mutableStateOf(TextFieldValue(draft.text, TextRange(draft.text.length))) }
+    if (field.text != draft.text) field = TextFieldValue(draft.text, TextRange(draft.text.length))
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
 
@@ -212,6 +220,14 @@ internal fun HomeComposer(
     ) { uris -> appendUris(uris, forceImage = false) }
 
     BackHandler(drawerOpen) { drawerOpen = false }
+
+    LaunchedEffect(model.focusRequested) {
+        if (model.focusRequested) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+            model.focusHandled()
+        }
+    }
 
     val cardBorder by animateColorAsState(
         when {
@@ -271,9 +287,15 @@ internal fun HomeComposer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BasicTextField(
-                        value = draft.text,
-                        onValueChange = { if (!busy) model.edit(model.draft.copy(text = it)) },
-                        enabled = !busy,
+                        value = field,
+                        onValueChange = {
+                            if (!busy) {
+                                field = it
+                                if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
+                            }
+                        },
+                        // 保存期间只读而不是禁用，否则会丢焦点、收起键盘。
+                        readOnly = busy,
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(focusRequester)
@@ -298,7 +320,14 @@ internal fun HomeComposer(
                             Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
                                 if (draft.text.isEmpty()) {
                                     Text(
-                                        if (draft.think) "记下想法或链接，保存后自动思考…" else "记下想法或粘贴链接…",
+                                        when {
+                                            draft.think && offerThink -> "写下来，保存后自动思考…"
+                                            draft.chosen == Kind.article -> "粘贴一个链接…"
+                                            draft.chosen == Kind.idea -> "写下想法，一句话就够…"
+                                            draft.chosen == Kind.task -> "要做什么？例如明天下午三点交清单"
+                                            draft.chosen == Kind.note -> "写一条笔记…"
+                                            else -> "记下想法或粘贴链接…"
+                                        },
                                         color = palette.quiet.copy(alpha = 0.72f),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
@@ -360,18 +389,9 @@ internal fun HomeComposer(
                                 Modifier.size(18.dp),
                                 tint = if (drawerOpen) palette.onPine else palette.pine
                             )
-                            if (!drawerOpen && draft.kind != Kind.idea) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 3.dp, end = 3.dp)
-                                        .size(6.dp)
-                                        .background(palette.orange, CircleShape)
-                                )
-                            }
                         }
 
-                        ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
+                        if (offerThink) ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
 
                         if (draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy) {
                             Surface(
@@ -398,23 +418,25 @@ internal fun HomeComposer(
                             }
                         }
 
-                        // Non-default type badge when drawer is collapsed
-                        if (!drawerOpen && draft.kind != Kind.idea) {
+                        // 当前会存成的类型：默认想法时不占位，点一下改回去。
+                        if (!drawerOpen && (draft.kind != Kind.idea || draft.chosen != null)) {
                             Surface(
                                 color = palette.moss,
                                 shape = RoundedCornerShape(17.dp),
                                 modifier = Modifier
                                     .height(34.dp)
                                     .clip(RoundedCornerShape(17.dp))
-                                    .clickable(enabled = !busy, role = Role.Button) {
-                                        model.edit(model.draft.copy(kind = Kind.idea))
-                                    }
+                                    .clickable(enabled = !busy, role = Role.Button,
+                                        onClickLabel = model.draft.clearKind().let { next ->
+                                            if (next.kind == draft.kind) "取消选定的类型" else "改为${next.kind.label}"
+                                        }) { model.edit(model.draft.clearKind()) }
                             ) {
                                 Row(
                                     Modifier.padding(horizontal = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    Icon(painterResource(draft.kind.icon), null, Modifier.size(14.dp), tint = draft.kind.tint(palette))
                                     Text(draft.kind.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.pine)
                                     Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.quiet)
                                 }
@@ -485,7 +507,7 @@ internal fun HomeComposer(
                                             .height(32.dp)
                                             .clip(RoundedCornerShape(16.dp))
                                             .clickable(enabled = !busy, role = Role.RadioButton) {
-                                                model.edit(model.draft.copy(kind = option))
+                                                model.edit(model.draft.copy(chosen = option))
                                             }
                                             .semantics { this.selected = selected }
                                     ) {
@@ -512,12 +534,7 @@ internal fun HomeComposer(
                 Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    model.error,
-                    Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = palette.rust,
-                    style = MaterialTheme.typography.bodySmall
-                )
+                Box(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) { WarningText(model.error) }
                 if (draft.canSubmit) TextButton(onClick = model::submit) { Text("重试") }
             }
         }

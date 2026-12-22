@@ -205,6 +205,8 @@ class Network(private val context: Context) {
     private val token = DeviceToken(context)
     val base: String get() = configuredBase().ifBlank { DEFAULT_BASE_URL }
     val paired: Boolean get() = token.read().isNotEmpty()
+    /** 配过对就算，登录失效后仍为 true；只有从未连接过服务器时才是 false。 */
+    val everPaired: Boolean get() = paired || configuredServerId().isNotBlank()
     val needsServerRecovery: Boolean
         get() = paired && (configuredBase().isBlank() || configuredServerId().isBlank() || configuredDeviceId().isBlank())
 

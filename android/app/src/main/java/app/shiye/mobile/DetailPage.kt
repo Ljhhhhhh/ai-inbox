@@ -234,7 +234,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 }
             }
             if (record.str("transcript_error").isNotBlank()) Meta(record.str("transcript_error"), true)
-            else if (transcript.isBlank()) Meta("核对录音后可补充文字。配对并完成上传后，服务器可转写。")
+            else if (transcript.isBlank()) Meta(if (network.paired) "核对录音后可补充文字。上传后，服务器可转写。" else "已存本机。可以先补充文字，连接后可转写。")
             else {
                 Panel {
                     Section(if (record.str("transcript").isNotBlank()) "转写结果" else "本机转写")
@@ -256,7 +256,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         val failure = pending.firstOrNull { it.error.isNotBlank() }?.error
         val reminderPending = pending.any { it.kind == "reminder" }
         if (failure != null || rejectedCreate != null || (badge == SyncBadge.Offline && reminderPending)) Panel(true) {
-            Text("这次修改还没传上去", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.rust)
+            WarningText("这次修改还没传上去", style = MaterialTheme.typography.titleMedium)
             Meta(failure ?: "内容已存在本机，联网后会自动重试。")
             if (reminderPending) Meta("改期尚未跨端生效，旧安排仍可能在其他设备响起。", true)
             if (rejectedCreate != null) Secondary("修正同步稿") {
@@ -365,7 +365,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                     if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
                     else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
                         .ifBlank { record.str("processing_error") }
-                        .ifBlank { "已保留原始想法，等待分析结果。" })
+                        .ifBlank { if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。" })
                 }
             }
         }
@@ -539,7 +539,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
     }
     when {
         failure -> Panel(true) {
-            Section("只收到了链接")
+            WarningText("只收到了链接", style = MaterialTheme.typography.titleMedium)
             Text(record.str("extraction_error").ifBlank { "暂时读不到正文。链接已保留。" })
             Meta("正文补全后才能生成阅读建议。")
         }
@@ -551,8 +551,10 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
             Meta(record.str("processing_error").ifBlank { "正在提炼要点与内容判断。" })
         }
         else -> Panel {
-            Section("链接已保留")
-            Meta(record.str("processing_error").ifBlank { "同步后，服务器会尝试取得正文并提炼。" })
+            Section(if (network.paired) "链接已保留" else "已存本机")
+            Meta(record.str("processing_error").ifBlank {
+                if (network.paired) "同步后，服务器会尝试取得正文并提炼。" else "连接后可提炼。也可以先补充正文。"
+            })
         }
     }
     val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
@@ -568,7 +570,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             points.forEachIndexed { index, point ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("%02d".format(index + 1), color = ShiyePalette.orange, fontFamily = FontFamily.Serif, fontSize = 15.sp)
+                    Text("%02d".format(index + 1), color = ShiyePalette.pine, fontFamily = FontFamily.Serif, fontSize = 15.sp)
                     Text(point, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 24.sp, color = ShiyePalette.ink)
                 }
             }
@@ -588,7 +590,7 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         Meta("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
     }
     Actions {
-        if (source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
+        if (network.paired && source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
             network.queue("POST", "/items/$id/reprocess", json("stage" to "extract"), id, "processing")
             sync(); show("已加入处理队列。")
         }
@@ -875,7 +877,8 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (highlighted) {
-                            Meta("第 ${paragraph.optInt("section_index", block.index + 1)} 段", true)
+                            Text("第 ${paragraph.optInt("section_index", block.index + 1)} 段", color = ShiyePalette.pine,
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
                             text,
