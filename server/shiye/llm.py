@@ -18,6 +18,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from . import proc
+from . import usage as ledger
 from .config import get_settings
 from .db import tx
 from .jobs import JobError, Superseded
@@ -129,15 +130,11 @@ def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str
         model_name = s.ai_model or "默认"
         base_url = s.ai_base_url
         api_key = s.ai_api_key
-    with tx() as conn:
-        used = conn.execute("SELECT count(*) n FROM ai_usage WHERE at > now() - interval '24 hours'").fetchone()["n"]
-        if used >= s.ai_max_calls_per_day:
-            raise JobError("ai_budget_exceeded", "今天的智能体调用次数已达上限，可以明天重试。")
-        rid = conn.execute("INSERT INTO ai_usage (job_id, purpose, provider, model, prompt_version) VALUES (%s,%s,%s,%s,%s) "
-                           "RETURNING id", (job_id, purpose, provider, model_name or "默认", version)).fetchone()["id"]
+    rid = ledger.reserve(job_id, purpose, provider, model_name or "默认", version)
     schema = _schema(out)
     t = time.monotonic()
     usage, code = Usage(provider, model_name or "默认"), None
+    cost: list[float] = []
     try:
         if provider == "grok_cli":
             text, usage = _grok(GUARD + "\n\n" + system, user, schema, cancelled)
@@ -145,7 +142,8 @@ def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str
             text, usage = _pi(GUARD + "\n\n" + system, user, schema, cancelled, images=images, model_override=model_name if use_vision_config else None)
         else:
             text, usage = _openai(GUARD + "\n\n" + system, user, schema, cancelled, images=images,
-                                  base_url=base_url, api_key=api_key, model_name=model_name or s.ai_model)
+                                  base_url=base_url, api_key=api_key, model_name=model_name or s.ai_model,
+                                  effort=s.vision_reasoning_effort if use_vision_config else "", cost=cost)
         try:
             return out.model_validate(_json(text)), usage
         except (ValueError, ValidationError):
@@ -158,10 +156,8 @@ def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str
         raise Superseded from None
     finally:
         usage.latency_ms = int((time.monotonic() - t) * 1000)
-        with tx() as conn:
-            conn.execute("UPDATE ai_usage SET ok = %s, error_code = %s, latency_ms = %s, input_tokens = %s, "
-                         "output_tokens = %s, model = %s WHERE id = %s",
-                         (code is None, code, usage.latency_ms, usage.input_tokens, usage.output_tokens, usage.model, rid))
+        ledger.record(rid, error_code=code, latency_ms=usage.latency_ms, model=usage.model,
+                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=cost[0] if cost else None)
 
 
 def _json(text: str) -> dict:
@@ -264,8 +260,31 @@ def _pi(system: str, user: str, schema: dict, cancelled, *, images: list[tuple[s
         "pi_cli", f"{msg.get('provider')}/{msg.get('model')}", 0, u.get("input"), u.get("output"))
 
 
+def post(url: str, cancelled, *, timeout_error: tuple[str, str], error: tuple[str, str], **kw) -> httpx.Response:
+    """可取消的 POST：请求在后台线程中进行，取消时立即抛出。"""
+    box: dict = {}
+
+    def go():
+        try:
+            box["r"] = httpx.post(url, **kw)
+        except Exception as e:
+            box["e"] = e
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    while th.is_alive():
+        th.join(0.25)
+        if cancelled is not None and cancelled.is_set():
+            raise proc.ProcCancelled
+    if isinstance(box.get("e"), httpx.TimeoutException):
+        raise JobError(*timeout_error, retryable=True)
+    if "e" in box:
+        raise JobError(*error, retryable=True)
+    return box["r"]
+
+
 def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tuple[str, bytes]] | None = None,
-            base_url: str | None = None, api_key=None, model_name: str | None = None) -> tuple[str, Usage]:
+            base_url: str | None = None, api_key=None, model_name: str | None = None, effort: str = "",
+            cost: list[float] | None = None) -> tuple[str, Usage]:
     s = get_settings()
     key = api_key if api_key is not None else s.ai_api_key
     url = (base_url or s.ai_base_url).rstrip("/") + "/chat/completions"
@@ -280,24 +299,10 @@ def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tup
         content = user
     body = {"model": mdl, "messages": [{"role": "system", "content": system}, {"role": "user", "content": content}],
             "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
-    box: dict = {}
-
-    def go():
-        try:
-            box["r"] = httpx.post(url, json=body, headers=h, timeout=s.ai_timeout_seconds)
-        except Exception as e:
-            box["e"] = e
-    th = threading.Thread(target=go, daemon=True)
-    th.start()
-    while th.is_alive():
-        th.join(0.25)
-        if cancelled is not None and cancelled.is_set():
-            raise proc.ProcCancelled
-    if isinstance(box.get("e"), httpx.TimeoutException):
-        raise JobError("ai_timeout", "智能体响应超时。", retryable=True)
-    if "e" in box:
-        raise JobError("ai_failed", "暂时连接不上智能体。", retryable=True)
-    r = box["r"]
+    if effort:
+        body["reasoning"] = {"effort": effort}
+    r = post(url, cancelled, json=body, headers=h, timeout=s.ai_timeout_seconds,
+             timeout_error=("ai_timeout", "智能体响应超时。"), error=("ai_failed", "暂时连接不上智能体。"))
     if r.status_code in (401, 403):
         raise JobError("ai_unauthorized", "智能体密钥无效或没有权限。")
     if r.status_code == 429:
@@ -306,6 +311,8 @@ def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tup
         raise JobError("ai_failed", "智能体返回错误。", retryable=r.status_code >= 500)
     try:
         d = r.json()
+        if cost is not None and (c := ledger.cost_of(d)) is not None:
+            cost.append(c)  # 即使内容无法解析，这次调用也已计费
         text = d["choices"][0]["message"]["content"] or ""
     except (ValueError, LookupError, TypeError):
         raise JobError("ai_failed", "智能体返回异常。", retryable=True) from None

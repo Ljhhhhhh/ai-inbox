@@ -13,6 +13,63 @@ final class StoreTests: XCTestCase {
         return directory
     }
 
+    func testJudgmentConfigValidationAndAssessmentTone() throws {
+        var config = try XCTUnwrap(JudgmentConfig([
+            "version": 3,
+            "assessment_dimensions": [["id": "clickbait", "name": "标题党", "description": "", "higher_is_better": false,
+                                       "levels": ["标题相符", "略有夸大", "标题党"]], ["id": "broken"]],
+            "categories": ["技术", "其他"],
+        ]))
+        XCTAssertEqual(config.dimensions.map(\.id), ["clickbait"])
+        XCTAssertNil(config.problem)
+        config.categories.append("技术")
+        XCTAssertEqual(config.problem, "分类不能重复。")
+        config.categories.removeLast()
+        config.dimensions.append(.blank())
+        XCTAssertEqual(config.problem, "有维度还没填名称。")
+        XCTAssertTrue(config.dimensions[1].id.hasPrefix("custom_"))
+
+        let bad = Assessment(dimension: "clickbait", label: "标题党", level: "high", levelLabel: "标题党", reason: "")
+        XCTAssertEqual(bad.tone, -1)
+        let custom = Assessment(dimension: "custom_x", label: "AI 味", level: "high", levelLabel: "AI 味重", reason: "",
+                                higherIsBetter: false)
+        XCTAssertEqual(custom.tone, -1)
+        XCTAssertEqual(Assessment(dimension: "unknown", label: "?", level: "high", levelLabel: "?", reason: "").tone, 0)
+    }
+
+    func testJudgmentCategoryNotesFollowRenameAndRemoval() throws {
+        var config = try XCTUnwrap(JudgmentConfig([
+            "version": 1,
+            "assessment_dimensions": [["id": "a", "name": "依据", "levels": ["低", "中", "高"]]],
+            "categories": ["技术", "健康", "其他"],
+            "category_notes": ["技术": "编程与架构", "健康": "运动睡眠"],
+        ]))
+        let saved = config
+        config.rows[0].name = "开发"
+        config.rows.remove(at: 1)
+        XCTAssertEqual(config.patch["category_notes"] as? [String: String], ["开发": "编程与架构"])
+        XCTAssertEqual(config.patch["categories"] as? [String], ["开发", "其他"])
+        XCTAssertNotEqual(config, saved)
+        config = saved
+        XCTAssertEqual(config.rows.map(\.note), ["编程与架构", "运动睡眠", ""])
+        config.rows[2].note = String(repeating: "长", count: 101)
+        XCTAssertEqual(config.problem, "「其他」的分类说明超过 100 字。")
+
+        // 旧服务端没有分类说明时不提交该字段
+        let old = try XCTUnwrap(JudgmentConfig(["version": 1, "categories": ["其他"]]))
+        XCTAssertNil(old.patch["category_notes"])
+    }
+
+    func testAnalysisAndAttachmentCitationsOpenTheRecord() throws {
+        for (field, label) in [("analysis", "内容提炼"), ("attachment", "附件识别")] {
+            let citation = try XCTUnwrap(WireMapping.citation([
+                "n": 1, "item_id": UUID().wire, "field": field, "title": "t", "quote": "q",
+            ]))
+            XCTAssertNil(citation.paragraphId)
+            XCTAssertEqual(citation.source, label)
+        }
+    }
+
     @MainActor
     func testEmptyServerReviewDoesNotRegenerateSyncedCardsAfterRestart() throws {
         let directory = try profile()

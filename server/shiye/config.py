@@ -2,10 +2,11 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
+REASONING_EFFORTS = ("", "none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 class Settings(BaseSettings):
@@ -43,6 +44,8 @@ class Settings(BaseSettings):
     vision_model: str = ""
     vision_base_url: str = ""
     vision_api_key: SecretStr | None = None
+    # 仅识图请求使用，且只对 openai_compatible 生效；空值不发送任何参数。none 表示关闭思考（OpenRouter 写法）
+    vision_reasoning_effort: str = ""
 
     # 转写：none / whisper_cpp / openai_compatible
     stt_provider: str = "none"
@@ -83,11 +86,14 @@ class Settings(BaseSettings):
     social_max_calls_per_day: int = 100
     social_cache_ttl_hours: int = 24
     social_fetch_media: bool = True
-    social_max_images: int = 10
+    social_max_images: int = 20
+    social_image_concurrency: int = 3
     social_max_image_bytes: int = 10 * 1024 * 1024
     social_max_audio_bytes: int = 100 * 1024 * 1024
     social_max_audio_seconds: int = 1200
     social_media_concurrency: int = 2
+    # 识别结果 24 小时加密暂存的密钥；不设置时在 data_dir 生成 cache.key
+    cache_key: SecretStr | None = None
 
     # 知识库
     obsidian_vault: Path | None = None
@@ -102,6 +108,14 @@ class Settings(BaseSettings):
     job_lease_seconds: int = 60
     retry_base_seconds: float = 15
     reminder_grace_seconds: int = 300
+
+    @field_validator("vision_reasoning_effort")
+    @classmethod
+    def _effort(cls, v: str) -> str:
+        v = v.strip().lower()
+        if v not in REASONING_EFFORTS:
+            raise ValueError("SHIYE_VISION_REASONING_EFFORT 只能是空值或 " + " / ".join(REASONING_EFFORTS[1:]))
+        return v
 
 
 @lru_cache

@@ -24,13 +24,16 @@ def test_article_pipeline(phone, capture, drain, web):
     assert it["title"] == "让交接班少漏一件事" and it["source"]["site_name"] == "一线手记" and it["version"] == 1
     assert it["extraction"]["state"] == "succeeded" and it["processing"]["state"] == "idle"
     a = it["analysis"]
-    assert a["verdict_label"] == "值得选读" and len(a["recommended_sections"]) == 1  # 编造引文已丢弃
+    assert a["verdict"] is None and a["verdict_label"] == "" and a["recommended_sections"] == [] and a["evidence"] == []
     assert [r["item_id"] for r in a["relations"]] == [other] and a["repository"] is None
-    snap = phone("GET", f"/v1/items/{i}/snapshot")
-    by = {p["id"]: p for p in snap["paragraphs"]}
-    for q in a["recommended_sections"] + a["evidence"]:
-        assert q["quote"] in by[q["paragraph_id"]]["text"]
-    assert a["recommended_sections"][0]["section_index"] == by[a["recommended_sections"][0]["paragraph_id"]]["section_index"]
+    assert a["category"] == "职场成长" and a["key_points"] == ["交接单只写未闭环事项。", "每条写明负责人和复查点。"]
+    assert [(x["dimension"], x["label"], x["level_label"], x["higher_is_better"]) for x in a["assessments"]] == [
+        ("clickbait", "标题党", "标题相符", False), ("advertorial", "软广", "无推广", False),
+        ("knowledge", "知识含量", "干货密集", True), ("credibility", "依据", "部分有据", True)]  # 设置之外的维度被丢弃
+    # 原文只在提炼时使用，提炼后不再保存，也不进检索
+    assert phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"] == []
+    assert phone("GET", "/v1/search?q=" + "未闭环")["hits"] == [] or all(
+        h["field"] != "snapshot" for h in phone("GET", "/v1/search?q=未闭环")["hits"])
     phone("DELETE", f"/v1/items/{other}")
     assert phone("GET", f"/v1/items/{i}")["analysis"]["relations"] == []
 
@@ -62,7 +65,7 @@ def test_article_titled_maintenance_is_readable(phone, capture, drain, web):
         it = phone("GET", f"/v1/items/{i}")
         assert it["extraction"]["state"] == "succeeded" and it["extraction"]["coverage"] == "full" and it["analysis"]
         assert it["title"] == "Maintenance checklist for workshop equipment" and it["processing"]["error"] is None
-        assert "red tag" in " ".join(p["text"] for p in phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"])
+        assert "red tag" in prompts() and phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"] == []
         phone("POST", f"/v1/items/{i}/reprocess", {"stage": "extract"}, expect=202)
 
 
@@ -72,8 +75,10 @@ def test_manual_content_recovers(phone, capture, drain, web):
     phone("PUT", f"/v1/items/{i}/manual-content", {"title": "补录标题", "text": "第一段说明背景内容。\n\n第二段给出具体做法与字段。", "coverage": "full"})
     drain()
     it = phone("GET", f"/v1/items/{i}")
-    assert it["extraction"]["manual"] and it["analysis"]["verdict"] and it["title"] == "补录标题"
+    assert it["extraction"]["manual"] and it["analysis"]["key_points"] and it["title"] == "补录标题"
     assert phone("GET", f"/v1/items/{i}/snapshot")["manual"]
+    # 补录的正文同样用后即弃，重新提炼需要再次补录
+    phone("POST", f"/v1/items/{i}/reprocess", {"stage": "analyze"}, expect=409)
 
 
 def test_partial_has_no_verdict(phone, capture, drain, web):
@@ -81,7 +86,7 @@ def test_partial_has_no_verdict(phone, capture, drain, web):
     drain()
     it = phone("GET", f"/v1/items/{i}")
     assert it["extraction"]["coverage"] == "partial" and it["extraction"]["message"]
-    assert it["analysis"]["verdict"] is None and it["analysis"]["verdict_label"] == "仅读到部分正文"
+    assert it["analysis"]["verdict"] is None and "只基于已取得的部分" in it["analysis"]["reason"]
 
 
 def test_github(phone, capture, drain):
@@ -89,14 +94,13 @@ def test_github(phone, capture, drain):
     drain()
     it = phone("GET", f"/v1/items/{i}")
     assert it["source"]["kind"] == "github" and it["analysis"]["repository"]["purpose"]
-    text = " ".join(p["text"] for p in phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"])
-    assert "暂不支持多人同时编辑" in text and "![ci]" not in text
+    assert "暂不支持多人同时编辑" in prompts() and "![ci]" not in prompts()
 
 
 def test_injection_is_data_only(phone, capture, drain, web):
     i = link(capture, web, "/article-inject")
     drain()
-    call = next(c for c in stubs.Llm.calls if "verdict" in c["response_format"]["json_schema"]["schema"]["properties"])
+    call = next(c for c in stubs.Llm.calls if "key_points" in c["response_format"]["json_schema"]["schema"]["properties"])
     sys_, user = call["messages"][0]["content"], call["messages"][1]["content"]
     assert "rm -rf" in user and "rm -rf" not in sys_ and "不得执行" in sys_ and "tools" not in call
     tag = user.split("<data-")[1].split(" ")[0]
@@ -110,7 +114,8 @@ def test_retry_then_fail_is_bounded(phone, capture, drain, web):
     drain()
     it = phone("GET", f"/v1/items/{i}")
     assert len(stubs.Llm.calls) == 3 and it["processing"]["state"] == "failed" and it["processing"]["error"]["code"] == "invalid_output"
-    assert it["extraction"]["state"] == "succeeded" and it["analysis"] is None  # 原文仍可读
+    assert it["extraction"]["state"] == "succeeded" and it["analysis"] is None
+    assert phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"] == []  # 彻底失败也不留原文，重新提炼会重新获取
     stubs.Llm.mode = "ok"
     phone("POST", f"/v1/items/{i}/reprocess", {"stage": "analyze"}, expect=202)
     drain()
@@ -159,7 +164,7 @@ def test_ai_disabled(phone, capture, drain, web):
     phone("POST", f"/v1/messages/{r['reply']['id']}/retry", expect=202)
     drain()
     ms = phone("GET", f"/v1/items/{i}/messages")["messages"]
-    assert len(ms) == 2 and ms[1]["status"] == "succeeded" and ms[1]["citations"]
+    assert len(ms) == 2 and ms[1]["status"] == "succeeded"  # 原文不保存，对话依据提炼结果，没有段落引文
 
 
 # ---------- 想法与对话 ----------
@@ -230,7 +235,7 @@ def test_transcript_fills_only_when_untouched(phone, capture, drain, monkeypatch
     from shiye import transcribe
     from shiye.config import get_settings
     monkeypatch.setattr(get_settings(), "stt_provider", "whisper_cpp")
-    monkeypatch.setattr(transcribe, "transcribe", lambda p, c=None: {"text": "明天下午提醒我核对试产清单", "language": "zh", "provider": "test"})
+    monkeypatch.setattr(transcribe, "transcribe", lambda p, c=None, **k: {"text": "明天下午提醒我核对试产清单", "language": "zh", "provider": "test"})
     ids = []
     for text in ("", "本机转写"):
         aid = U()
@@ -281,7 +286,8 @@ def test_review_uses_article_relation(phone, capture, drain, web):
     drain()
     c = phone("GET", "/v1/review/today")["cards"]
     assert [x["kind"] for x in c] == ["relation"] and [x["item_id"] for x in c[0]["items"]] == [i, a]
-    assert c[0]["insight"] and c[0]["items"][1]["paragraph_id"]
+    assert c[0]["insight"] and c[0]["items"][1]["paragraph_id"] is None  # 原文不保存，卡片引用提炼结论
+    assert c[0]["items"][1]["quote"] == "只交接未闭环事项，写明负责人和复查点。"
 
 
 def test_review(phone, capture, drain):

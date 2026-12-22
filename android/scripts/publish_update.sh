@@ -5,9 +5,15 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANDROID_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION_FILE="$ANDROID_DIR/version.properties"
 
-SSH_HOST="racknerd"
-REMOTE_DIR="/srv/shiye-android-updates"
-BASE_URL="https://inbox.plusdoit.com/android"
+# 部署目标从环境变量或本机 ~/.config/shiye/publish.env 读取，不写入仓库
+PUBLISH_ENV="$HOME/.config/shiye/publish.env"
+if [[ -f "$PUBLISH_ENV" ]]; then
+    source "$PUBLISH_ENV"
+fi
+SSH_HOST="${SHIYE_SSH_HOST:-}"
+REMOTE_DIR="${SHIYE_REMOTE_DIR:-/srv/shiye-android-updates}"
+BASE_URL="${SHIYE_UPDATE_BASE_URL:-}"
+BASE_URL="${BASE_URL%/}"
 RELEASE_NOTES="体验优化与问题修复"
 KEEP_COUNT=3
 BUMP=false
@@ -24,8 +30,8 @@ usage() {
   --version-code <N>     指定并写入 VERSION_CODE
   --version-name <X.Y.Z> 指定并写入 VERSION_NAME
   --notes <文本>         本次更新说明（显示在客户端更新弹窗与下载页）
-  --host <ssh-host>      目标 SSH 主机别名（默认: racknerd）
-  --base-url <url>       公开访问基础 URL（默认: https://inbox.plusdoit.com/android）
+  --host <ssh-host>      目标 SSH 主机别名（默认: $SHIYE_SSH_HOST）
+  --base-url <url>       公开访问基础 URL（默认: $SHIYE_UPDATE_BASE_URL）
   --remote-dir <dir>     远程静态目录（默认: /srv/shiye-android-updates）
   --keep <N>             服务器保留最近 N 个 APK（默认: 3）
   --skip-tests           跳过 Gradle 单元测试
@@ -48,6 +54,11 @@ while [[ $# -gt 0 ]]; do
         *) echo "未知参数: $1" >&2; usage; exit 1 ;;
     esac
 done
+
+if [[ -z "$SSH_HOST" || -z "$BASE_URL" ]]; then
+    echo "错误: 缺少部署目标。请在 $PUBLISH_ENV 中设置 SHIYE_SSH_HOST 与 SHIYE_UPDATE_BASE_URL，或传入 --host 与 --base-url。" >&2
+    exit 1
+fi
 
 if [[ ! -f "$VERSION_FILE" ]]; then
     echo "缺少 $VERSION_FILE" >&2
@@ -89,9 +100,9 @@ fi
 echo "==> 构建拾页 Android Release v${VERSION_NAME} (${VERSION_CODE})"
 pushd "$ANDROID_DIR" >/dev/null
 if [[ "$SKIP_TESTS" == true ]]; then
-    ./gradlew :app:assembleRelease
+    ./gradlew :app:assembleRelease -PupdateManifestUrl="$BASE_URL/latest.json"
 else
-    ./gradlew :app:testDebugUnitTest :app:assembleRelease
+    ./gradlew :app:testDebugUnitTest :app:assembleRelease -PupdateManifestUrl="$BASE_URL/latest.json"
 fi
 popd >/dev/null
 

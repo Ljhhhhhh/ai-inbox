@@ -27,6 +27,9 @@
 5. **Android 签名一致性与发版规范**：
    - 构建或发布 Android APK 前，**必须先阅读并遵守** [docs/android-release-signing.md](docs/android-release-signing.md)。
    - `debug` 与 `release` 统一使用持久化密钥 `~/.config/shiye/android-release.jks`（预期证书 SHA-256 锁定在 `android/version.properties` 的 `EXPECTED_CERT_SHA256`），严禁随意重新生成 keystore 或发布指纹不匹配的 APK。
+6. **macOS 交互光标与禁用手势规范**：
+   - 修改或新增 macOS SwiftUI 交互控件前，**必须遵守** [docs/macos-cursor-guidelines.md](docs/macos-cursor-guidelines.md)。
+   - 严禁在业务视图中使用 `.onHover` + `NSCursor.*.set()` 或 `hitTest -> nil` 的 `addCursorRect`；统一使用 [Design.swift](macos/Sources/Shiye/Design.swift) 基于 `WindowCursorManager` 窗口级几何仲裁的 `.pointer()` / `.pointer(disabled:)` / `.cursor(_:)`（可用态手型、禁用态 `operationNotAllowed`）；严禁把 `.disabled(...)` 写在 `.pointer()` 之前，并保持 `macos/Tests/ShiyeTests/CursorTests.swift` 门禁通过。
 
 ## 常用验证命令
 

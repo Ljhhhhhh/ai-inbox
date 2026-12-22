@@ -13,8 +13,8 @@ from . import models as m
 from .api import limits
 from .auth import current_device
 from .config import get_settings
-from .db import tx
-from .errors import ApiError, not_found
+from .db import J, tx
+from .errors import ApiError, not_found, validation
 from .items import blob_path, get_item
 from .jobs import cancel, enqueue
 from .store import drafts_json, items_json, messages_json, questions_json, reminders_json, settings_json, touch
@@ -57,7 +57,7 @@ def capabilities(_: dict = Depends(current_device)):
                "reason": ai_why},
         "vision": {"available": vis, "provider": vis_prov, "model": vis_model,
                    "inference_location": (s.ai_inference_location or LOCATION.get(vis_prov)) if vis_prov != "none" else None,
-                   "data_sent": "图片附件" if vis else None, "reason": vis_why},
+                   "data_sent": "图片附件、帖文配图和视频画面" if vis else None, "reason": vis_why},
         "transcription": {"available": stt, "provider": s.stt_provider, "model": s.stt_model or (
             s.stt_whisper_model.stem if s.stt_whisper_model else None), "inference_location": remote(s.stt_provider) if stt else None,
             "data_sent": "录音" if stt and s.stt_provider == "openai_compatible" else None, "reason": stt_why},
@@ -216,6 +216,18 @@ def settings_patch(b: m.SettingsPatch, op: Op = Depends(operation)):
         if cur["version"] != b.base_version:
             raise ApiError(409, "version_conflict", "设置已在另一台设备上修改。", {"fields": ["settings"], "conflict_ids": [], "current": cur})
         vals = {k: getattr(b, k) for k in b.model_fields_set - {"base_version"} if getattr(b, k) is not None}
+        if "assessment_dimensions" in vals:
+            vals["assessment_dimensions"] = J([d.model_dump() for d in vals["assessment_dimensions"]])
+        cats = vals.get("categories", cur["categories"])
+        if "category_notes" in vals:
+            if unknown := [k for k in vals["category_notes"] if k not in cats]:
+                raise validation("category_notes", f"分类说明里的“{unknown[0]}”不在分类列表中。")
+        if "categories" in vals or "category_notes" in vals:
+            # 只改分类列表的旧客户端照常保存，已不存在分类的说明随之清掉
+            notes = vals.get("category_notes", cur["category_notes"])
+            vals["category_notes"] = J({k: v for k, v in notes.items() if k in cats and v})
+        if "categories" in vals:
+            vals["categories"] = J(vals["categories"])
         if vals:
             c.execute(f"UPDATE settings SET {', '.join(f'{k} = %s' for k in vals)}, version = version + 1, updated_at = now()",
                       tuple(vals.values()))

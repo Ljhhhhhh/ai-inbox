@@ -9145,6 +9145,33 @@
       "type": "string",
       "title": "Summary"
      },
+     "category": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Category"
+     },
+     "key_points": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Key Points",
+      "default": []
+     },
+     "assessments": {
+      "items": {
+       "$ref": "#/components/schemas/Assessment"
+      },
+      "type": "array",
+      "title": "Assessments",
+      "default": []
+     },
      "reason": {
       "type": "string",
       "title": "Reason"
@@ -9244,6 +9271,56 @@
      "citations"
     ],
     "title": "AnswerPoint"
+   },
+   "Assessment": {
+    "properties": {
+     "dimension": {
+      "type": "string",
+      "title": "Dimension"
+     },
+     "label": {
+      "type": "string",
+      "title": "Label"
+     },
+     "level": {
+      "type": "string",
+      "enum": [
+       "low",
+       "medium",
+       "high"
+      ],
+      "title": "Level"
+     },
+     "level_label": {
+      "type": "string",
+      "title": "Level Label"
+     },
+     "reason": {
+      "type": "string",
+      "title": "Reason"
+     },
+     "higher_is_better": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Higher Is Better"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "dimension",
+     "label",
+     "level",
+     "level_label",
+     "reason"
+    ],
+    "title": "Assessment"
    },
    "Attachment": {
     "properties": {
@@ -10587,6 +10664,87 @@
     },
     "type": "object",
     "title": "DevicePatch"
+   },
+   "Dimension": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     },
+     "description": {
+      "type": "string",
+      "title": "Description"
+     },
+     "higher_is_better": {
+      "type": "boolean",
+      "title": "Higher Is Better"
+     },
+     "levels": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Levels"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "description",
+     "higher_is_better",
+     "levels"
+    ],
+    "title": "Dimension"
+   },
+   "DimensionIn": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "maxLength": 12,
+      "minLength": 1,
+      "title": "Name"
+     },
+     "description": {
+      "type": "string",
+      "maxLength": 300,
+      "title": "Description",
+      "default": ""
+     },
+     "higher_is_better": {
+      "type": "boolean",
+      "title": "Higher Is Better"
+     },
+     "levels": {
+      "items": {
+       "type": "string",
+       "maxLength": 8,
+       "minLength": 1
+      },
+      "type": "array",
+      "maxItems": 3,
+      "minItems": 3,
+      "title": "Levels"
+     }
+    },
+    "type": "object",
+    "required": [
+     "id",
+     "name",
+     "higher_is_better",
+     "levels"
+    ],
+    "title": "DimensionIn"
    },
    "Draft": {
     "properties": {
@@ -13249,6 +13407,27 @@
       "type": "string",
       "title": "Personal Context"
      },
+     "assessment_dimensions": {
+      "items": {
+       "$ref": "#/components/schemas/Dimension"
+      },
+      "type": "array",
+      "title": "Assessment Dimensions"
+     },
+     "categories": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Categories"
+     },
+     "category_notes": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "type": "object",
+      "title": "Category Notes"
+     },
      "updated_at": {
       "type": "string",
       "format": "date-time",
@@ -13265,6 +13444,9 @@
      "relations_enabled",
      "ai_enabled",
      "personal_context",
+     "assessment_dimensions",
+     "categories",
+     "category_notes",
      "updated_at"
     ],
     "title": "SettingsOut"
@@ -13344,6 +13526,60 @@
        }
       ],
       "title": "Personal Context"
+     },
+     "assessment_dimensions": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/DimensionIn"
+        },
+        "type": "array",
+        "maxItems": 10,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Assessment Dimensions"
+     },
+     "categories": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "maxLength": 16,
+         "minLength": 1
+        },
+        "type": "array",
+        "maxItems": 30,
+        "minItems": 1
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Categories"
+     },
+     "category_notes": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "type": "string",
+         "maxLength": 100
+        },
+        "propertyNames": {
+         "maxLength": 16,
+         "minLength": 1
+        },
+        "type": "object",
+        "maxProperties": 30
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Category Notes"
      }
     },
     "type": "object",

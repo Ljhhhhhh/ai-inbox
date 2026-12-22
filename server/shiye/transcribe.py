@@ -1,12 +1,12 @@
 """语音转写适配器。音频先经 ffmpeg 归一化，限制协议与时长。"""
+import json
 import os
 import re
 import tempfile
+import time
 from pathlib import Path
 
-import httpx
-
-from . import proc
+from . import llm, proc, usage
 from .config import get_settings
 from .jobs import JobError, Superseded
 
@@ -47,7 +47,28 @@ def probe_duration(path: Path, cancelled=None) -> float | None:
         return None
 
 
-def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200) -> dict:
+def probe_streams(path: Path, cancelled=None) -> tuple[bool, bool] | None:
+    """返回 (有画面, 有声音)。音频文件的封面图不算画面。探测失败时返回 None。"""
+    s = get_settings()
+    ffprobe_bin = s.stt_ffmpeg_bin[:-6] + "ffprobe" if s.stt_ffmpeg_bin.endswith("ffmpeg") else "ffprobe"
+    try:
+        code, out, _ = proc.run(
+            [ffprobe_bin, "-v", "error", "-protocol_whitelist", "file,pipe",
+             "-show_entries", "stream=codec_type:stream_disposition=attached_pic", "-of", "json", str(path)],
+            timeout=15, cancelled=cancelled,
+        )
+        streams = json.loads(out)["streams"] if code == 0 else None
+    except (proc.ProcMissing, proc.ProcTimeout, ValueError, KeyError):
+        return None
+    except proc.ProcCancelled:
+        raise Superseded from None
+    if streams is None:
+        return None
+    return (any(x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic") for x in streams),
+            any(x.get("codec_type") == "audio" for x in streams))
+
+
+def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200, job_id=None) -> dict:
     s = get_settings()
     ok, why = status()
     if not ok:
@@ -73,25 +94,63 @@ def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200) -> dict:
                     raise JobError("transcription_failed", "语音转写失败。可以重试或手动输入。", retryable=True)
                 text, model = out.read_text("utf-8", "replace"), s.stt_whisper_model.stem
             else:
-                h = {"Authorization": f"Bearer {s.stt_api_key.get_secret_value()}"} if s.stt_api_key else {}
-                with wav.open("rb") as f:
-                    r = httpx.post(s.stt_base_url.rstrip("/") + "/audio/transcriptions", headers=h,
-                                   data={"model": s.stt_model, "language": s.stt_language},
-                                   files={"file": ("audio.wav", f, "audio/wav")}, timeout=s.stt_timeout_seconds)
-                if r.status_code >= 400:
-                    raise JobError("transcription_failed", "语音转写服务返回错误。", retryable=r.status_code >= 500 or
-                                   r.status_code == 429)
-                text, model = r.json()["text"], s.stt_model
+                # 云端接口有上传体积上限（OpenRouter 为 25 MB），WAV 20 分钟约 37 MB；压成单声道 MP3 后约 7 MB
+                upload, name, mime = wav, "audio.wav", "audio/wav"
+                mp3 = Path(d) / "a.mp3"
+                code, _, _ = proc.run([s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                                       "-i", str(wav), "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)],
+                                      timeout=s.stt_timeout_seconds, cancelled=cancelled)
+                if code == 0 and mp3.is_file() and mp3.stat().st_size > 0:
+                    upload, name, mime = mp3, "audio.mp3", "audio/mpeg"
+                # WAV 为 16 kHz 单声道 16 位，时长可由大小直接得出
+                seconds = max(0.0, (wav.stat().st_size - 44) / 32000)
+                text, model = _cloud(upload, name, mime, seconds, cancelled, job_id), s.stt_model
     except proc.ProcMissing:
         raise JobError("transcription_unavailable", "服务器缺少音频处理程序。") from None
     except proc.ProcTimeout:
         raise JobError("transcription_timeout", "语音转写超时。", retryable=True) from None
     except proc.ProcCancelled:
         raise Superseded from None
-    except (httpx.HTTPError, KeyError, ValueError):
-        raise JobError("transcription_failed", "暂时连接不上语音转写服务。", retryable=True) from None
     text = re.sub(r"\[(?:BLANK_AUDIO|MUSIC|音乐)\]|\((?:音乐|静音)\)", "", text)
     text = re.sub(r"(?<=[㐀-鿿，。！？、])\s*\n\s*(?=[㐀-鿿])", "", text).strip()
     if not text:
         raise JobError("no_speech", "没有识别到语音内容。可以回听或手动输入。")
     return {"text": text, "language": s.stt_language, "provider": f"{s.stt_provider}/{model}"}
+
+
+def _cloud(upload: Path, name: str, mime: str, seconds: float, cancelled, job_id) -> str:
+    """云端转写计入 ai_usage 与每日上限，成功、失败、取消都留记录。"""
+    s = get_settings()
+    rid = usage.reserve(job_id, "transcribe", s.stt_provider, s.stt_model, "stt-1")
+    t, code, cost = time.monotonic(), "transcription_failed", None
+    try:
+        h = {"Authorization": f"Bearer {s.stt_api_key.get_secret_value()}"} if s.stt_api_key else {}
+        r = llm.post(s.stt_base_url.rstrip("/") + "/audio/transcriptions", cancelled, headers=h,
+                     data={"model": s.stt_model, "language": s.stt_language},
+                     files={"file": (name, upload.read_bytes(), mime)}, timeout=s.stt_timeout_seconds,
+                     timeout_error=("transcription_timeout", "语音转写超时。"),
+                     error=("transcription_failed", "暂时连接不上语音转写服务。"))
+        try:
+            body = r.json()
+        except ValueError:
+            body = None
+        cost = usage.cost_of(body)
+        if r.status_code >= 400:
+            raise JobError("transcription_failed", "语音转写服务返回错误。", retryable=r.status_code >= 500 or
+                           r.status_code == 429)
+        if body is None:
+            raise JobError("transcription_failed", "语音转写服务返回错误。", retryable=True)
+        if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+            # 部分上游把错误（如单次时长超限）包在 200 响应体里，不当作网络问题反复重试
+            raise JobError("transcription_failed", "语音转写服务返回错误。")
+        code = None
+        return body["text"]
+    except JobError as e:
+        code = e.code
+        raise
+    except proc.ProcCancelled:
+        code = "cancelled"
+        raise
+    finally:
+        usage.record(rid, error_code=code, latency_ms=int((time.monotonic() - t) * 1000), model=s.stt_model,
+                     audio_seconds=seconds, cost=cost)

@@ -26,3 +26,6 @@ macos/验收记录.md
 qa/build_pack.py
 qa/check_pack.py
 *.log
+# 含真实数据的设计稿截图
+openpencil-v1/Shiye-24*.png
+openpencil-v1/Shiye-25*.png

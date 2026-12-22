@@ -169,13 +169,23 @@ struct ServerCapabilities {
     }
     let aiAvailable: Bool
     let aiDescription: String
+    let aiProvider: String?
+    let aiModel: String?
+    let aiInferenceLocation: String?
+    let aiDataSent: String?
+    let aiReason: String?
     let knowledge: [Knowledge]
 
     init(_ json: JSON) {
         let ai = json.object("ai")
         aiAvailable = ai.flag("available")
-        aiDescription = [ai.string("provider"), ai.string("model"), ai.string("inference_location"),
-                         ai.string("data_sent"), ai.string("reason")].compactMap { $0 }.joined(separator: " · ")
+        aiProvider = ai.string("provider")
+        aiModel = ai.string("model")
+        aiInferenceLocation = ai.string("inference_location")
+        aiDataSent = ai.string("data_sent")
+        aiReason = ai.string("reason")
+        aiDescription = [aiProvider, aiModel, aiInferenceLocation, aiDataSent, aiReason]
+            .compactMap { $0 }.joined(separator: " · ")
         knowledge = json.objects("knowledge").compactMap {
             guard let target = $0.string("target").flatMap(KnowledgeTarget.init(rawValue:)) else { return nil }
             return Knowledge(target: target, available: $0.flag("available") && $0.flag("writable"),
@@ -221,6 +231,7 @@ enum WireMapping {
             entry.source = Source(rawValue: rawKind) ?? (sourceUrl != nil ? .web : entry.source)
         }
         entry.sourceUrl = sourceUrl
+        entry.author = source.string("author")
         entry.siteName = source.string("site_name")
         entry.archived = json.flag("archived")
         entry.bookmarked = json.flag("bookmarked")
@@ -242,6 +253,15 @@ enum WireMapping {
             recommendations: analysis.objects("recommended_sections").compactMap {
                 guard let id = $0.string("paragraph_id") else { return nil }
                 return Recommendation(paragraphId: id, reason: $0.string("reason") ?? "")
+            },
+            oneLine: analysis.string("one_line"),
+            category: analysis.string("category"),
+            keyPoints: (analysis["key_points"] as? [String])?.filter { !$0.isEmpty },
+            assessments: analysis.objects("assessments").compactMap {
+                guard let label = $0.string("label"), let levelLabel = $0.string("level_label") else { return nil }
+                return Assessment(dimension: $0.string("dimension") ?? "", label: label, level: $0.string("level") ?? "",
+                                  levelLabel: levelLabel, reason: $0.string("reason") ?? "",
+                                  higherIsBetter: $0["higher_is_better"] as? Bool)
             })
         let processing = json.object("processing")
         entry.processingPending = ["queued", "running", "retrying"].contains(processing.string("state") ?? "")
@@ -316,7 +336,8 @@ enum WireMapping {
         guard let id = json.uuid("item_id") else { return nil }
         return Citation(entryId: id, paragraphId: json.string("paragraph_id") ?? json.uuid("message_id").map { "message-\($0.uuidString)" },
                         title: json.string("title") ?? "原始记录",
-                        source: json.number("section_index").map { "第 \($0) 段" } ?? "原始依据",
+                        source: json.number("section_index").map { "第 \($0) 段" }
+                            ?? ["analysis": "内容提炼", "attachment": "附件识别"][json.string("field") ?? ""] ?? "原始依据",
                         quote: json.string("quote") ?? json.string("snippet") ?? "")
     }
 
@@ -345,7 +366,7 @@ enum WireMapping {
         return paragraphs.compactMap {
             guard let id = $0.string("id"), let text = $0.string("text") else { return nil }
             let section = $0.number("section_index") ?? $0.number("index") ?? 1
-            return Paragraph(id: id, title: headings[section] ?? "第 \(section) 段", text: text, sectionIndex: section)
+            return Paragraph(id: id, title: headings[section] ?? "第 \(section) 段", text: text, sectionIndex: section, kind: $0.string("kind"))
         }
     }
 }

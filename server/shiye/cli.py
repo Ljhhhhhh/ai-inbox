@@ -20,7 +20,9 @@ def main() -> None:
     e.add_argument("--keep-devices", action="store_true", help="保留备份中的设备，仅在确认备份之后没有撤销过设备时使用")
     e.add_argument("--version-floor", type=int, default=0, help="恢复前旧库对外发布的最大实体或提醒计划版本")
     sub.add_parser("reindex", help="重建检索索引")
+    sub.add_parser("purge-originals", help="丢弃已提炼记录中保存的原文正文（不可恢复），并重建这些记录的索引")
     sub.add_parser("check-ai", help="用一句固定文本验证智能体可用")
+    sub.add_parser("usage", help="按用途和模型列出近期调用次数与用量").add_argument("--days", type=int, default=7)
     o = sub.add_parser("openapi", help="导出 OpenAPI")
     o.add_argument("path", type=Path)
     a = p.parse_args()
@@ -41,6 +43,11 @@ def main() -> None:
     elif a.cmd == "openapi":
         from .main import app
         a.path.write_text(json.dumps(app.openapi(), ensure_ascii=False, indent=1) + "\n", "utf-8")
+    elif a.cmd == "usage":
+        from .usage import format_report, report
+        days = max(1, a.days)
+        with db.tx() as conn:
+            print(format_report(report(conn, days), days))
     elif a.cmd == "check-ai":
         from .llm import check
         print(json.dumps(check(), ensure_ascii=False, indent=2))
@@ -67,6 +74,16 @@ def main() -> None:
                 for i in ids:
                     reindex(conn, i)
                 print(f"已重建 {len(ids)} 条记录的索引。")
+            elif a.cmd == "purge-originals":
+                from .processing import purge_original
+                from .store import reindex
+                ids = [r["item_id"] for r in conn.execute(
+                    "SELECT DISTINCT s.item_id FROM snapshots s JOIN items i ON i.id = s.item_id "
+                    "WHERE s.paragraphs <> '[]'::jsonb AND i.analysis IS NOT NULL")]
+                for i in ids:
+                    purge_original(conn, i)
+                    reindex(conn, i)
+                print(f"已丢弃 {len(ids)} 条记录的原文。")
     db.close_pool()
     sys.exit(0)
 

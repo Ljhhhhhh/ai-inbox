@@ -15,7 +15,7 @@
 3. **禁止复用用户 `attachments` 表存抓取媒体**：`server/shiye/store.py` 对 `attachments` 使用 `SELECT *`，且 `server/shiye/models.py` 中 `Attachment(Out)` 启用 `extra="forbid"`；同时 `run_reply`、删除、导出与客户端详情页都把 `attachments` 视为用户上传附件。社媒多模态提取只在 `/tmp` 临时目录处理，提取结果写入 `Snapshot` 后立即清理临时文件。若未来需要长期展示社媒原图，必须新建独立表（如 `extracted_assets`）与显式字段投影接口，不得改动用户附件契约。
 4. **枚举演进先双端后服务端**：在服务端输出 `xiaohongshu`、`douyin`、`bilibili` 之前，必须先为 macOS（`macos/Sources/Shiye/Models.swift`）和 Android（`android/app/src/main/java/app/shiye/mobile/Models.kt`、`RecordRow.kt`）补齐新平台定义与未知枚举回退（回退 `.web` / 通用链接），避免旧客户端整条记录解码失败。
 5. **全链路 SSRF 防护与子进程隔离**：所有外发 HTTP 请求（短链重定向、第三方 API、媒体 CDN 下载、由 `yt-dlp` 解析出的媒体直链）都必须在 Python 侧通过公网 IP 固定校验、域名白名单、重定向次数上限与流式字节限额。`ffmpeg` 只能读取已落地在 `/tmp` 临时目录的本地文件（`-protocol_whitelist file,pipe`），严禁把任意远端 URL 直接传给 `ffmpeg` 下载。
-6. **原文可溯源与诚实范围**：图文 OCR、平台字幕、口播转写统一按结构化小标题写入 `Snapshot.paragraphs`，不改写作者原文，保证 `run_analyze` 的 `ground()` 逐字核对与 `reindex()` 检索语义一致。任一多模态环节未开启、超限或失败时，明确标为 `coverage="partial"` 并在 `extraction.message` 说明原因。
+6. **原文可溯源与诚实范围**：图文 OCR、平台字幕、口播转写统一按结构化小标题写入 `Snapshot.paragraphs`，不改写作者原文，保证 `run_analyze` 的 `ground()` 逐字核对。**原文用后即弃**：`run_analyze` 写入提炼结果（或 analyze 彻底失败）后调用 `purge_original()` 清空 `Snapshot.paragraphs`，原文不进入检索，也不随提炼保存引文；重新提炼时 `reprocess` 自动改走 `extract` 重新获取（可命中 `social_fetch_cache` 短期缓存，默认 24 小时后由 worker 清理）。任一多模态环节未开启、超限或失败时，明确标为 `coverage="partial"` 并在 `extraction.message` 说明原因（唯一例外：识图未开启的视频，口播转写成功时仍为 `full`，但 `message` 说明未读取画面）。**识别结果加密暂存 24 小时**（`server/shiye/reccache.py`，表 `recognition_cache`）：成功的配图识别、画面识别和语音转写以 Fernet 密文保存，仅供重新提炼时免去重复调用。缓存键含媒体标识（URL 中不随签名变化的部分）、种类、图片序号、模型、提示词版本，转写还含语言；按 `item_id` 隔离，删除记录时立即清除，到期由 worker 清理且读取时也检查到期。密钥取 `SHIYE_CACHE_KEY`，未设置时在 `/data/cache.key` 生成（0600），不进数据库、日志、导出和备份脚本。密钥丢失或密文损坏按未命中处理并删除该行。命中时不调用模型、不计入调用上限；转写和画面都命中时不再下载视频。暂存不进检索、接口和导出，`purge_original()` 行为不变。
 
 ## 3. 单 `extract` Job 执行流水线
 
@@ -30,9 +30,9 @@ worker: run_extract(job, cancelled)
   │     ├─ Layer 1 [免费优先]：公众号直连 / FxTwitter(X) / yt-dlp(B站字幕) / trafilatura(通用网页)
   │     └─ Layer 2 [TikHub 统一兜底]：先查 social_fetch_cache → 未命中时原子预留配额并调用 TikHub → 写缓存
   ├─ 3. 多模态补全（仅在 /tmp 临时目录，透传 cancelled 事件，finally 清理）
-  │     ├─ 图文帖（含配图且 Vision 可用）：流式下载前 N 张图 → Vision OCR → 组装配图段落
-  │     ├─ 有字幕视频：直接清洗字幕 → 组装字幕段落（0 转写成本）
-  │     ├─ 无字幕视频（且 STT 可用）：校验时长/体积 → 下载音轨或本地抽音轨 → STT → 组装转写段落
+  │     ├─ 图文帖（含配图且 Vision 可用）：最多 3 张并行下载识别，按原图顺序组装配图段落
+  │     ├─ 有字幕视频（B站）：直接清洗字幕 → 组装字幕段落。不下载媒体，因此也不识别画面
+  │     ├─ 无字幕视频：口播与画面分别处理。STT 可用则转写；Vision 可用则抽最多 6 帧、一次请求识别
   │     └─ 未开启 Vision/STT 或超限/部分失败：保留已得文字，标 coverage="partial" 并写明原因
   ├─ 4. 写库栅栏与原子提交
   │     └─ write() 事务内校验 fence(conn, job) 且未被 manual_content 覆盖
@@ -42,6 +42,7 @@ worker: run_extract(job, cancelled)
 
 ### 3.1 短链展开与去重边界
 
+- **展开方式**（`fetch.expand_url`）：每跳先做 SSRF 校验；HEAD 返回任何错误（如 `xhslink.com/o/…` 对 HEAD 回 404）都改用 GET 再试；一旦离开短链域名立即停止跟随，不继续追目标站的跳转（海外服务器访问 `www.xiaohongshu.com` 会被导向 `rednote.com` 登录错误页，追过去会被误判为普通网页）。
 - **同步去重不变**：`capture()` 仅对已规范化的链接按现有规则合并去重。
 - **异步展开冲突处理**：`run_extract` 展开短链后更新当前条目的 `canonical_url` 和 `source_kind`（保留原始 `url` 与 `raw_text` 不变）。若发现数据库中已存在相同 `canonical_url` 的其他未删除条目，**不异步删除或合并当前条目**（避免客户端已创建记录突然收到 `410`），而是照常写入本条快照（可直接复用缓存结果节省外部调用）。
 - **元数据写入优先级**：永远不覆盖用户主动修改过的字段（`title_source='user'`、`type_source='user'`、`body_edited=true`）。`title`、`author`、`site_name`、`published_at` 仅在本次 `extract` 成功落库时按“结构化接口 > 网页 meta > 自动回退值”更新。
@@ -61,6 +62,14 @@ worker: run_extract(job, cancelled)
   图中文字：
   ……
   ```
+- **视频画面**（与口播转写同在一个 Snapshot）：
+  ```markdown
+  # 画面内容
+  ## 约 00:12
+  画面描述：……
+  图中文字：
+  ……
+  ```
 - **音视频帖**：
   ```markdown
   # 视频简介
@@ -70,11 +79,17 @@ worker: run_extract(job, cancelled)
   （按自然句或语义段落切分，避免单段过长）
   ```
 
+### 3.3 视频口播与画面
+
+- **音源与画面源分开传递**（`Fetched.media_audio` / `media_video`）。抖音的 `audio_url` 取自 `music.play_url`，是配乐而不是口播，有视频时转写一律用视频里的声音。B站转写用独立音频流，抽帧另选视频流（360p 以上中最小的 H.264）。
+- **抽帧**（`server/shiye/frames.py`）：在本地文件上均匀取最多 36 个候选帧，按时间分段优先取变化最大处，去掉几乎相同的帧，最多保留 6 帧。`ffmpeg` 只读本地文件（`-protocol_whitelist file,pipe`），支持取消与超时。
+- **覆盖规则**：口播与画面都成功为 `full`；只有画面为 `partial`（依据画面提炼）；只有口播而画面识别失败为 `partial`；识图未开启时只转写，仍按 `full` 并在 `message` 说明。纯音频没有画面可取，不算失败。超时长、超体积规则与原来一致。
+
 ## 4. 五大平台分层路由规则
 
 | 平台 (`source_kind`) | 域名与短链 | 规范化稳定键 | Layer 1（免费优先） | 触发 Layer 2 降级条件 | Layer 2（TikHub 兜底） | 多模态策略 |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `xiaohongshu` | `xiaohongshu.com`、`www.xiaohongshu.com`、`xhslink.com` | `xiaohongshu.com/explore/{note_id}` | 仅短链展开提取 `note_id` | 始终走 Layer 2（未配置时报错提示补录） | 小红书笔记详情接口（区分图文与视频） | 图文：前 `N` 张图走 Vision OCR；视频：音频流走 STT |
+| `xiaohongshu` | `xiaohongshu.com`、`www.xiaohongshu.com`、`xhslink.com` | `xiaohongshu.com/explore/{note_id}` | 仅短链展开提取 `note_id` | 始终走 Layer 2（未配置时报错提示补录） | 小红书笔记详情接口（区分图文与视频） | 图文：前 `N` 张图走 Vision OCR；视频：音频流走 STT（视频笔记的 `image_list` 只是封面，有视频流时丢弃，不走 OCR） |
 | `douyin` | `douyin.com`、`www.douyin.com`、`iesdouyin.com`、`v.douyin.com` | `douyin.com/video/{aweme_id}` 或 `/note/{aweme_id}` | 仅短链展开提取 `aweme_id` | 始终走 Layer 2（未配置时报错提示补录） | 抖音作品详情接口（兼容视频与图文） | 图文：配图走 Vision OCR；视频：抽音轨走 STT |
 | `wechat` | `mp.weixin.qq.com` | 保留现有 `__biz/mid/idx/sn` 规则 | 保留现有 `fetch._wechat` 直连（0 成本） | 命中 `verification_required`、`empty_content`、403 或 429 | TikHub 公众号正文接口 | 正文直出 `Snapshot` |
 | `x` | `x.com`、`twitter.com`、`mobile.x.com`、`t.co` | `https://x.com/{user}/status/{id}` | FxTwitter API（`api.fxtwitter.com/{user}/status/{id}`），失败回退原 `oembed` | 401/403/404、长文仍截断或需完整 Thread | TikHub X/Twitter 推文详情接口 | 含配图且 Vision 可用时 OCR（最多 4 张） |
@@ -162,7 +177,10 @@ CREATE INDEX IF NOT EXISTS external_fetch_usage_at
 | `SHIYE_SOCIAL_MAX_CALLS_PER_DAY` | `100` | 付费聚合 API 每日调用上限（UTC 日历日） |
 | `SHIYE_SOCIAL_CACHE_TTL_HOURS` | `24` | 上游解析结果缓存时长（小时） |
 | `SHIYE_SOCIAL_FETCH_MEDIA` | `true` | 是否下载媒体执行 Vision OCR / STT |
-| `SHIYE_SOCIAL_MAX_IMAGES` | `6` | 单条帖文最多自动 OCR 的配图张数（超出提示 `partial`） |
+| `SHIYE_SOCIAL_MAX_IMAGES` | `20` | 单条帖文最多自动 OCR 的配图张数（超出提示 `partial`） |
+| `SHIYE_SOCIAL_IMAGE_CONCURRENCY` | `3` | 单条帖文同时下载并识别的配图数 |
+| `SHIYE_VISION_REASONING_EFFORT` | 空 | 仅识图请求（配图、画面、图片附件）发送 `reasoning.effort`；`none` 关闭思考 |
+| `SHIYE_CACHE_KEY` | 空 | 识别结果暂存的密钥；空则生成 `/data/cache.key` |
 | `SHIYE_SOCIAL_MAX_IMAGE_BYTES` | `10485760` | 单张图片上限（10 MiB） |
 | `SHIYE_SOCIAL_MAX_AUDIO_BYTES` | `104857600` | 单条音视频下载上限（100 MiB） |
 | `SHIYE_SOCIAL_MAX_AUDIO_SECONDS` | `1200` | 自动 STT 最长时长（20 分钟，超出标 `partial` 不自动转写） |

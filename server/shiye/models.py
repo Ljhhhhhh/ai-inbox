@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 def _tz(v: str) -> str:
@@ -173,6 +173,19 @@ class CardActionIn(In):
     until: Aware | None = None
 
 
+Category = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16)]
+CategoryNote = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=8)]
+
+
+class DimensionIn(In):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,31}$")
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12)]
+    description: str = Field("", max_length=300)
+    higher_is_better: bool
+    levels: list[Label] = Field(min_length=3, max_length=3)
+
+
 class SettingsPatch(In):
     base_version: int = Field(ge=1)
     timezone: Tz | None = None
@@ -181,6 +194,23 @@ class SettingsPatch(In):
     relations_enabled: bool | None = None
     ai_enabled: bool | None = None
     personal_context: str | None = Field(None, max_length=2000)
+    assessment_dimensions: list[DimensionIn] | None = Field(None, min_length=1, max_length=10)
+    categories: list[Category] | None = Field(None, min_length=1, max_length=30)
+    category_notes: dict[Category, CategoryNote] | None = Field(None, max_length=30)
+
+    @field_validator("assessment_dimensions")
+    @classmethod
+    def _unique_dimensions(cls, v):
+        if v is not None and len({d.id for d in v}) != len(v):
+            raise ValueError("维度 id 不能重复")
+        return v
+
+    @field_validator("categories")
+    @classmethod
+    def _unique_categories(cls, v):
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("分类不能重复")
+        return v
 
 
 class DraftSourceIn(In):
@@ -375,6 +405,15 @@ class Repository(Out):
     limitations: str
 
 
+class Assessment(Out):
+    dimension: str
+    label: str
+    level: Literal["low", "medium", "high"]
+    level_label: str
+    reason: str
+    higher_is_better: bool | None = None
+
+
 class Analysis(Out):
     id: UUID
     snapshot_id: UUID
@@ -383,6 +422,9 @@ class Analysis(Out):
     verdict_label: str
     one_line: str
     summary: str
+    category: str | None = None
+    key_points: list[str] = []
+    assessments: list[Assessment] = []
     reason: str
     recommended_sections: list[Recommended]
     evidence: list[Evidence]
@@ -741,6 +783,14 @@ class ReviewToday(Out):
     cards: list[Card]
 
 
+class Dimension(Out):
+    id: str
+    name: str
+    description: str
+    higher_is_better: bool
+    levels: list[str]
+
+
 class SettingsOut(Out):
     version: int
     timezone: str
@@ -749,6 +799,9 @@ class SettingsOut(Out):
     relations_enabled: bool
     ai_enabled: bool
     personal_context: str
+    assessment_dimensions: list[Dimension]
+    categories: list[str]
+    category_notes: dict[str, str]
     updated_at: datetime
 
 

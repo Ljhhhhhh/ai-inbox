@@ -47,8 +47,18 @@ enum Palette {
     static let syncBorder = Color(nsColor: dynamic((199, 218, 205), (42, 59, 53)))
     static let dotHalo = Color(nsColor: dynamic((212, 229, 217), (36, 59, 52)))
     static let line = Color(nsColor: dynamic((207, 218, 208), (42, 59, 53)))
-    static let index = Color(nsColor: dynamic((255, 255, 251), (20, 28, 26)))
+    static let index = Color(nsColor: dynamic((255, 255, 251), (15, 21, 19)))
+    static let settingsNav = Color(nsColor: dynamic((244, 244, 237), (14, 20, 18)))
     static let parchment = Color(nsColor: dynamic((243, 244, 235), (27, 40, 36)))
+    static let tagFill = Color(nsColor: dynamic((237, 242, 238), (27, 40, 36)))
+    static let tagBorder = Color(nsColor: dynamic((201, 215, 206), (42, 59, 53)))
+    static let badgeOrange = Color(nsColor: dynamic((199, 69, 31), (235, 111, 73)))
+    static let veil = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return isDark
+            ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.52)
+            : NSColor(srgbRed: 20 / 255, green: 62 / 255, blue: 53 / 255, alpha: 0.14)
+    })
 
     static func title(_ size: CGFloat) -> Font { .custom("Songti SC", size: size, relativeTo: .title) }
     static func sans(_ size: CGFloat = 15) -> Font { .custom("PingFang SC", size: size, relativeTo: .body) }
@@ -92,23 +102,257 @@ struct BrandMark: View {
     }
 }
 
+private struct CursorRectsSuspendedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var cursorRectsSuspended: Bool {
+        get { self[CursorRectsSuspendedKey.self] }
+        set { self[CursorRectsSuspendedKey.self] = newValue }
+    }
+}
+
+/// 基于窗口级 `WindowCursorManager` 的统一光标协调器：
+/// - 为什么不用 `NSView.addCursorRect`：在 SwiftUI `NSHostingView` 中，不拦截点击（`hitTest -> nil` / `.allowsHitTesting(false)`）
+///   的覆盖层 `NSView` 会被 AppKit 命中测试跳过，导致 `addCursorRect` 全部失效、退回默认箭头；
+/// - 为什么不用 `.onHover + NSCursor.set()`：相邻按钮 `onHover(false)` 会覆写邻居手型，且 `.disabled(true)` 会拦截 SwiftUI hover；
+/// - 本实现由每个交互控件挂载零拦截的 `CursorNSView` 登记几何热区，由 `WindowCursorManager` 统一监听鼠标移动与 `.cursorUpdate`：
+///   - 可用态恒为 `NSCursor.pointingHand`，禁用态恒为 `NSCursor.operationNotAllowed`；
+///   - 单源几何仲裁，彻底消灭相邻按钮串扰与 AppKit `.cursorUpdate` 覆写；
+///   - 自动用 `visibleRect` 裁切滚动区外不可见区域，浮层打开时自动跳过 `suspended` 底层热区。
+@MainActor
+final class WindowCursorManager {
+    static let shared = WindowCursorManager()
+
+    private final class WeakBox {
+        weak var view: CursorNSView?
+        init(_ view: CursorNSView) { self.view = view }
+    }
+
+    private var boxes: [WeakBox] = []
+    private var monitor: Any?
+    private var overriding = false
+
+    private init() {}
+
+    func register(_ view: CursorNSView) {
+        prune()
+        if !boxes.contains(where: { $0.view === view }) {
+            boxes.append(WeakBox(view))
+        }
+        installMonitorIfNeeded()
+        if let window = view.window {
+            window.acceptsMouseMovedEvents = true
+            refresh(in: window, checkFrontmost: true)
+        }
+    }
+
+    func unregister(_ view: CursorNSView) {
+        let oldWindow = view.window
+        boxes.removeAll { $0.view == nil || $0.view === view }
+        if let oldWindow {
+            refresh(in: oldWindow, checkFrontmost: true)
+        }
+    }
+
+    func update(_ view: CursorNSView) {
+        if let window = view.window {
+            window.acceptsMouseMovedEvents = true
+            refresh(in: window, checkFrontmost: true)
+        }
+    }
+
+    /// 计算窗口坐标 `windowPoint` 下应展示的光标；若未命中任何已登记交互热区则返回 `nil`。
+    func resolvedCursor(at windowPoint: NSPoint, in window: NSWindow) -> NSCursor? {
+        prune()
+        var bestCursor: NSCursor?
+        var bestArea = CGFloat.greatestFiniteMagnitude
+
+        for box in boxes {
+            guard let view = box.view,
+                  view.window === window,
+                  !view.suspended,
+                  !view.isHiddenOrHasHiddenAncestor,
+                  view.alphaValue > 0.01 else { continue }
+            let hitRect = view.bounds.intersection(view.visibleRect)
+            guard !hitRect.isEmpty else { continue }
+            let localPoint = view.convert(windowPoint, from: nil)
+            guard hitRect.contains(localPoint) else { continue }
+            let area = hitRect.width * hitRect.height
+            if area <= bestArea {
+                bestArea = area
+                bestCursor = view.activeCursor
+            }
+        }
+        return bestCursor
+    }
+
+    private func installMonitorIfNeeded() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .leftMouseUp, .scrollWheel]
+        ) { [weak self] event in
+            guard let self else { return event }
+            return self.handle(event)
+        }
+    }
+
+    private func handle(_ event: NSEvent) -> NSEvent? {
+        guard let window = event.window else { return event }
+        if event.type == .scrollWheel {
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.refresh(in: window, checkFrontmost: true)
+            }
+            return event
+        }
+        if event.type == .mouseExited {
+            let screenPoint = NSEvent.mouseLocation
+            if !window.frame.contains(screenPoint) {
+                if overriding {
+                    NSCursor.arrow.set()
+                    overriding = false
+                }
+                return event
+            }
+        }
+        let point = event.type == .mouseMoved || event.type == .mouseEntered || event.type == .leftMouseUp
+            ? event.locationInWindow
+            : window.mouseLocationOutsideOfEventStream
+
+        if let cursor = resolvedCursor(at: point, in: window) {
+            cursor.set()
+            overriding = true
+            // 拦截默认 cursorUpdate，防止 NSHostingView/NSScrollView 在同一帧将其覆写回默认箭头
+            if event.type == .cursorUpdate { return nil }
+            return event
+        }
+
+        if overriding {
+            restoreNonInteractiveCursor(at: point, in: window)
+            overriding = false
+        }
+        return event
+    }
+
+    private func refresh(in window: NSWindow, checkFrontmost: Bool) {
+        guard window.isVisible else { return }
+        let screenPoint = NSEvent.mouseLocation
+        guard window.frame.contains(screenPoint) else { return }
+        if checkFrontmost {
+            let frontNumber = NSWindow.windowNumber(at: screenPoint, belowWindowWithWindowNumber: 0)
+            guard frontNumber == window.windowNumber else { return }
+        }
+        let point = window.mouseLocationOutsideOfEventStream
+        if let cursor = resolvedCursor(at: point, in: window) {
+            cursor.set()
+            overriding = true
+        } else if overriding {
+            restoreNonInteractiveCursor(at: point, in: window)
+            overriding = false
+        }
+    }
+
+    private func restoreNonInteractiveCursor(at windowPoint: NSPoint, in window: NSWindow) {
+        if let hit = window.contentView?.hitTest(windowPoint),
+           hit is NSTextView || hit.enclosingScrollView?.documentView is NSTextView {
+            NSCursor.iBeam.set()
+        } else {
+            NSCursor.arrow.set()
+        }
+    }
+
+    private func prune() {
+        boxes.removeAll { $0.view == nil }
+    }
+}
+
+private struct CursorOverlay: NSViewRepresentable {
+    let cursor: NSCursor
+    let suspended: Bool
+
+    func makeNSView(context: Context) -> CursorNSView {
+        let view = CursorNSView()
+        view.configure(cursor: cursor, suspended: suspended)
+        return view
+    }
+
+    func updateNSView(_ nsView: CursorNSView, context: Context) {
+        nsView.configure(cursor: cursor, suspended: suspended)
+    }
+
+    static func dismantleNSView(_ nsView: CursorNSView, coordinator: ()) {
+        WindowCursorManager.shared.unregister(nsView)
+    }
+}
+
+final class CursorNSView: NSView {
+    private(set) var activeCursor: NSCursor = .pointingHand
+    private(set) var suspended = false
+
+    override var isOpaque: Bool { false }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func configure(cursor: NSCursor, suspended: Bool) {
+        let changed = activeCursor !== cursor || self.suspended != suspended
+        activeCursor = cursor
+        self.suspended = suspended
+        if window != nil {
+            WindowCursorManager.shared.register(self)
+            if changed {
+                WindowCursorManager.shared.update(self)
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            WindowCursorManager.shared.register(self)
+        } else {
+            WindowCursorManager.shared.unregister(self)
+        }
+    }
+
+    deinit {
+        // WeakBox 自动回收
+    }
+}
+
 struct Pointer: ViewModifier {
     @Environment(\.isEnabled) private var enabled
-    @State private var hovering = false
+    @Environment(\.cursorRectsSuspended) private var suspended
+
     func body(content: Content) -> some View {
-        content.onHover { inside in
-            hovering = inside
-            if inside && enabled { NSCursor.pointingHand.set() } else if hovering == false { NSCursor.arrow.set() }
+        content.overlay {
+            CursorOverlay(
+                cursor: enabled ? .pointingHand : .operationNotAllowed,
+                suspended: suspended
+            )
+            .allowsHitTesting(false)
         }
-        .onChange(of: enabled) { _, isEnabled in
-            if hovering { (isEnabled ? NSCursor.pointingHand : NSCursor.arrow).set() }
+    }
+}
+
+struct FixedCursor: ViewModifier {
+    let cursor: NSCursor
+    @Environment(\.cursorRectsSuspended) private var suspended
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            CursorOverlay(cursor: cursor, suspended: suspended)
+                .allowsHitTesting(false)
         }
-        .onDisappear { if hovering { NSCursor.arrow.set() } }
     }
 }
 
 extension View {
+    /// 统一交互光标：可用态为手型，禁用态为禁止图标。
+    /// 注意：若与 `.disabled(...)` 连用，`.pointer()` 必须写在 `.disabled(...)` 之前，或直接使用 `.pointer(disabled:)`。
     func pointer() -> some View { modifier(Pointer()) }
+    func pointer(disabled: Bool) -> some View { modifier(Pointer()).disabled(disabled) }
+    func cursor(_ cursor: NSCursor) -> some View { modifier(FixedCursor(cursor: cursor)) }
 }
 
 enum ControlFace { case solid, soft, quiet, line, tab, row }

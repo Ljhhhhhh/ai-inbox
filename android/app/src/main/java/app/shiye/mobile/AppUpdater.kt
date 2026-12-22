@@ -211,6 +211,7 @@ object AppUpdater {
         client: OkHttpClient = checkHttp
     ): UpdateCheckResult {
         val cleanUrl = manifestUrl.trim()
+        require(cleanUrl.isNotEmpty()) { "未配置更新地址。" }
         require(isAllowedUpdateUrl(cleanUrl)) { "更新地址无效，请使用 HTTPS。" }
         val request = Request.Builder()
             .url(cleanUrl)

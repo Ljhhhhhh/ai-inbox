@@ -51,7 +51,7 @@ def test_kill_worker_and_api(http, web):
         api, w = spawn("api", SHIYE_PORT=port), spawn("worker", SHIYE_JOB_LEASE_SECONDS="3")
         get = lambda: httpx.get(f"{base}/v1/items/{i}", headers=h(), trust_env=False).json()  # noqa: E731
         it = until(lambda: (x := get()).get("analysis") and x)
-        assert it["processing"]["state"] == "idle" and len(stubs.Llm.calls) == 2
+        assert it["processing"]["state"] == "idle" and len(stubs.Llm.calls) == 3  # 被杀前的提炼调用，重跑的提炼与核对
         w.send_signal(signal.SIGTERM)
         assert w.wait(25) == 0
     finally:

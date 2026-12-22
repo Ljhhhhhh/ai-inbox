@@ -57,7 +57,23 @@ docker compose up -d --build --wait
 docker compose exec api shiye pair-code
 ```
 
-需要在容器内转写时，在 `.env` 设置 `SHIYE_IMAGE_TARGET=with-whisper`、`SHIYE_MODELS_PATH`、`SHIYE_STT_PROVIDER` 和 `SHIYE_STT_WHISPER_MODEL`。
+使用云端转写时，在 `.env` 设置 `SHIYE_STT_PROVIDER=openai_compatible`、`SHIYE_STT_BASE_URL`、`SHIYE_STT_MODEL`、`SHIYE_STT_API_KEY`（示例见 `.env.example`）。需要在容器内本地转写时，在 `.env` 设置 `SHIYE_IMAGE_TARGET=with-whisper`、`SHIYE_MODELS_PATH`、`SHIYE_STT_PROVIDER` 和 `SHIYE_STT_WHISPER_MODEL`。
+
+云端语音转写与识图、文本调用一起计入 `SHIYE_AI_MAX_CALLS_PER_DAY`（本机 whisper 不计）。查看近几天的次数、失败数、token、音频时长和费用：
+
+```sh
+docker compose exec api shiye usage --days 7
+```
+
+识图模型默认会思考时，可用 `SHIYE_VISION_REASONING_EFFORT=none` 关闭（OpenRouter 写法，只影响识图请求）。
+
+配图识别、视频画面识别和语音转写结果会加密暂存 24 小时，避免重新提炼时重复调用。密钥取 `SHIYE_CACHE_KEY`，未设置时在数据卷生成 `cache.key`（0600）。备份脚本不包含密钥，恢复后旧暂存自动作废。
+
+分类准确率可用固定样例实测（真实调用模型，计入上限）。镜像不含 `scripts/`，需要挂载进去：
+
+```sh
+docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" api python scripts/category_check.py
+```
 
 服务默认只监听本机。从外网访问时，在前面放置 TLS 反向代理，不要直接公开端口。
 

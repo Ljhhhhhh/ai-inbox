@@ -1,17 +1,31 @@
 import Foundation
 import UserNotifications
 
+@MainActor private var hydratedSnapshots = Set<String>()
+
 extension Store {
     func loadDetails(_ id: UUID) async {
         guard let api, let entry = entries.first(where: { $0.id == id }) else { return }
         do {
-            if let snapshot = entry.snapshotId, entry.paragraphs.isEmpty {
-                let data = try await api.request("GET", API.query("/items/\(id.wire)/snapshot", [
-                    URLQueryItem(name: "snapshot_id", value: snapshot)
-                ]))
-                transaction { db in
-                    if let row = db.entries.firstIndex(where: { $0.id == id && $0.snapshotId == snapshot && !$0.deleted }) {
-                        db.entries[row].paragraphs = WireMapping.paragraphs(data)
+            if let snapshot = entry.snapshotId {
+                let needsHydrate = entry.paragraphs.isEmpty
+                    || (entry.paragraphs.contains(where: { $0.kind == nil }) && !hydratedSnapshots.contains(snapshot))
+                    || (entry.author == nil && entry.sourceUrl != nil && !hydratedSnapshots.contains(snapshot))
+                if needsHydrate {
+                    hydratedSnapshots.insert(snapshot)
+                    let data = try await api.request("GET", API.query("/items/\(id.wire)/snapshot", [
+                        URLQueryItem(name: "snapshot_id", value: snapshot)
+                    ]))
+                    transaction { db in
+                        if let row = db.entries.firstIndex(where: { $0.id == id && $0.snapshotId == snapshot && !$0.deleted }) {
+                            db.entries[row].paragraphs = WireMapping.paragraphs(data)
+                            if let author = data.string("author"), !author.isEmpty {
+                                db.entries[row].author = author
+                            }
+                            if let site = data.string("site_name"), !site.isEmpty {
+                                db.entries[row].siteName = site
+                            }
+                        }
                     }
                 }
             }

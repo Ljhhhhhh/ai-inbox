@@ -19,12 +19,12 @@ def model(monkeypatch):
         real = stubs.reply
 
         def reply(props, user):
-            if "answerable" not in props and "verdict" not in props:
+            if "answerable" not in props and "key_points" not in props:
                 return real(props, user)
             seen["user"] = user
             # 长文分段后资料里只有要点，没有段落标记，替身改用固定的一段
             paras = user if re.search(r"^\[p1 section=1 ", user, re.M) else f"[p1 section=1 text] {STEPS[0]}"
-            base = real(props, paras) if "verdict" in props else {"answerable": True, "answer": None, "points": [], "quotes": [], "states": [], "gap": None}
+            base = real(props, paras) if "key_points" in props else {"answerable": True, "answer": None, "points": [], "quotes": [], "states": [], "gap": None}
             return base | make(user)
         monkeypatch.setattr(stubs, "reply", reply)
         return seen
@@ -91,7 +91,7 @@ def test_reminder_state_comes_from_the_system(phone, capture, drain, model, stat
     assert code_of(seen["user"]) == code
     assert q["grounded"] and q["answer"].startswith(f"原话是“{text}”。[1]\n系统状态：") and says in q["answer"] and never not in q["answer"]
     # 状态不是原文，不会出现在引用里
-    assert [c["quote"] for c in q["citations"]] == [text] and q["model"]["prompt_version"] == "question-3"
+    assert [c["quote"] for c in q["citations"]] == [text] and q["model"]["prompt_version"] == "question-5"
 
 
 def test_state_contradicting_the_system_is_discarded(phone, capture, drain, model):
@@ -166,13 +166,33 @@ def analyse(phone, capture, drain, web, text, coverage="full"):
     return phone("GET", f"/v1/items/{i}")["analysis"]
 
 
-@pytest.mark.parametrize("verdict,kept", [("deep_read", 8), ("selective_read", 4), ("skim", 4)])
-def test_long_procedure_keeps_more_sections(phone, capture, drain, web, model, verdict, kept):
-    recs = [{"paragraph_id": f"p{n}", "title": f"第 {n} 处", "reason": "有回退条件。", "quote": t[:20]} for n, t in enumerate(STEPS, 1)]
-    model(lambda u: {"verdict": verdict, "recommended_sections": recs})
+def test_fabricated_evidence_is_rejected(phone, capture, drain, web, model):
+    model(lambda u: {"key_points": [{"text": "编造的要点。", "quotes": [{"paragraph_id": "p1", "quote": "这句话原文里根本没有出现过"}]}]})
+    capture(url=f"{web}/gone?n={U()}")
+    drain()
+    i = capture(url=f"{web}/gone?n={U()}")["id"]
+    drain()
+    phone("PUT", f"/v1/items/{i}/manual-content", {"title": "核对步骤", "text": "\n\n".join(STEPS), "coverage": "full"})
+    drain()
+    it = phone("GET", f"/v1/items/{i}")
+    assert it["analysis"] is None and it["processing"]["error"]["code"] == "ungrounded_output"
+
+
+def test_custom_dimensions_and_categories(phone, capture, drain, web, model):
+    dims = [{"id": "ai_written", "name": "AI 味", "description": "是否像模型批量生成的空话。", "higher_is_better": False,
+             "levels": ["像人写的", "有些模板", "AI 味重"]}]
+    phone("PATCH", "/v1/settings", {"base_version": 1, "assessment_dimensions": dims, "categories": ["制造现场", "杂项"]})
+    seen = model(lambda u: {"category": "不在列表里", "assessments": [
+        {"dimension": "ai_written", "level": "medium", "reason": "套话较多。"}, {"dimension": "clickbait", "level": "high", "reason": "x"}]})
     a = analyse(phone, capture, drain, web, STEPS)
-    assert a["verdict"] == verdict and [r["paragraph_id"] for r in a["recommended_sections"]] == [f"p{n}" for n in range(1, kept + 1)]
-    assert a["model"]["prompt_version"] == "article-5"
+    assert "ai_written（AI 味，越高越差）：是否像模型批量生成的空话。" in seen["user"] and "可选分类：制造现场、杂项" in seen["user"]
+    assert a["category"] == "杂项"  # 不在设置里的分类归到最后一个
+    assert a["assessments"] == [{"dimension": "ai_written", "label": "AI 味", "level": "medium", "level_label": "有些模板",
+                                 "reason": "套话较多。", "higher_is_better": False}]
+    assert a["model"]["prompt_version"] == "article-8"
+    bad = {"base_version": 2, "assessment_dimensions": [dims[0], dims[0]]}
+    assert phone("PATCH", "/v1/settings", bad, expect=422)
+    assert phone("PATCH", "/v1/settings", {"base_version": 2, "categories": []}, expect=422)
 
 
 def test_extent_follows_the_source_field(phone, capture, drain, web, model, monkeypatch):
@@ -216,34 +236,21 @@ def test_title_alone_cannot_supply_original(phone, capture, drain, model, web):
 
 
 def test_partial_reason_from_fetch(phone, capture, drain, model, web):
-    seen = model(lambda u: {"reason": "阅读建议" * 300})
+    seen = model(lambda u: {})
     i = capture(url=web + "/partial")["id"]
     drain()
     item = phone("GET", f"/v1/items/{i}")
     note = item["extraction"]["message"]
     a = item["analysis"]
-    assert note and a["verdict"] is None
-    assert a["reason"].startswith(note) and "可以补充正文。\n阅读建议" in a["reason"] and len(a["reason"]) == 600
+    assert note and a["verdict"] is None and a["reason"].startswith(note.rstrip("。")) and "只基于已取得的部分" in a["reason"]
     assert f"正文范围：仅部分\n说明：{note}\n" in seen["user"]
 
 
-@pytest.mark.parametrize("note", [None, "只能读取摘要。可以补充正文。"])
-def test_partial_reason_fallback(phone, capture, drain, model, web, monkeypatch, note):
-    from shiye import fetch
-    from shiye.extract import paragraphs_from_text
-    monkeypatch.setattr(fetch, "fetch", lambda url: fetch.Fetched(paragraphs_from_text(STEPS[0]), coverage="partial", note=note))
-    model(lambda u: {"reason": ""})
-    i = capture(url=web + "/partial")["id"]
-    drain()
-    a = phone("GET", f"/v1/items/{i}")["analysis"]
-    assert a["reason"] == (note or "仅取得部分正文。可以补充正文。")
-
-
 def test_manual_reason_follows_coverage(phone, capture, drain, model, web):
-    seen = model(lambda u: {"reason": "核对记录。"})
-    assert analyse(phone, capture, drain, web, STEPS)["reason"] == "核对记录。"
+    seen = model(lambda u: {})
+    assert analyse(phone, capture, drain, web, STEPS)["reason"] == ""
     a = analyse(phone, capture, drain, web, STEPS, "partial")
-    assert a["verdict"] is None and a["reason"] == "由你补充的部分正文。可以补充正文。\n核对记录。"
+    assert a["verdict"] is None and a["reason"] == "由你补充的部分正文。提炼只基于已取得的部分。"
     assert "正文范围：仅部分\n说明：由你补充的部分正文。\n" in seen["user"]
 
 

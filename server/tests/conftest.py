@@ -82,7 +82,7 @@ def clean(http):
         c.execute("DELETE FROM changes WHERE entity_type <> 'settings'")
         c.execute("UPDATE settings SET version = 1, ai_enabled = true, review_enabled = true, review_max_cards = 3, personal_context = ''")
     api._attempts.clear()
-    stubs.Llm.mode, stubs.Llm.gate = "ok", None
+    stubs.Llm.mode, stubs.Llm.gate, stubs.Llm.cost = "ok", None, None
     stubs.Llm.calls.clear()
 
 

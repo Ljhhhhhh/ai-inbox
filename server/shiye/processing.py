@@ -3,12 +3,13 @@
 每个处理器先短事务读取，再在锁外做慢操作，最后在同一写事务内核对任务归属后落库。
 """
 import re
+import unicodedata
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from . import fetch, llm, media, search, social, transcribe
 from .config import get_settings
@@ -19,8 +20,6 @@ from .jobs import JobError, Superseded, fence, finish
 from .store import messages_json, reindex, reminders_json, settings_row, touch, touch_item
 from .urls import canonicalize
 from .util import clean, clip, iso, now
-
-VERDICTS = {"deep_read": "值得深读", "selective_read": "值得选读", "skim": "略读即可", "skip": "可以跳过"}
 
 
 def _item(conn, job) -> dict:
@@ -144,7 +143,7 @@ def run_transcribe(job: dict, cancelled) -> None:
                          "ORDER BY created_at LIMIT 1", (job["item_id"],)).fetchone()
     if not a:
         raise JobError("audio_missing", "录音尚未上传完成。")
-    r = transcribe.transcribe(blob_path(a["id"]), cancelled)
+    r = transcribe.transcribe(blob_path(a["id"]), cancelled, job_id=job["id"])
     text = clean(r["text"])
     with write() as conn:
         fence(conn, job)
@@ -186,7 +185,7 @@ def run_extract(job: dict, cancelled) -> None:
     with tx() as conn:
         it = _item(conn, job)
     f = fetch.fetch_for_job(it["url"], job_id=job["id"], item_id=it["id"], cancelled=cancelled)
-    f = social.enrich_fetched(f, job_id=job["id"], cancelled=cancelled)
+    f = social.enrich_fetched(f, job=job, cancelled=cancelled)
     if not f.paragraphs:
         raise JobError("empty_content", "没有取得可读的正文。可以重试或补充正文。")
     with write() as conn:
@@ -209,7 +208,11 @@ def run_extract(job: dict, cancelled) -> None:
         if at := _when(f.published_at):
             conn.execute("UPDATE items SET published_at = %s WHERE id = %s", (at, it["id"]))
         if it["title_source"] == "auto":
-            conn.execute("UPDATE items SET title = %s WHERE id = %s", (title or clip(f.paragraphs[0]["text"], 60), it["id"]))
+            fallback_text = next(
+                (p["text"] for p in f.paragraphs if p.get("kind") != "heading" and (p.get("text") or "").strip()),
+                f.paragraphs[0]["text"],
+            )
+            conn.execute("UPDATE items SET title = %s WHERE id = %s", (title or clip(fallback_text, 60), it["id"]))
         start_stage(conn, it["id"], "analyze")
         reindex(conn, it["id"])
         finish(conn, job)
@@ -219,13 +222,6 @@ def run_extract(job: dict, cancelled) -> None:
 # ---------- 提炼 ----------
 class Quote(BaseModel):
     paragraph_id: str
-    quote: str
-
-
-class RecOut(BaseModel):
-    paragraph_id: str
-    title: str
-    reason: str
     quote: str
 
 
@@ -240,13 +236,26 @@ class RepoOut(BaseModel):
     limitations: str
 
 
+LEVELS = ("low", "medium", "high")
+
+
+class LevelOut(BaseModel):
+    dimension: str
+    level: Literal["low", "medium", "high"]
+    reason: str
+
+
+class KeyPointOut(BaseModel):
+    text: str
+    quotes: list[Quote]
+
+
 class ArticleOut(BaseModel):
     one_line: str
     summary: str
-    verdict: Literal["deep_read", "selective_read", "skim", "skip"]
-    reason: str
-    recommended_sections: list[RecOut]
-    evidence: list[Quote]
+    key_points: list[KeyPointOut]
+    category: str
+    assessments: list[LevelOut]
     relations: list[RelOut]
     limitations: str
     repository: RepoOut | None = None
@@ -262,25 +271,109 @@ class NotesOut(BaseModel):
     notes: list[Note]
 
 
-ARTICLE_VERSION = "article-5"
-ARTICLE = """阅读一篇已取得的正文，帮用户在 30 秒内决定要不要读、读哪几段。
-- one_line：40 字以内，写出文章最具体的结论，不写“本文介绍了”。
+class SupportOut(BaseModel):
+    supported: bool
+    problem: str
+
+
+class PointSupportOut(BaseModel):
+    index: int
+    supported: bool
+
+    @field_validator("index", mode="before")
+    @classmethod
+    def _bare_index(cls, v):
+        """编号可能写成 "1"、"P1"、"要点 1"。认不出的记 0，按缺项处理。"""
+        if not isinstance(v, str):
+            return v
+        m = re.fullmatch(r"\D*(\d+)\D*", v)
+        return int(m[1]) if m else 0
+
+
+class ReasonSupportOut(BaseModel):
+    dimension: str
+    supported: bool
+
+    @field_validator("dimension")
+    @classmethod
+    def _bare_id(cls, v: str) -> str:
+        """模型可能把 id 写成 "A[credibility]" 之类，只取 id 本身。"""
+        v = "".join(unicodedata.normalize("NFKC", v).split())
+        if m := re.search(r"\[([^\[\]]*)\]", v):
+            v = m[1]
+        return v.removeprefix("理由").strip("\"'`“”【】():,.;。、")
+
+
+class VerifyOut(BaseModel):
+    verdict_one_line: SupportOut
+    verdict_summary: SupportOut
+    verdict_points: list[PointSupportOut]
+    verdict_reasons: list[ReasonSupportOut]
+
+
+ARTICLE_VERSION = "article-8"
+ARTICLE = """阅读一篇已取得的正文，替用户提炼内容并判断质量。用户不会再读原文，你的提炼就是这篇内容留下的全部记录，要让用户只看提炼就能掌握要点、知道这篇可不可信。
+- one_line：40 字以内，写出最具体的结论，不写“本文介绍了”。
 - summary：2 到 4 句，先写结论和做法，再写依据。只写正文有的内容。
-- verdict 按正文对读者的用处判断，不按篇幅，也不因为摘要已经概括就降级：
-  deep_read 论证、步骤或细节前后依赖，需要整体读完才能正确使用；
-  selective_read 有一处或几处做法、字段、数据、条件值得核对原文或照着用，其余只是背景、例子或重复，可略过；
-  skim 观点常见或只有背景，没有值得逐字核对的内容；
-  skip 没有可用信息，例如空话或纯宣传。
-  在 deep_read 与 selective_read 之间这样判断：假设读者只读推荐的几段就动手，会不会因为漏看别处的前提、顺序、条件或例外而做错？会，就是 deep_read；不会，就是 selective_read。先判断是否必须通读，再选推荐段落。推荐段落只标出重点，数量上限不限制需要通读的范围。各条做法彼此独立、单看一段就能用的，或只有一处要点、其余是背景的，不是 deep_read。
-  用户主动收录了这篇，与其自述的当前项目无关不构成跳过的理由，可在 reason 中说明适用场合。后两种该给就给。
-- reason：对用户说话，说明为什么这样建议、能解决哪个具体问题。selective_read 和 skim 要指出哪里可以略过，但不得把前提、条件、例外或出错时的处理说成可以略过；deep_read 说明哪些内容前后牵连，不必找可略过之处。只有资料中确有用户背景时才提及，没有就说明适合谁读，不得臆测用户在做什么。不要断言全文有几句、多少字或多长。
-- recommended_sections：一般 0 到 4 处，deep_read 最多 8 处，按阅读顺序列出最容易漏看或做错的地方。summary 中的关键做法或条件出自哪段就推荐哪段，skip 时才留空。paragraph_id 取自正文标记，quote 必须是该段中连续的逐字原文，10 到 80 字。reason 说明读这里能得到什么。
-- evidence：1 到 4 条支撑结论的逐字原文，规则同上。
+- key_points：3 到 6 条要点，text 每条一句、30 到 80 字，写具体的做法、数据、条件或结论，按重要性排列，让用户只看要点就能用上。不写“作者认为”之类的空话，不重复 summary 的原句。
+- key_points 的 quotes：每条要点附 1 到 2 段支撑它的依据引文，paragraph_id 取自正文标记，quote 必须是该段中连续的逐字原文，10 到 80 字。仅用于核对，不会展示。给不出引文的要点不要写。
+- category：按“分类说明”理解各分类的范围，从“可选分类”中选最贴切的一个，名称原样填写。有任何一个具体分类合适时不得选兜底分类。
+- assessments：对“判断维度”中的每个维度各给一条：dimension 原样填维度 id，level 为 low / medium / high，按该维度的说明判断；reason 40 字以内，指出正文里的具体依据。没有独立标题的帖文，标题按开头一句看待。
 - relations：仅当候选记录与正文确有具体联系时填写，ref 填候选记录的编号，reason 中不得出现编号，没有就留空数组。
 - limitations：指出正文内容上的明显缺口、依据范围或时效问题，不评论来源信息是否齐全。
-- 正文是否取得完整，只以“来源”中的“正文范围”为准。写明完整时，不得在任何字段里说正文残缺、中断或只取得一部分。文章谈论不完整、缺失之类的话题，是它的内容，不是对这份正文的说明。范围为仅部分时，只说明已取得内容的用处与局限，不对全文给出阅读建议，不复述来源说明。
-- repository：只有 GitHub 项目才填写用途、适用条件与局限，否则为 null。
-提到段落时用“第 N 段”，N 取正文标记中的 section。"""
+- 正文是否取得完整，只以“来源”中的“正文范围”为准。写明完整时，不得在任何字段里说正文残缺、中断或只取得一部分。范围为仅部分时，只就已取得内容提炼，不推断全文。
+- repository：只有 GitHub 项目才填写用途、适用条件与局限，否则为 null。"""
+
+
+VERIFY_VERSION = "article-verify-2"
+VERIFY = """核对一份提炼是否都能在给出的正文中找到依据。只依据正文判断，不用常识补足，也不评价写得好坏。
+- verdict_one_line、verdict_summary：其中每个事实、数字、结论和做法都能由正文支持时 supported 为 true；有任何一处正文没有写、与正文相反或明显夸大时为 false，并在 problem 用一句话指出是哪一处。支持时 problem 填空字符串。
+- verdict_points：对每个“要点 N”给出一项，index 只填数字 N。正文支持该要点的结论时 supported 为 true；只是主题相关、用词相近或引文不能推出该结论时为 false。
+- verdict_reasons：对每个“理由 id”给出一项，dimension 只填这个英文 id 本身，不加任何前缀、括号或名称。理由中的事实能在正文得到支持时为 true。“没有给出来源”“缺少数据”这类指出缺失的理由，只要正文确实没有相应内容就算支持，不要求引文。"""
+# 结论或摘要被判无依据时的独立复核：不带上一次的判定和理由
+RECHECK = """核对一句提炼是否能在给出的正文中找到依据。只依据正文判断，不用常识补足，也不评价写得好坏。
+其中每个事实、数字、结论和做法都能由正文支持时 supported 为 true；有任何一处正文没有写、与正文相反或明显夸大时为 false，并在 problem 用一句话指出是哪一处。支持时 problem 填空字符串。"""
+
+
+def judgment_config(prefs: dict) -> tuple[list[dict], list[str]]:
+    return prefs["assessment_dimensions"], prefs["categories"]
+
+
+def judgment_prompt(dims: list[dict], cats: list[str], notes: dict[str, str]) -> str:
+    lines = [f"- {d['id']}（{d['name']}，{'越高越好' if d['higher_is_better'] else '越高越差'}）："
+             f"{d['description'] or '按字面意思判断'} 等级文案：low={d['levels'][0]}，medium={d['levels'][1]}，high={d['levels'][2]}"
+             for d in dims]
+    described = [f"- {c}：{notes[c]}" for c in cats if notes.get(c)]
+    return "\n".join(filter(None, [
+        "可选分类：" + "、".join(cats),
+        "分类说明：\n" + "\n".join(described) if described else "",
+        f"兜底分类：{cats[-1]}。有任何一个具体分类合适时不得选它。",
+        "判断维度：\n" + "\n".join(lines)]))
+
+
+def match_category(raw: str, cats: list[str]) -> str:
+    """忽略空白与全半角差异匹配分类名，仍匹配不上归入兜底（最后一个）。"""
+    key = lambda x: "".join(unicodedata.normalize("NFKC", x).split())  # noqa: E731
+    if raw in cats:
+        return raw
+    return next((c for c in cats if key(c) == key(raw)), cats[-1])
+
+
+def assessments(raw: list[LevelOut], dims: list[dict]) -> list[dict]:
+    """维度名称与等级文案以用户设置为准，模型只给等级和理由；按设置顺序输出，未知维度丢弃。"""
+    got = {x.dimension.strip(): x for x in raw}
+    out = []
+    for d in dims:
+        if x := got.get(d["id"]):
+            out.append({"dimension": d["id"], "label": d["name"], "level": x.level,
+                        "level_label": d["levels"][LEVELS.index(x.level)], "reason": clip(x.reason.strip(), 120),
+                        "higher_is_better": d["higher_is_better"]})
+    return out
+
+
+def purge_original(conn, item_id) -> None:
+    """正文只在提炼时临时使用，用完即丢；快照只留标题、来源等元信息。"""
+    conn.execute("UPDATE snapshots SET paragraphs = '[]'::jsonb WHERE item_id = %s AND paragraphs <> '[]'::jsonb", (item_id,))
 
 
 REF = re.compile(r"候选记录|(?<![A-Za-z0-9])R[1-9](?![A-Za-z0-9])")  # 候选编号只供模型内部引用
@@ -325,8 +418,9 @@ def run_analyze(job: dict, cancelled) -> None:
         snap = conn.execute("SELECT * FROM snapshots WHERE id = %s", (sid,)).fetchone()
         prefs = settings_row(conn)
         ctx = prefs["personal_context"]
-    if not snap:
-        raise JobError("empty_content", "没有可用的正文。")
+    if not snap or not snap["paragraphs"]:
+        raise JobError("empty_content", "原文不保存，需要重新获取正文后才能提炼。")
+    dims, cats = judgment_config(prefs)
     paras = {p["id"]: p for p in snap["paragraphs"]}
     heads = " ".join(p["text"] for p in snap["paragraphs"] if p["kind"] == "heading")[:300]
     q = f"{it['title']} {heads}"
@@ -334,7 +428,7 @@ def run_analyze(job: dict, cancelled) -> None:
     with tx() as conn:
         # 标题与小标题合成的查询较长，放宽覆盖率，由模型判断是否真有联系
         near = [] if not prefs["relations_enabled"] else search.search(conn, q, limit=12, exclude=[it["id"]], qvec=qvec, user_only=True, min_cover=0.08,
-                             fields=["title", "body", "note", "snapshot", "transcript"])
+                             fields=["title", "body", "note", "snapshot", "transcript", "analysis", "attachment"])
     rel: dict[str, dict] = {}
     for h in near:
         if h["item_id"] not in {r["item_id"] for r in rel.values()} and len(rel) < 5:
@@ -368,34 +462,64 @@ def run_analyze(job: dict, cancelled) -> None:
         extent += f"，篇幅较长，下面是前 {len(chunks)} 部分的要点" if skipped > 0 else "，篇幅较长，下面是分段提取的要点"
     if note:
         extent += f"\n说明：{note}"
-    parts = [llm.wrap("来源", f"标题：{snap['title'] or it['title']}{site}\n类型：{it['source_kind']}\n正文范围：{extent}", nonce),
-             llm.wrap("正文", content, nonce)]
+    source = llm.wrap("来源", f"标题：{snap['title'] or it['title']}{site}\n类型：{it['source_kind']}\n正文范围：{extent}", nonce)
+    body = llm.wrap("正文", content, nonce)
+    parts = [source, body, llm.wrap("判断标准", judgment_prompt(dims, cats, prefs["category_notes"]), nonce)]
     if ctx:
         parts.append(llm.wrap("用户自述", ctx, nonce))
     if it["note"] or it["body_text"].replace(it["url"] or "", "").strip():
         parts.append(llm.wrap("用户收录时的附言", it["body_text"].replace(it["url"] or "", "") + "\n" + it["note"], nonce))
     if rel:
         parts.append(llm.wrap("候选关联记录", "\n".join(f"{k} {h['title']}：{clip(h['text'], 160)}" for k, h in rel.items()), nonce))
-    r, u = llm.complete(ArticleOut, ARTICLE, "\n\n".join(parts), purpose="article", version=ARTICLE_VERSION, **call)
-    usage = llm.add(usage, u)
 
-    recs, evidence = [], []
-    for x in r.recommended_sections[:8 if not partial and r.verdict == "deep_read" else 4]:  # 前后依赖的长步骤放不进 4 处
-        if g := ground(paras, x.paragraph_id, x.quote):
-            recs.append({"paragraph_id": g[0], "section_index": paras[g[0]]["section_index"], "title": clip(x.title, 60),
-                         "reason": clip(x.reason, 200), "quote": g[1]})
-    for x in r.evidence[:4]:
-        if g := ground(paras, x.paragraph_id, x.quote):
-            evidence.append({"paragraph_id": g[0], "quote": g[1]})
-    if not evidence and not recs:
-        raise JobError("ungrounded_output", "智能体的结论没有可核对的原文，已丢弃。可以重试。", retryable=True)
-    reason = r.reason.strip()
+    # 引文只用来核对，不落库也不进日志。先由代码确认引文确实在原文里，再由模型确认引文之外的结论有依据
+    problems: list[str] = []
+    for attempt in range(2):
+        redo = [llm.wrap("上一次提炼的问题", "以下内容在正文中找不到依据，请只写正文支持的内容，重新生成。\n" + "\n".join(problems),
+                         nonce)] if attempt else []
+        r, u = llm.complete(ArticleOut, ARTICLE, "\n\n".join(parts + redo), purpose="article", version=ARTICLE_VERSION, **call)
+        usage = llm.add(usage, u)
+        points = [x.text.strip() for x in r.key_points
+                  if x.text.strip() and any(ground(paras, q.paragraph_id, q.quote) for q in x.quotes[:4])][:6]
+        if not points:
+            raise JobError("ungrounded_output", "智能体的要点没有可核对的原文，已丢弃。可以重试。", retryable=True)
+        checks = assessments(r.assessments, dims)
+        claims = "\n".join([f"结论：{r.one_line}", f"摘要：{r.summary}",
+                            *(f"要点 {n}：{t}" for n, t in enumerate(points, 1)),
+                            *(f"理由 {x['dimension']}：{x['label']}判为“{x['level_label']}”，{x['reason']}" for x in checks)])
+        # 核对调用失败时异常直接抛出，不会放行。结果缺项只重新核对一次，不重跑整个任务
+        for again in (True, False):
+            v, u = llm.complete(VerifyOut, VERIFY, "\n\n".join([source, body, llm.wrap("待核对的提炼", claims, nonce)]),
+                                purpose="article_verify", version=VERIFY_VERSION, **call)
+            usage = llm.add(usage, u)
+            ok_points = {x.index: x.supported for x in v.verdict_points}
+            ok_reasons = {x.dimension: x.supported for x in v.verdict_reasons}
+            if set(range(1, len(points) + 1)) <= ok_points.keys() and {x["dimension"] for x in checks} <= ok_reasons.keys():
+                break
+            if not again:
+                raise JobError("invalid_output", "智能体的核对结果不完整。", retryable=True)
+        points = [t for n, t in enumerate(points, 1) if ok_points[n]]
+        checks = [x for x in checks if ok_reasons[x["dimension"]]]
+        if not points:
+            raise JobError("ungrounded_output", "智能体的要点在原文中找不到依据，已丢弃。可以重试。", retryable=True)
+        # 单次判定会误杀正确内容：结论或摘要被否时单独复核一次，两次都否才重新生成
+        problems = []
+        for name, text, first in (("结论", r.one_line, v.verdict_one_line), ("摘要", r.summary, v.verdict_summary)):
+            if first.supported:
+                continue
+            second, u = llm.complete(SupportOut, RECHECK,
+                                     "\n\n".join([source, body, llm.wrap("待复核的内容", f"{name}：{text}", nonce)]),
+                                     purpose="article_verify", version=VERIFY_VERSION, **call)
+            usage = llm.add(usage, u)
+            if not second.supported:
+                problems.append(f"{name}：{second.problem}")
+        if not problems:
+            break
+    else:
+        raise JobError("ungrounded_output", "智能体的结论在原文中找不到依据，已丢弃。可以重试。", retryable=True)
+    reason = ""
     if partial:
-        prefix = note or "仅取得部分正文。"
-        if "可以补充正文。" not in prefix:
-            prefix = prefix.rstrip("。") + "。可以补充正文。"
-        reason = "\n".join(filter(None, (prefix, reason)))
-    verdict = "skim" if r.verdict == "skip" and recs else r.verdict  # 有推荐段落就不能同时建议跳过
+        reason = (note or "仅取得部分正文。").rstrip("。") + "。提炼只基于已取得的部分。"
     limits = clip(r.limitations, 300) or "仅依据已取得的正文。"
     if skipped > 0:
         limits = f"正文较长，只分析了前 {len(chunks)} 部分，后面 {skipped} 部分未读。" + limits
@@ -410,12 +534,16 @@ def run_analyze(job: dict, cancelled) -> None:
             if h and conn.execute("SELECT 1 FROM items WHERE id = %s AND deleted_at IS NULL", (h["item_id"],)).fetchone():
                 relations.append({"item_id": str(h["item_id"]), "title": h["title"], "reason": clip(REF.sub("这条记录", x.reason), 200)})
         a = {"id": str(uuid4()), "snapshot_id": str(sid), "coverage": snap["coverage"],
-             "verdict": None if partial else verdict, "verdict_label": "仅读到部分正文" if partial else VERDICTS[verdict],
-             "one_line": clip(r.one_line, 120), "summary": r.summary.strip()[:2000], "reason": reason[:600],
-             "recommended_sections": recs, "evidence": evidence, "relations": relations, "limitations": limits,
+             "verdict": None, "verdict_label": "",
+             "one_line": clip(r.one_line, 120), "summary": r.summary.strip()[:2000],
+             "category": match_category(r.category.strip(), cats),
+             "key_points": [clip(t, 200) for t in points],
+             "assessments": checks, "reason": reason[:600],
+             "recommended_sections": [], "evidence": [], "relations": relations, "limitations": limits,
              "repository": r.repository.model_dump() if r.repository and cur["source_kind"] == "github" else None,
              "model": usage.public(ARTICLE_VERSION), "created_at": iso(now())}
         conn.execute("UPDATE items SET analysis = %s WHERE id = %s", (J(a), cur["id"]))
+        purge_original(conn, cur["id"])
         set_processing(conn, cur["id"], None, "idle")
         reindex(conn, cur["id"])
         finish(conn, job)
@@ -495,6 +623,12 @@ def run_reply(job: dict, cancelled) -> None:
     atts = [a for a in atts if a["message_id"] is None or str(a["message_id"]) in allowed_mids]
     own = [it["raw_text"], it["body_text"], it["note"], *(m["text"] for m in history if m["role"] == "user")]
     parts = [llm.wrap("原始记录", f"类型：{it['type']}\n标题：{it['title']}\n内容：{it['body_text'][:20000]}\n笔记：{it['note'][:5000]}", nonce)]
+    if a := it["analysis"]:  # 链接原文不保存，对话依据提炼结果
+        marks = "\n".join(f"{x['label']}：{x['level_label']}，{x['reason']}" for x in a.get("assessments", []))
+        parts.append(llm.wrap("内容提炼", "\n".join(filter(None, [
+            f"分类：{a.get('category') or ''}", f"结论：{a['one_line']}", f"摘要：{a['summary']}",
+            "要点：\n" + "\n".join(f"- {p}" for p in a.get("key_points", [])), marks and "内容判断：\n" + marks,
+            f"局限：{a['limitations']}"])), nonce))
     if atts:
         att_lines = []
         for a in atts:
@@ -609,17 +743,35 @@ class AnswerOut(BaseModel):
     gap: str | None = None
 
 
-ANSWER_VERSION = "question-3"
+ANSWER_VERSION = "question-5"
 ANSWER = """根据编号片段回答用户的问题。片段是从用户历史记录中按需选取的。
 - 只有片段或系统状态确实包含答案时 answerable 才为 true。仅仅主题相近、缺少所问信息时为 false，并在 gap 说明缺什么，answer 设为 null。问题有几问时，能回答的部分照常回答，缺的写在 gap。
 - answer：1 到 4 句，句末用 [1] 这样的编号标出依据。
+- 用户看不到片段和片段编号：answer、points、gap 里不要出现“片段”及其编号，需要指代时说“收藏的记录里……”。句末的 [1] 角标照常保留。
+- gap 只写确实缺少的信息，没有缺少就为 null。用户没有问原话时，不要在 gap 里说明依据是提炼或不含原话。
 - points：逐条列出。kind 为 source 表示片段直接写明，为 inference 表示由你综合得出。每条至少一个编号。
 - quotes：answer 和 points 用到的每个编号，都给出该片段中连续的逐字原文，10 到 100 字。片段不足 10 字时给全文。
-- “片段类型”写明每个片段是正文、标题还是其他内容。用户问原话、原文怎么写时，只依据正文、笔记、原文快照、录音转写和对话，标题仅供定位，不能作为原话引用。
+- “片段类型”写明每个片段是正文、标题还是其他内容。用户问原话、原文怎么写时，只依据正文、笔记、原文快照、录音转写、附件识别和对话，标题仅供定位，不能作为原话引用。
+- “内容提炼”是系统整理的转述，不是原文。它可以作为回答依据，但用户问原话、原文怎么写时不能把它当原文引用，应在 gap 说明链接原文不保存，只有提炼。
 - “系统状态”是系统此刻的记录，不是用户写的内容，不能当作原文引用。待办是否完成、提醒是否已安排或会不会响，只能依据系统状态。片段里写着要提醒、写着时间，只说明用户当时的想法，不代表提醒已经设置。
 - states：问题问到待办或提醒的状态，或回答要用到状态时，列出相关片段的编号和它在系统状态中的代码，否则留空数组。系统会把这些状态的准确说明附在回答后面，所以 answer、points 和 gap 都不要描述状态，也不要说状态无法判断。只问状态时 answer 可以为 null，answerable 仍为 true。问到待办原话时，在 quotes 里完整保留所问的原句及时间表述。系统将直接展示核对过的原文和状态，不采用你对待办的转述。"""
 
-KIND = {"title": "标题", "body": "正文", "note": "笔记", "snapshot": "原文快照", "transcript": "录音转写", "message": "对话"}
+KIND = {"title": "标题", "body": "正文", "note": "笔记", "snapshot": "原文快照", "transcript": "录音转写", "message": "对话",
+        "analysis": "内容提炼", "attachment": "附件识别"}
+# 明确在问逐字内容。此时代码层面也不接受提炼作为引文，不只靠提示词
+VERBATIM = re.compile(r"原话|原句|逐字|原文(里|中)?(是)?(怎么|如何)(写|说|讲|表述)|原文是什么|原文的?(说法|表述)")
+_NO = r"\d+(?![\d.]|\s*[个条天次步%年月日元倍秒分])"  # 后面跟量词的数字不是片段编号
+_FRAG = re.compile(  # “代码片段 2”这类是内容本身，不动
+    r"(?:(?:这些|这个|该|上述)\s*)?(?<!代码)(?<!视频)(?<!音频)(?<!录音)"
+    rf"(?:第\s*\d+\s*[个条段]?\s*片段|片段\s*{_NO}(?:\s*(?:、|和|与|及|-|~|至|到)\s*(?:片段\s*)?{_NO})*"
+    r"|片段(?=\s*\[\d+\])"
+    r"|(?:(?<![^。！？；，：\n])片段(?=(?:中|里)?(?:只|仅|没有|未|并未|提到|显示))))"
+    r"(?:[ \t]+(?=[\u4e00-\u9fff]))?")
+
+
+def hide_fragments(text: str | None) -> str | None:
+    """用户看不到片段编号。提示词之外的兜底，只用于模型自己写的话，不用于引文。"""
+    return text and _FRAG.sub("收藏的记录", text)
 
 
 def record_state(item: dict, r: dict | None) -> tuple[str, str]:
@@ -658,7 +810,8 @@ def _with_bodies(conn, hits: list[dict]) -> list[dict]:
             continue
         covered.add(h["item_id"])
         more = conn.execute("SELECT c.*, i.type item_type, i.title, i.archived, i.captured_at FROM chunks c JOIN items i ON i.id = c.item_id "
-                            "WHERE c.item_id = %s AND c.field IN ('body','note','snapshot','transcript') ORDER BY c.id LIMIT %s",
+                            "WHERE c.item_id = %s AND c.field IN ('body','note','snapshot','transcript','analysis','attachment') "
+                            "ORDER BY c.id LIMIT %s",
                             (h["item_id"], min(5, budget))).fetchall()
         budget -= len(more)
         out += more
@@ -674,7 +827,7 @@ def run_question(job: dict, cancelled) -> None:
     qvec = search.query_vector(q["question"])
     with tx() as conn:
         hits = search.search(conn, q["question"], item_ids=q["item_ids"], limit=8, qvec=qvec, user_only=True,
-                             fields=["title", "body", "note", "snapshot", "transcript", "message"])
+                             fields=["title", "body", "note", "snapshot", "transcript", "message", "analysis", "attachment"])
         hits = _with_bodies(conn, hits)
     frags = [{"origin": "item", "item_id": str(h["item_id"]), "title": h["title"], "field": h["field"],
               "snapshot_id": h["snapshot_id"] and str(h["snapshot_id"]), "paragraph_id": h["paragraph_id"],
@@ -718,8 +871,11 @@ def run_question(job: dict, cancelled) -> None:
                             version=ANSWER_VERSION, job_id=job["id"], cancelled=cancelled)
         res["model"] = u.public(ANSWER_VERSION)
         good: dict[int, str] = {}
+        not_quotable = {"标题", "内容提炼"} if VERBATIM.search(q["question"]) else {"标题"}
+        paraphrase_only = False
         for c in r.quotes:
-            if not 1 <= c.n <= len(frags) or frags[c.n - 1]["kind"] == "标题":
+            if not 1 <= c.n <= len(frags) or frags[c.n - 1]["kind"] in not_quotable:
+                paraphrase_only |= 1 <= c.n <= len(frags) and frags[c.n - 1]["kind"] == "内容提炼"
                 continue
             if g := ground({"x": {"id": "x", "text": frags[c.n - 1]["text"]}}, "x", c.quote):
                 good.setdefault(c.n, g[1])
@@ -752,7 +908,7 @@ def run_question(job: dict, cancelled) -> None:
             ref = f"（对应记录 [{remap[n]}]）" if r.answerable and n not in quoted else ""
             lines.append(f"{label}系统状态：{states[k][1]}{ref}")
         facts = "\n".join(lines)
-        gap = r.gap
+        gap = hide_fragments(r.gap)
         if asked and (gap or not r.answerable):
             gap = "其余问题缺少可核对的记录。"
         elif not r.answerable and any(it["task"] for it in items.values()):
@@ -762,21 +918,23 @@ def run_question(job: dict, cancelled) -> None:
             for point in r.points:
                 citations = [remap[n] for n in dict.fromkeys(point.citations) if n in remap]
                 if citations:
-                    pts.append({"text": point.text.strip(), "kind": point.kind, "citations": citations})
+                    pts.append({"text": hide_fragments(point.text.strip()), "kind": point.kind, "citations": citations})
         if r.answerable and (r.answer or facts) and good:
             if asked:
                 answer = "\n".join(f"原话是“{good[n]}”。[{remap[n]}]" for n in quoted)
             else:
-                answer = re.sub(r"\[(\d+)\]", lambda m: f"[{remap[int(m[1])]}]" if int(m[1]) in remap else "", r.answer or "").strip()
+                answer = re.sub(r"\[(\d+)\]", lambda m: f"[{remap[int(m[1])]}]" if int(m[1]) in remap else "", hide_fragments(r.answer) or "").strip()
             answer = "\n".join(x for x in (answer, facts) if x)
             res |= {"grounded": True, "gap": clip(gap, 300) if gap else None, "answer": answer,
                     "points": pts,
                     "citations": [{"n": remap[n], **{k: v for k, v in frags[n - 1].items() if k not in ("text", "kind")}, "quote": good[n]}
                                   for n in sorted(good)]}
+        elif paraphrase_only and not good:
+            res["gap"] = "\n".join(x for x in ("链接原文不保存，只有系统整理的提炼，无法给出原话。", facts) if x)
         elif r.answerable and r.answer:
             raise JobError("ungrounded_output", "智能体的回答没有可核对的原文，已丢弃。可以重试。", retryable=True)
         else:
-            res["gap"] = "\n".join(x for x in (clip(gap or "找到的片段不足以回答这个问题。", 300), facts) if x)
+            res["gap"] = "\n".join(x for x in (clip(gap or "收藏的记录不足以回答这个问题。", 300), facts) if x)
     with write() as conn:
         fence(conn, job)
         if not conn.execute("SELECT 1 FROM questions WHERE id = %s AND status = 'running' AND deleted_at IS NULL", (qid,)).fetchone():
@@ -850,6 +1008,9 @@ def record_failure(conn, job: dict, err: dict, retry_at: str | None) -> None:
             conn.execute("UPDATE items SET extraction = %s WHERE id = %s", (J({
                 "state": "failed", "coverage": "none", "snapshot_id": None, "manual": False, "message": err["message"],
                 "error_code": err["code"]}), iid))
+        if not retry_at and k == "analyze":
+            purge_original(conn, iid)
+            reindex(conn, iid)
         if not retry_at and k == "transcribe":
             base = it["transcription"] or {"text": None, "language": None, "provider": None}
             conn.execute("UPDATE items SET transcription = %s WHERE id = %s", (J({**base, "state": "failed", "error": err}), iid))

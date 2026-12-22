@@ -5,38 +5,42 @@ struct MainView: View {
     @ObservedObject var store: Store
     let capture: () -> Void
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
-    @State private var splitWidth: CGFloat = 302
+    @State private var splitWidth: CGFloat = 352
     @State private var dragStart: CGFloat?
+    @State private var showViewMenu = false
+    @State private var showSyncPopover = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    sidebar.frame(width: 204).background(Palette.sidebar)
-                    Rectangle().fill(Palette.line).frame(width: 1)
-                    switch store.route {
-                    case .review: ReviewView(store: store)
-                    case .search: SearchView(store: store)
-                    case .settings: SettingsView(store: store, saveShortcut: saveShortcut)
-                    default:
-                        index.frame(width: splitWidth).background(Palette.index)
-                        Rectangle().fill(Palette.line).frame(width: 1)
-                            .overlay { Color.clear.frame(width: 8).contentShape(Rectangle()).onHover { inside in
-                                (inside ? NSCursor.resizeLeftRight : NSCursor.arrow).set()
-                            }.gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                                .onChanged { value in
-                                    if dragStart == nil { dragStart = splitWidth }
-                                    splitWidth = min(400, max(235, (dragStart ?? splitWidth) + value.translation.width))
-                                }.onEnded { _ in dragStart = nil })
-                            }
-                        if let entry = store.current {
-                            DetailView(store: store, entry: entry).id(entry.id)
-                        } else {
-                            EmptyPanel(title: store.route == .archive ? "归档为空" : "这里还没有记录",
-                                       detail: store.route == .archive ? "归档后仍可以搜索与继续对话。" : "用「随手记」收下一条链接、语音或文字。")
+                    indexPane
+                        .frame(width: splitWidth)
+                        .background(Palette.index)
+
+                    Rectangle()
+                        .fill(Palette.line.opacity(0.85))
+                        .frame(width: 1)
+                        .overlay {
+                            Color.clear
+                                .frame(width: 8)
+                                .contentShape(Rectangle())
+                                .cursor(.resizeLeftRight)
+                                .gesture(
+                                    DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                        .onChanged { value in
+                                            if dragStart == nil { dragStart = splitWidth }
+                                            splitWidth = min(430, max(300, (dragStart ?? splitWidth) + value.translation.width))
+                                        }
+                                        .onEnded { _ in dragStart = nil }
+                                )
                         }
-                    }
+
+                    rightPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Palette.paper)
                 }
+
                 if let error = store.storageError {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -51,8 +55,9 @@ struct MainView: View {
                     .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 1) }
                 }
             }
+            .environment(\.cursorRectsSuspended, store.showSeekOverlay || store.showSettingsOverlay)
 
-            if store.storageError == nil, let notice = store.notice {
+            if store.storageError == nil, !store.showSeekOverlay, !store.showSettingsOverlay, let notice = store.notice {
                 HStack(spacing: 10) {
                     Text(notice)
                         .font(Palette.sans(12.5))
@@ -76,7 +81,7 @@ struct MainView: View {
                 .padding(.vertical, 7)
                 .background(
                     Capsule()
-                        .fill(Palette.index)
+                        .fill(Palette.elevated)
                         .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
                 )
                 .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
@@ -90,8 +95,24 @@ struct MainView: View {
                     }
                 }
             }
+
+            if store.showSeekOverlay {
+                SeekOverlayView(store: store)
+                    .environment(\.cursorRectsSuspended, false)
+                    .transition(.opacity)
+                    .zIndex(20)
+            }
+
+            if store.showSettingsOverlay {
+                SettingsOverlayView(store: store, saveShortcut: saveShortcut)
+                    .environment(\.cursorRectsSuspended, false)
+                    .transition(.opacity)
+                    .zIndex(30)
+            }
         }
         .animation(.snappy(duration: 0.2), value: store.notice)
+        .animation(.easeOut(duration: 0.16), value: store.showSeekOverlay)
+        .animation(.easeOut(duration: 0.16), value: store.showSettingsOverlay)
         .frame(minWidth: 960, minHeight: 560)
         .background(Palette.paper)
         .foregroundStyle(Palette.ink)
@@ -104,152 +125,279 @@ struct MainView: View {
         .sheet(item: $store.excerptDraft) { item in ExcerptView(store: store, initial: item) }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                BrandMark(size: 24)
-                Text("拾 页")
-                    .font(Palette.title(20))
-                    .tracking(2)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(Palette.green)
-            .padding(.horizontal, 6)
-            .padding(.top, 36)
-            .padding(.bottom, 16)
+    // MARK: - Right Pane
 
-            SidebarCaptureButton(
-                shortcut: GlobalShortcut.display(store.library.settings),
-                action: capture
-            )
-            .accessibilityIdentifier("quick-capture")
-
-            VStack(alignment: .leading, spacing: 4) {
-                nav(.inbox, count: store.entries.filter { !$0.archived }.count)
-                nav(.review, count: store.reviewCount, warmBadge: true)
-                nav(.search, shortcut: "⌘ F")
-            }
-            .padding(.top, 18)
-
-            Spacer(minLength: 16)
-
-            Rectangle()
-                .fill(Palette.line.opacity(0.85))
-                .frame(height: 1)
-                .padding(.horizontal, 4)
-                .padding(.bottom, 10)
-
-            SidebarSyncDock(
-                state: syncDockState,
-                selected: store.route == .settings,
-                action: { store.navigate(.settings) }
+    @ViewBuilder
+    private var rightPane: some View {
+        if store.route == .review {
+            ReviewView(store: store)
+        } else if let entry = store.current {
+            DetailView(store: store, entry: entry).id(entry.id)
+        } else {
+            EmptyPanel(
+                title: store.route == .archive ? "归档为空" : "这里还没有记录",
+                detail: store.route == .archive
+                    ? "归档后仍可以通过「索问」检索与继续对话。"
+                    : "用右下角「随手记」收下一条链接、语音或文字。"
             )
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 12)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("导航")
     }
 
-    private var syncDockState: SidebarSyncDock.State {
-        if store.route == .settings {
-            let sub: String
-            if store.credentials == nil {
-                sub = "个人服务器 · 未配对"
-            } else if !store.library.failedIntents.isEmpty || store.syncStatus != nil {
-                sub = "个人服务器 · 需处理"
-            } else if !store.library.intents.isEmpty {
-                sub = "个人服务器 · \(store.library.intents.count) 项待同步"
-            } else if store.syncing {
-                sub = "个人服务器 · 正在同步"
-            } else {
-                sub = "个人服务器 · 已同步"
-            }
-            return .selected(title: "同步与设置", subtitle: sub, paired: store.credentials != nil)
-        }
-        if !store.library.failedIntents.isEmpty {
-            return .attention(title: "\(store.library.failedIntents.count) 项需处理", subtitle: "点击查看同步详情")
-        }
-        if store.syncStatus != nil {
-            return .attention(title: "同步需处理", subtitle: "点击查看同步详情")
-        }
-        if !store.library.intents.isEmpty {
-            return .pending(title: "\(store.library.intents.count) 项待同步", subtitle: "联网后自动同步")
-        }
-        if store.syncing {
-            return .syncing(title: "正在同步…", subtitle: "个人服务器")
-        }
-        if store.credentials == nil {
-            return .unpaired(title: "同步与设置", subtitle: "个人服务器 · 未配对")
-        }
-        return .synced(
-            title: store.library.settings.lastSync == nil ? "同步与设置" : "已同步",
-            subtitle: "个人服务器"
-        )
-    }
+    // MARK: - Left Index Pane (Sidebar-Free)
 
-    private func nav(_ route: Store.Route, count: Int? = nil, warmBadge: Bool = false, shortcut: String? = nil) -> some View {
-        SidebarNavButton(
-            title: route.rawValue,
-            icon: route.icon,
-            count: count,
-            warmBadge: warmBadge,
-            shortcut: shortcut,
-            selected: store.route == route,
-            action: { store.navigate(route) }
-        )
-    }
-
-    private var index: some View {
+    private var indexPane: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(store.route.rawValue).font(Palette.title(21)).foregroundStyle(Palette.green)
-                Spacer()
-                let total = store.visibleEntries.count
-                if total > 0 {
-                    Text("\(total) 条")
-                        .font(Palette.sans(11.5))
-                        .foregroundStyle(Palette.muted)
-                }
-            }
-            .padding(.horizontal, 17)
-            .frame(height: 54)
-            .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
-
-            if store.route == .inbox {
-                HStack(spacing: 2) {
-                    indexTab(nil, label: "全部")
-                    ForEach([Kind.article, .idea, .task, .note], id: \.self) { kind in indexTab(kind, label: kind.label) }
-                }
-                .padding(.horizontal, 15)
-                .padding(.top, 4)
-                .overlay(alignment: .bottom) { Rectangle().fill(Palette.line.opacity(0.65)).frame(height: 1) }
+            windowSafeBar
+            viewAndReviewRow
+            seekTriggerRow
+            if store.route == .archive {
+                archiveBannerRow
+            } else {
+                kindTabsRow
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.visibleEntries) { entry in
-                            row(entry).id(entry.id)
+            ZStack(alignment: .bottomTrailing) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(store.visibleEntries) { entry in
+                                row(entry).id(entry.id)
+                            }
                         }
-                    }.padding(.horizontal, 9).padding(.vertical, 8)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 8)
+                        .padding(.bottom, 68)
+                        .paperScrollbars()
+                    }
+                    .onChange(of: store.selection) { _, selection in
+                        if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
+                    }
                 }
-                .onChange(of: store.selection) { _, selection in
-                    if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
-                }
+
+                // 44pt subtle bottom paper mist so bottom row never clashes with floating button
+                LinearGradient(
+                    colors: [
+                        Palette.index.opacity(0),
+                        Palette.index.opacity(0.76),
+                        Palette.index.opacity(0.96)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 44)
+                .allowsHitTesting(false)
+
+                FloatingCapturePill(action: capture)
+                    .accessibilityIdentifier("quick-capture")
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 16)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("条目")
     }
 
+    // Row 1: Window Safe Bar (40pt, aligned with native macOS traffic lights)
+    private var windowSafeBar: some View {
+        HStack(spacing: 6) {
+            Spacer().frame(width: 78)
+
+            HStack(spacing: 6) {
+                BrandMark(size: 16)
+                Text("拾页")
+                    .font(Palette.title(13))
+                    .tracking(1.5)
+                    .foregroundStyle(Palette.muted)
+            }
+            .help("拾页 · Shiye")
+
+            Spacer(minLength: 8)
+
+            WindowSyncUtility(
+                state: syncUtilityState,
+                showPopover: $showSyncPopover,
+                store: store
+            )
+
+            WindowIconButton(
+                icon: "gearshape",
+                active: store.showSettingsOverlay,
+                helpText: "同步与设置 (⌘,)"
+            ) {
+                if store.showSettingsOverlay {
+                    store.showSettingsOverlay = false
+                } else {
+                    store.openSettingsOverlay()
+                }
+            }
+            .accessibilityLabel("同步与设置")
+        }
+        .padding(.trailing, 14)
+        .frame(height: 40)
+    }
+
+    // Row 2: View Switcher (`收件箱 ▾ 11 条`) + `今日回顾` Bookmark Pill
+    private var viewAndReviewRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                showViewMenu.toggle()
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(store.route == .archive ? "已归档" : "收件箱")
+                        .font(Palette.title(21))
+                        .foregroundStyle(Palette.green)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                    let total = store.visibleEntries.count
+                    if total > 0 {
+                        Text("\(total) 条")
+                            .font(Palette.sans(12))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.leading, 3)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointer()
+            .popover(isPresented: $showViewMenu, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+                viewSwitcherPopover
+            }
+
+            Spacer(minLength: 8)
+
+            DailyReviewBookmarkButton(
+                count: store.reviewCount,
+                viewing: store.route == .review
+            ) {
+                if store.route == .review {
+                    store.navigate(.inbox)
+                } else {
+                    store.navigate(.review)
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 42)
+    }
+
+    private var viewSwitcherPopover: some View {
+        let inboxCount = store.entries.filter { !$0.archived }.count
+        let archiveCount = store.entries.filter(\.archived).count
+        return VStack(alignment: .leading, spacing: 3) {
+            ViewSwitcherRow(
+                icon: "tray",
+                title: "收件箱",
+                trailing: "\(inboxCount) · ⌘1",
+                selected: store.route == .inbox,
+                warm: false
+            ) {
+                showViewMenu = false
+                store.navigate(.inbox)
+            }
+            ViewSwitcherRow(
+                icon: "archivebox",
+                title: "已归档",
+                trailing: "\(archiveCount) · ⌘3",
+                selected: store.route == .archive,
+                warm: false
+            ) {
+                showViewMenu = false
+                store.navigate(.archive)
+            }
+            Rectangle()
+                .fill(Palette.line.opacity(0.6))
+                .frame(height: 1)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+            ViewSwitcherRow(
+                icon: "clock.arrow.circlepath",
+                title: "今日回顾",
+                trailing: store.reviewCount > 0 ? "\(store.reviewCount) · ⌘2" : "已清 · ⌘2",
+                selected: store.route == .review,
+                warm: store.reviewCount > 0
+            ) {
+                showViewMenu = false
+                store.navigate(.review)
+            }
+        }
+        .padding(6)
+        .frame(width: 210)
+        .background(Palette.paper)
+    }
+
+    // Row 3: `索问` Paper Trigger Bar
+    private var seekTriggerRow: some View {
+        SeekTriggerBar {
+            store.navigate(.search)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+    }
+
+    // Row 4: Kind Filter Tabs
+    private var kindTabsRow: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 2) {
+                indexTab(nil, label: "全部")
+                ForEach([Kind.article, .idea, .task, .note], id: \.self) { kind in
+                    indexTab(kind, label: kind.label)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 36)
+            Rectangle()
+                .fill(Palette.line.opacity(0.7))
+                .frame(height: 1)
+        }
+    }
+
+    private var archiveBannerRow: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("已归档记录仍可检索与继续对话")
+                    .font(Palette.sans(11.5))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                Button("返回收件箱") { store.navigate(.inbox) }
+                    .buttonStyle(.plain)
+                    .font(Palette.sans(11.5).weight(.medium))
+                    .foregroundStyle(Palette.green)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                    .pointer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 36)
+            Rectangle()
+                .fill(Palette.line.opacity(0.7))
+                .frame(height: 1)
+        }
+    }
+
     private func indexTab(_ kind: Kind?, label: String) -> some View {
-        Button {
+        let selected = store.filter == kind
+        return Button {
             store.filter = kind
             store.selectIfMissing()
-        } label: { Text(label).frame(maxWidth: .infinity) }
-        .buttonStyle(PaperStyle(face: .tab, selected: store.filter == kind))
-        .accessibilityAddTraits(store.filter == kind ? .isSelected : [])
+        } label: {
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                Text(label)
+                    .font(Palette.sans(13).weight(selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Palette.green : Palette.muted)
+                Spacer(minLength: 0)
+                RoundedRectangle(cornerRadius: 1)
+                    .fill(selected ? Palette.green : .clear)
+                    .frame(width: 26, height: 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func statusColor(for entry: Entry) -> Color {
@@ -262,23 +410,25 @@ struct MainView: View {
     }
 
     private func row(_ entry: Entry) -> some View {
-        VStack(spacing: 0) {
+        let isSelected = store.route != .review && store.current?.id == entry.id
+        return VStack(spacing: 0) {
             Button { store.select(entry.id) } label: {
                 HStack(alignment: .top, spacing: 9) {
                     Image(systemName: entry.source == .voice ? "mic" : entry.kind.icon)
                         .font(.system(size: 13))
                         .foregroundStyle(entry.kind == .task && entry.reminder?.status == .proposed ? Palette.orange : Palette.green)
-                        .frame(width: 15).padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(alignment: .top, spacing: 6) {
-                            Text(entry.title)
+                        .frame(width: 16)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Text(entry.displayTitle)
                                 .font(Palette.sans(13.5).weight(.semibold))
                                 .foregroundStyle(Palette.ink)
                                 .lineLimit(2)
                                 .multilineTextAlignment(.leading)
                             Spacer(minLength: 4)
                             Text(entry.createdAt.formatted(.dateTime.hour().minute()))
-                                .font(Palette.sans(10.5))
+                                .font(Palette.sans(11))
                                 .foregroundStyle(Palette.muted)
                                 .padding(.top, 2)
                         }
@@ -299,314 +449,421 @@ struct MainView: View {
                         }
                         .font(Palette.sans(11))
                     }
-                }.padding(.vertical, 5)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(isSelected ? Palette.selected : .clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .buttonStyle(PaperStyle(face: .row, selected: store.current?.id == entry.id))
-            .accessibilityAddTraits(store.current?.id == entry.id ? .isSelected : [])
-            if store.current?.id != entry.id { Rectangle().fill(Palette.line.opacity(0.75)).frame(height: 1).padding(.horizontal, 8) }
+            .buttonStyle(.plain)
+            .pointer()
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            if !isSelected {
+                Rectangle()
+                    .fill(Palette.line.opacity(0.6))
+                    .frame(height: 1)
+                    .padding(.horizontal, 10)
+            }
         }
+    }
+
+    private var syncUtilityState: WindowSyncUtility.State {
+        if !store.library.failedIntents.isEmpty {
+            return .attention(count: store.library.failedIntents.count)
+        }
+        if store.syncStatus != nil {
+            return .attention(count: 1)
+        }
+        if !store.library.intents.isEmpty {
+            return .pending(count: store.library.intents.count)
+        }
+        if store.syncing {
+            return .syncing
+        }
+        if store.credentials == nil {
+            return .unpaired
+        }
+        return .synced
     }
 }
 
-private struct SidebarCaptureButton: View {
-    let shortcut: String
+// MARK: - Compact Floating Capture Pill (88x34, bottom-right of left pane, no shortcut keycap)
+
+private struct FloatingCapturePill: View {
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            HStack(spacing: 5) {
                 Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 12.5, weight: .semibold))
                 Text("随手记")
-                    .font(Palette.sans(13.5).weight(.semibold))
-                Spacer(minLength: 4)
-                if !shortcut.isEmpty && shortcut != "未开启" {
-                    Text(shortcut)
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Palette.onGreen.opacity(0.92))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .fill(Palette.onGreen.opacity(0.14))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                .strokeBorder(Palette.onGreen.opacity(0.20), lineWidth: 1)
-                        )
-                }
+                    .font(Palette.sans(12.5).weight(.semibold))
             }
             .foregroundStyle(Palette.onGreen)
-            .padding(.horizontal, 11)
-            .frame(maxWidth: .infinity)
-            .frame(height: 36)
+            .padding(.horizontal, 13)
+            .frame(minWidth: 88, minHeight: 34, maxHeight: 34)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                Capsule()
                     .fill(hovered ? Palette.greenPressed : Palette.green)
-                    .shadow(color: Color.black.opacity(0.10), radius: 5, y: 2)
+                    .shadow(color: Color.black.opacity(hovered ? 0.22 : 0.16), radius: hovered ? 12 : 8, y: hovered ? 5 : 3)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                Capsule()
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.6)
+            )
+            .offset(y: hovered ? -1 : 0)
+            .animation(.easeOut(duration: 0.14), value: hovered)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .pointer()
+        .help("随手记")
     }
 }
 
-private struct SidebarNavButton: View {
-    let title: String
-    let icon: String
-    let count: Int?
-    let warmBadge: Bool
-    let shortcut: String?
-    let selected: Bool
+// MARK: - Seek Trigger Bar (`索问`)
+
+private struct SeekTriggerBar: View {
     let action: () -> Void
     @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 0) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.orange)
-                        .frame(width: 3, height: 16)
-                        .padding(.leading, 4)
-                        .padding(.trailing, 5)
-                } else {
-                    Spacer().frame(width: 12)
-                }
-
-                Image(systemName: icon)
-                    .font(.system(size: 13.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected || hovered ? Palette.green : Palette.muted)
-                    .frame(width: 16, alignment: .center)
-
-                Text(title)
-                    .font(Palette.sans(13.5).weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected || hovered ? Palette.green : Palette.ink)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(hovered ? Palette.green : Palette.muted)
+                Text("索问 · 搜旧页或向资料库提问…")
+                    .font(Palette.sans(12.5))
+                    .foregroundStyle(hovered ? Palette.ink : Palette.muted)
                     .lineLimit(1)
-                    .padding(.leading, 8)
-
-                Spacer(minLength: 6)
-
-                if let count, count > 0 {
-                    if warmBadge {
-                        Text(count.formatted())
-                            .font(Palette.sans(11).weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Palette.rust)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Palette.warm, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    } else if selected {
-                        Text(count.formatted())
-                            .font(Palette.sans(11).weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Palette.green)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Palette.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    } else {
-                        Text(count.formatted())
-                            .font(Palette.sans(11.5))
-                            .monospacedDigit()
-                            .foregroundStyle(Palette.muted)
-                    }
-                } else if let shortcut {
-                    Text(shortcut)
-                        .font(.system(size: 10.5, weight: .regular))
-                        .foregroundStyle(Palette.muted.opacity(0.72))
-                }
+                Spacer(minLength: 4)
+                Text("⌘F")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 6)
+                    .frame(height: 20)
+                    .background(Palette.elevated.opacity(0.9), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .strokeBorder(Palette.line, lineWidth: 1)
+                    )
             }
-            .padding(.trailing, 10)
+            .padding(.leading, 11)
+            .padding(.trailing, 8)
             .frame(maxWidth: .infinity)
-            .frame(height: 36)
+            .frame(height: 34)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Palette.elevated : (hovered ? Palette.sidebarHover : .clear))
-                    .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 3, y: 1)
+                    .fill(hovered ? Palette.sidebarHover.opacity(0.85) : Palette.sidebar.opacity(0.55))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? Palette.line : .clear, lineWidth: 1)
+                    .strokeBorder(hovered ? Palette.line : Palette.line.opacity(0.75), lineWidth: 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .pointer()
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("打开索问 (⌘F)")
     }
 }
 
-private struct SidebarSyncDock: View {
-    enum State {
-        case synced(title: String, subtitle: String)
-        case syncing(title: String, subtitle: String)
-        case pending(title: String, subtitle: String)
-        case attention(title: String, subtitle: String)
-        case unpaired(title: String, subtitle: String)
-        case selected(title: String, subtitle: String, paired: Bool)
-    }
+// MARK: - Daily Review Bookmark Pill (3 States)
 
-    let state: State
-    let selected: Bool
+private struct DailyReviewBookmarkButton: View {
+    let count: Int
+    let viewing: Bool
     let action: () -> Void
     @State private var hovered = false
 
-    private var titleText: String {
-        switch state {
-        case .synced(let t, _), .syncing(let t, _), .pending(let t, _),
-             .attention(let t, _), .unpaired(let t, _), .selected(let t, _, _): t
-        }
-    }
-
-    private var subtitleText: String {
-        switch state {
-        case .synced(_, let s), .syncing(_, let s), .pending(_, let s),
-             .attention(_, let s), .unpaired(_, let s), .selected(_, let s, _): s
-        }
-    }
-
-    private var fillColor: Color {
-        switch state {
-        case .selected: Palette.elevated
-        case .attention, .pending: Palette.warm
-        case .syncing: Palette.selected
-        case .synced, .unpaired: hovered ? Palette.sidebarHover : Palette.sidebarDock
-        }
-    }
-
-    private var borderColor: Color {
-        switch state {
-        case .selected: Palette.line
-        case .attention: Palette.orange
-        case .pending: Palette.warmBorder
-        case .syncing: Palette.syncBorder
-        case .synced, .unpaired: hovered ? Palette.line.opacity(0.75) : .clear
-        }
-    }
-
-    private var titleColor: Color {
-        switch state {
-        case .selected, .syncing: Palette.green
-        case .attention, .pending: Palette.rust
-        case .synced, .unpaired: Palette.ink
-        }
-    }
-
-    private var subtitleColor: Color {
-        switch state {
-        case .attention, .pending: Palette.rust.opacity(0.92)
-        default: Palette.muted
-        }
-    }
-
-    private var trailingIcon: String {
-        if case .attention = state { return "chevron.right" }
-        return "gearshape"
-    }
-
-    private var trailingColor: Color {
-        switch state {
-        case .selected, .syncing: Palette.green
-        case .attention, .pending: Palette.rust
-        case .synced, .unpaired: Palette.muted
-        }
-    }
-
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 0) {
-                if selected {
+            HStack(spacing: 6) {
+                if viewing {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                         .fill(Palette.orange)
-                        .frame(width: 3, height: 18)
-                        .padding(.leading, 4)
-                        .padding(.trailing, 5)
-                } else {
-                    Spacer().frame(width: 10)
+                        .frame(width: 3, height: 14)
                 }
-
-                leadingIndicator
-                    .frame(width: 16, height: 16)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(titleText)
-                        .font(Palette.sans(12.5).weight(isEmphasized ? .semibold : .medium))
-                        .foregroundStyle(titleColor)
-                        .lineLimit(1)
-                    Text(subtitleText)
-                        .font(Palette.sans(10.5))
-                        .foregroundStyle(subtitleColor)
-                        .lineLimit(1)
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 11.5, weight: viewing || count > 0 ? .semibold : .medium))
+                    .foregroundStyle(iconColor)
+                Text("今日回顾")
+                    .font(Palette.sans(12).weight(viewing ? .semibold : count > 0 ? .medium : .regular))
+                    .foregroundStyle(textColor)
+                if !viewing && count > 0 {
+                    Text(count.formatted())
+                        .font(Palette.sans(10.5).weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Palette.onGreen)
+                        .frame(minWidth: 18, minHeight: 18)
+                        .padding(.horizontal, count >= 10 ? 4 : 0)
+                        .background(Palette.badgeOrange, in: Capsule())
                 }
-                .padding(.leading, 8)
-
-                Spacer(minLength: 6)
-
-                Image(systemName: trailingIcon)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(trailingColor)
             }
-            .padding(.trailing, 10)
-            .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .padding(.leading, viewing ? 5 : 9)
+            .padding(.trailing, !viewing && count > 0 ? 7 : 9)
+            .frame(height: 28)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(fillColor)
-                    .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 3, y: 1)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(backgroundColor)
+                    .shadow(color: viewing ? Color.black.opacity(0.06) : .clear, radius: 3, y: 1)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(borderColor, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .pointer()
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .help("今日回顾 (⌘2)")
     }
 
-    private var isEmphasized: Bool {
-        switch state {
-        case .selected, .attention, .pending, .syncing: true
-        case .synced, .unpaired: false
+    private var iconColor: Color {
+        if viewing { return Palette.green }
+        if count > 0 { return Palette.rust }
+        return hovered ? Palette.green : Palette.muted
+    }
+
+    private var textColor: Color {
+        if viewing { return Palette.green }
+        if count > 0 { return Palette.rust }
+        return hovered ? Palette.ink : Palette.muted
+    }
+
+    private var backgroundColor: Color {
+        if viewing { return Palette.elevated }
+        if count > 0 { return Palette.warm }
+        return hovered ? Palette.sidebar.opacity(0.7) : .clear
+    }
+
+    private var borderColor: Color {
+        if viewing { return Palette.line }
+        if count > 0 { return Palette.orange.opacity(0.28) }
+        return .clear
+    }
+}
+
+// MARK: - Window-Top Sync Utility (6 States)
+
+private struct WindowSyncUtility: View {
+    enum State {
+        case synced, syncing, pending(count: Int), attention(count: Int), unpaired
+    }
+
+    let state: State
+    @Binding var showPopover: Bool
+    @ObservedObject var store: Store
+    @State private var hovered = false
+
+    var body: some View {
+        Button {
+            switch state {
+            case .attention, .pending:
+                store.openSettingsOverlay(tab: .sync, expandQueue: true)
+            case .unpaired:
+                store.openSettingsOverlay(tab: .sync, expandQueue: false)
+            case .synced, .syncing:
+                showPopover.toggle()
+            }
+        } label: {
+            content
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .pointer()
+        .help(helpLabel)
+        .popover(isPresented: $showPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Circle().fill(Palette.green).frame(width: 7, height: 7)
+                    Text(store.syncing ? "正在同步…" : "个人服务器已同步")
+                        .font(Palette.sans(13).weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                }
+                Text(store.library.settings.server)
+                    .font(Palette.sans(11.5))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+                if let last = store.library.settings.lastSync {
+                    Text("上次同步 · \(displayDate(last))")
+                        .font(Palette.sans(11.5))
+                        .foregroundStyle(Palette.muted)
+                }
+                Rectangle().fill(Palette.line.opacity(0.6)).frame(height: 1)
+                HStack(spacing: 8) {
+                    ActionButton(title: store.syncing ? "同步中…" : "立即同步", icon: "arrow.clockwise", face: .solid) {
+                        Task { await store.sync() }
+                    }
+                    .disabled(store.syncing)
+                    ActionButton(title: "同步设置…", face: .line) {
+                        showPopover = false
+                        store.openSettingsOverlay(tab: .sync)
+                    }
+                }
+            }
+            .padding(14)
+            .frame(width: 248)
+            .background(Palette.paper)
         }
     }
 
     @ViewBuilder
-    private var leadingIndicator: some View {
+    private var content: some View {
         switch state {
-        case .syncing:
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Palette.green)
-        case .pending:
-            Image(systemName: "icloud.and.arrow.up")
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Palette.orange)
-        case .attention:
-            Image(systemName: "exclamationmark.circle")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Palette.orange)
-        case .unpaired:
-            ZStack {
-                Circle().fill(Palette.line.opacity(0.55)).frame(width: 14, height: 14)
-                Circle().fill(Palette.muted).frame(width: 6.5, height: 6.5)
-            }
         case .synced:
             ZStack {
                 Circle().fill(Palette.dotHalo).frame(width: 15, height: 15)
                 Circle().fill(Palette.green).frame(width: 7, height: 7)
             }
-        case .selected(_, _, let paired):
-            ZStack {
-                Circle().fill(paired ? Palette.dotHalo : Palette.line.opacity(0.55)).frame(width: 14, height: 14)
-                Circle().fill(paired ? Palette.green : Palette.muted).frame(width: 6.5, height: 6.5)
+            .frame(width: 26, height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(hovered || showPopover ? Palette.sidebarHover : .clear)
+            )
+            .contentShape(Rectangle())
+        case .syncing:
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Palette.green)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(hovered ? Palette.sidebarHover : .clear)
+                )
+                .contentShape(Rectangle())
+        case .pending(let count):
+            HStack(spacing: 4) {
+                Image(systemName: "icloud.and.arrow.up")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.orange)
+                Text("\(count) 待同步")
+                    .font(Palette.sans(11).weight(.medium))
+                    .foregroundStyle(Palette.rust)
             }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Palette.warm, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.warmBorder, lineWidth: 1))
+            .contentShape(Capsule())
+        case .attention(let count):
+            HStack(spacing: 4) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.orange)
+                Text(count > 1 ? "\(count) 项需处理" : "同步需处理")
+                    .font(Palette.sans(11).weight(.semibold))
+                    .foregroundStyle(Palette.rust)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Palette.warm, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.orange, lineWidth: 1))
+            .contentShape(Capsule())
+        case .unpaired:
+            HStack(spacing: 5) {
+                Circle()
+                    .strokeBorder(Palette.muted, lineWidth: 1.5)
+                    .frame(width: 7, height: 7)
+                Text("未配对")
+                    .font(Palette.sans(11))
+                    .foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Palette.sidebar, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+            .contentShape(Capsule())
         }
+    }
+
+    private var helpLabel: String {
+        switch state {
+        case .synced: "已同步 · 个人服务器"
+        case .syncing: "正在同步…"
+        case .pending(let c): "\(c) 项待同步，点击查看队列"
+        case .attention: "同步异常，点击查看并重试"
+        case .unpaired: "当前仅本机模式，点击配对个人服务器"
+        }
+    }
+}
+
+private struct WindowIconButton: View {
+    let icon: String
+    let active: Bool
+    let helpText: String
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 13.5, weight: .medium))
+                .foregroundStyle(active || hovered ? Palette.green : Palette.muted)
+                .frame(width: 26, height: 26)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(active ? Palette.selected : (hovered ? Palette.sidebarHover : .clear))
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .pointer()
+        .help(helpText)
+    }
+}
+
+private struct ViewSwitcherRow: View {
+    let icon: String
+    let title: String
+    let trailing: String
+    let selected: Bool
+    let warm: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if selected {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Palette.orange)
+                        .frame(width: 3, height: 14)
+                } else {
+                    Spacer().frame(width: 3)
+                }
+                Image(systemName: icon)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Palette.green : warm ? Palette.rust : Palette.muted)
+                    .frame(width: 15)
+                Text(title)
+                    .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Palette.green : warm ? Palette.rust : Palette.ink)
+                Spacer(minLength: 8)
+                Text(trailing)
+                    .font(Palette.sans(11))
+                    .foregroundStyle(selected ? Palette.green : warm ? Palette.rust : Palette.muted)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(selected ? Palette.selected : hovered ? Palette.parchment : .clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .pointer()
     }
 }

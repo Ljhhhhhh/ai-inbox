@@ -78,7 +78,7 @@ def test_retranscribe_keeps_confirmed_task(phone, capture, drain, monkeypatch, a
     from shiye.config import get_settings
     said = ["明天下午三点提醒我核对试产清单"]
     monkeypatch.setattr(get_settings(), "stt_provider", "whisper_cpp")
-    monkeypatch.setattr(transcribe, "transcribe", lambda *a: {"text": said[0], "language": "zh", "provider": "t"})
+    monkeypatch.setattr(transcribe, "transcribe", lambda *a, **k: {"text": said[0], "language": "zh", "provider": "t"})
     a = {"id": U(), "kind": "audio", "filename": "v.m4a", "mime_type": "audio/mp4", "byte_size": 3,
          "sha256": __import__("hashlib").sha256(b"abc").hexdigest(), "duration_ms": None}
     i = capture("", attachments=[a])["id"]
@@ -103,7 +103,7 @@ def test_transcript_never_fills_text_the_user_left_blank(phone, capture, drain, 
     from shiye import transcribe
     from shiye.config import get_settings
     monkeypatch.setattr(get_settings(), "stt_provider", "whisper_cpp")
-    monkeypatch.setattr(transcribe, "transcribe", lambda *a: {"text": "机器听到的话", "language": "zh", "provider": "t"})
+    monkeypatch.setattr(transcribe, "transcribe", lambda *a, **k: {"text": "机器听到的话", "language": "zh", "provider": "t"})
     ids = []
     for _ in range(2):
         a = {"id": U(), "kind": "audio", "filename": "v.m4a", "mime_type": "audio/mp4", "byte_size": 3,

@@ -92,7 +92,7 @@ def _generate(conn, day, room: int, relations: bool) -> None:
         if made >= room:
             return
         why = i["analysis"]["one_line"] if i["analysis"] else "你标记过这篇内容。"
-        made += _insert(conn, day, "revisit", f"revisit:{i['id']}", [_ref(i)], f"收录超过一周还没有打开原文。{why}") is not None
+        made += _insert(conn, day, "revisit", f"revisit:{i['id']}", [_ref(i)], f"收录超过一周还没有回看。{why}") is not None
 
 
 def _from_analysis(conn, day, limit: int) -> int:
@@ -107,9 +107,10 @@ def _from_analysis(conn, day, limit: int) -> int:
             if not o:
                 continue
             a = i["analysis"]
-            src = (a["recommended_sections"] or a["evidence"])[0]
-            here = _ref(i) | {"quote": src["quote"], "snapshot_id": a["snapshot_id"], "paragraph_id": src["paragraph_id"],
-                              "section_index": src.get("section_index")}
+            src = next(iter(a["recommended_sections"] or a["evidence"]), None)  # 新提炼不保存原文引文
+            here = _ref(i) | ({"quote": src["quote"], "snapshot_id": a["snapshot_id"], "paragraph_id": src["paragraph_id"],
+                               "section_index": src.get("section_index")} if src else
+                              {"quote": a["one_line"], "snapshot_id": None, "paragraph_id": None, "section_index": None})
             x, y = sorted((str(i["id"]), str(o["id"])))
             card = _insert(conn, day, "relation", f"relation:{x}:{y}", [_ref(o), here], "提炼文章时发现与这条记录有关。")
             if card:
@@ -126,7 +127,7 @@ def _relations(conn, day, limit: int) -> int:
             break
         q = f"{i['title']} {i['body_text'][:200]}"
         for h in search.search(conn, q, mode="fulltext", exclude=[i["id"]], limit=4, user_only=True,
-                               fields=["title", "body", "snapshot", "transcript", "note"]):
+                               fields=["title", "body", "snapshot", "transcript", "note", "analysis", "attachment"]):
             a, b = sorted((str(i["id"]), str(h["item_id"])))
             shared = _common(i["body_text"] or i["title"], h["text"])
             if h["cover"] < 0.22 or len(shared) < 2:

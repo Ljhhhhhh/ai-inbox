@@ -494,42 +494,113 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
             Text(record.str("extraction_error").ifBlank { "暂时读不到正文。链接已保留。" })
             Meta("正文补全后才能生成阅读建议。")
         }
-        record.str("verdict").isNotBlank() && coverage != "none" -> Panel {
-            Section(record.str("verdict"))
-            if (record.str("reading_reason").isNotBlank()) Text(record.str("reading_reason"))
+        record.str("summary").isNotBlank() && coverage != "none" -> {
+            if (coverage == "partial") Meta("仅读到部分正文，以下基于已取得的片段。", true)
         }
         ready -> Panel {
-            Section(if (coverage == "partial") "仅读到部分正文" else "原文已保存")
-            Meta(record.str("processing_error").ifBlank { "阅读建议尚未生成，可先查看原文。" })
+            Section(if (coverage == "partial") "仅读到部分正文" else "正文已取得")
+            Meta(record.str("processing_error").ifBlank { "正在提炼要点与内容判断。" })
         }
         else -> Panel {
             Section("链接已保留")
             Meta(record.str("processing_error").ifBlank { "同步后，服务器会尝试取得正文并提炼。" })
         }
     }
-    if (record.str("summary").isNotBlank() && coverage != "none" && !failure) {
+    val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
+    if (summarized) {
+        val category = record.str("category")
+        val verdict = record.str("verdict")
+        if (category.isNotBlank() || verdict.isNotBlank()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (category.isNotBlank()) ReadingChip(category, true)
+                if (verdict.isNotBlank()) ReadingChip(verdict, false)
+            }
+        }
         Section("内容提炼")
         Text(record.str("summary"), style = MaterialTheme.typography.bodyLarge)
     }
-    val recommendations = record.objects("recommended_sections")
-    if (recommendations.isNotEmpty() && !failure) {
-        Section("建议从这里读")
-        recommendations.forEach { section ->
-            SkillChoice("第 ${section.optInt("section_index")} 段 · ${section.str("title")}", section.str("reason")) {
-                go("snapshot:$id/${record.str("snapshot_id")}|${section.str("paragraph_id")}")
+    val points = record.optJSONArray("key_points")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
+    if (summarized && points.isNotEmpty()) {
+        Section("要点")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            points.forEachIndexed { index, point ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("%02d".format(index + 1), color = ShiyePalette.orange, fontFamily = FontFamily.Serif, fontSize = 15.sp)
+                    Text(point, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 24.sp, color = ShiyePalette.ink)
+                }
             }
         }
     }
-    Actions {
-        if (ready) Secondary("查看原文") {
-            go("snapshot:$id/${record.str("snapshot_id")}|${record.str("read_paragraph_id")}")
+    val marks = record.objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }
+    if (summarized && marks.isNotEmpty()) {
+        Section("内容判断")
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            marks.chunked(2).forEach { pair ->
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { AssessmentCard(it, Modifier.weight(1f).fillMaxHeight()) }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
         }
+    }
+    if (summarized && points.isEmpty() && marks.isEmpty()) {
+        Meta("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
+    }
+    Actions {
         if (source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
             network.queue("POST", "/items/$id/reprocess", json("stage" to "extract"), id, "processing")
             sync(); show("已加入处理队列。")
         }
+        if (summarized && points.isEmpty() && marks.isEmpty()) Secondary("重新提炼") {
+            network.queue("POST", "/items/$id/reprocess", json("stage" to "analyze"), id, "processing")
+            sync(); show("已加入处理队列。")
+        }
         Secondary("补充正文") { go("manual:$id") }
         Secondary("继续追问") { go("conversation:$id") }
+    }
+}
+
+/** 1 正面、0 中性、-1 负面。方向以服务端给的 higher_is_better 为准，旧数据按内置维度推断，未知维度中性。 */
+internal fun assessmentTone(dimension: String, level: String, higherIsBetter: Boolean? = null): Int {
+    val better = higherIsBetter ?: when (dimension) {
+        "knowledge", "credibility" -> true
+        "clickbait", "advertorial" -> false
+        else -> return 0
+    }
+    return when (level) {
+        "high" -> if (better) 1 else -1
+        "low" -> if (better) -1 else 1
+        else -> 0
+    }
+}
+
+@Composable
+private fun ReadingChip(text: String, strong: Boolean) {
+    val colors = ShiyePalette
+    Text(text, Modifier.clip(RoundedCornerShape(50)).background(if (strong) colors.pine else colors.moss)
+        .padding(horizontal = 10.dp, vertical = 4.dp),
+        color = if (strong) colors.onPine else colors.pine, fontSize = 12.sp,
+        fontWeight = if (strong) FontWeight.SemiBold else FontWeight.Normal)
+}
+
+@Composable
+private fun AssessmentCard(mark: JSONObject, modifier: Modifier) {
+    val colors = ShiyePalette
+    val tone = assessmentTone(mark.str("dimension"), mark.str("level"),
+        if (mark.has("higher_is_better") && !mark.isNull("higher_is_better")) mark.optBoolean("higher_is_better") else null)
+    val accent = when (tone) { 1 -> colors.pine; -1 -> colors.rust; else -> colors.ink }
+    val filled = when (mark.str("level")) { "low" -> 1; "medium" -> 2; "high" -> 3; else -> 0 }
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(if (tone == -1) colors.warm else colors.moss)
+        .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(mark.str("label"), Modifier.weight(1f), color = colors.quiet, fontSize = 12.sp)
+            repeat(3) { i ->
+                Box(Modifier.padding(start = 3.dp).size(6.dp).clip(RoundedCornerShape(50))
+                    .background(if (i < filled) accent else colors.rule))
+            }
+        }
+        Text(mark.str("level_label"), color = accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        if (mark.str("reason").isNotBlank()) Text(mark.str("reason"), color = colors.quiet, fontSize = 12.sp, lineHeight = 18.sp)
     }
 }
 
@@ -583,6 +654,26 @@ fun SkillChoice(title: String, description: String, action: () -> Unit) {
     Line()
 }
 
+private data class SnapOcrChunk(val id: String, val text: String)
+
+private data class SnapImageGroup(
+    val id: String,
+    val label: String,
+    val description: String?,
+    val descriptionId: String?,
+    val ocrChunks: List<SnapOcrChunk>
+) {
+    val totalChars: Int get() = ocrChunks.sumOf { it.text.length }
+    val collapseByDefault: Boolean get() = totalChars > 160 || ocrChunks.size > 2
+    fun hasOcrAnchor(target: String): Boolean = target.isNotBlank() && ocrChunks.any { it.id == target }
+}
+
+private sealed class SnapBlock(val key: String) {
+    class Heading(val id: String, val text: String, val major: Boolean) : SnapBlock("h-$id")
+    class Body(val paragraph: JSONObject, val index: Int) : SnapBlock("b-${paragraph.str("id").ifBlank { "p$index" }}")
+    class ImageCard(val group: SnapImageGroup) : SnapBlock("img-${group.id}")
+}
+
 @Composable
 fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: String, show: (String) -> Unit) {
     val id = record.str("id")
@@ -607,16 +698,121 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
     val paragraphs = cachedSnapshot.objects("paragraphs").ifEmpty {
         if (snapshotId.isBlank() || record.str("snapshot_id_cached") == snapshotId) record.objects("paragraphs") else emptyList()
     }
+    val rawTitle = record.str("title").trim()
+    val firstBodyText = paragraphs.firstOrNull { it.str("kind") != "heading" && it.str("text").trim() != "帖文正文" }
+        ?.str("text")?.trim().orEmpty()
+    val displayTitle = rawTitle.takeIf { it.isNotEmpty() && it != "帖文正文" }
+        ?: firstBodyText.lineSequence().firstOrNull()?.let { line ->
+            if (line.length <= 60) line
+            else Regex("^.{12,58}?[。！？!?]").find(line)?.value ?: (line.take(59).trimEnd() + "…")
+        }
+        ?: rawTitle
+    val normTitle = displayTitle.removeSuffix("…").removeSuffix("...").trim()
+    val titleDuplicatedInBody = normTitle.length >= 10 && firstBodyText.replace("\n", " ").startsWith(normTitle)
+    val author = record.str("author").trim()
+    val sourceMeta = buildList {
+        val site = record.str("site_name").trim()
+        val label = Capture.sourceLabel(record.str("source_type")).trim()
+        if (author.isNotEmpty() && !titleDuplicatedInBody) add(author)
+        if (site.isNotEmpty() && !site.equals(label, ignoreCase = true) && !site.equals(author, ignoreCase = true)) add(site)
+        if (label.isNotEmpty()) add(label)
+    }.joinToString(" · ")
+
+    val blocks = remember(paragraphs, selected) {
+        val out = mutableListOf<SnapBlock>()
+        var i = 0
+        while (i < paragraphs.size) {
+            val p = paragraphs[i]
+            val pId = p.str("id").ifBlank { "p$i" }
+            val kind = p.str("kind")
+            val text = p.str("text").trim()
+            if (kind == "heading" && i == 0 && text == "帖文正文" && selected != pId) {
+                i++
+                continue
+            }
+            if (kind == "heading" && Regex("^图\\s*\\d+$").matches(text)) {
+                var desc: String? = null
+                var descId: String? = null
+                val ocr = mutableListOf<SnapOcrChunk>()
+                var j = i + 1
+                while (j < paragraphs.size && paragraphs[j].str("kind") != "heading") {
+                    val sub = paragraphs[j]
+                    val subId = sub.str("id").ifBlank { "p$j" }
+                    val subText = sub.str("text").trim()
+                    when {
+                        subText.startsWith("画面描述：") -> {
+                            val split = subText.indexOf("\n图中文字：")
+                            if (split >= 0) {
+                                desc = subText.substring(5, split).trim().ifEmpty { null }
+                                descId = subId
+                                val rest = subText.substring(split + 6).trim()
+                                if (rest.isNotEmpty()) ocr.add(SnapOcrChunk(subId, rest))
+                            } else {
+                                desc = subText.removePrefix("画面描述：").trim().ifEmpty { null }
+                                descId = subId
+                            }
+                        }
+                        subText.startsWith("图中文字：") -> {
+                            val rest = subText.removePrefix("图中文字：").trim()
+                            if (rest.isNotEmpty()) ocr.add(SnapOcrChunk(subId, rest))
+                        }
+                        subText.isNotEmpty() -> ocr.add(SnapOcrChunk(subId, subText))
+                    }
+                    j++
+                }
+                out.add(SnapBlock.ImageCard(SnapImageGroup(pId, text, desc, descId, ocr)))
+                i = j
+                continue
+            }
+            if (kind == "heading") {
+                val major = listOf("配图内容", "引用帖文", "字幕内容", "口播转写", "视频简介").any { text.startsWith(it) }
+                out.add(SnapBlock.Heading(pId, text, major))
+            } else {
+                out.add(SnapBlock.Body(p, i))
+            }
+            i++
+        }
+        out
+    }
+
     val scroll = rememberLazyListState()
-    val position = paragraphs.indexOfFirst { it.str("id") == focus }
+    val position = blocks.indexOfFirst { block ->
+        when (block) {
+            is SnapBlock.Heading -> block.id == focus
+            is SnapBlock.Body -> block.paragraph.str("id") == focus
+            is SnapBlock.ImageCard -> block.group.id == focus || block.group.descriptionId == focus || block.group.hasOcrAnchor(focus)
+        }
+    }
     LaunchedEffect(position) { if (position >= 0) scroll.scrollToItem(position + 1) }
-    LazyColumn(state = scroll, contentPadding = PaddingValues(horizontal = 24.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(state = scroll, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Meta(Capture.sourceLabel(record.str("source_type")))
-                Title(record.str("title"))
-                Meta(if (cachedSnapshot.str("coverage").ifBlank { record.str("coverage") } == "partial") "部分原文快照" else "原文单独保存")
+                if (titleDuplicatedInBody) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Box(
+                            Modifier.size(34.dp).clip(androidx.compose.foundation.shape.CircleShape).background(ShiyePalette.moss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                (author.firstOrNull() ?: Capture.sourceLabel(record.str("source_type")).firstOrNull() ?: '拾').uppercase(),
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ShiyePalette.pine
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                author.ifBlank { Capture.sourceLabel(record.str("source_type")) },
+                                fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = ShiyePalette.ink
+                            )
+                            Meta(sourceMeta)
+                        }
+                    }
+                    Line()
+                } else {
+                    Meta(sourceMeta)
+                    Title(displayTitle)
+                    Meta(if (cachedSnapshot.str("coverage").ifBlank { record.str("coverage") } == "partial") "部分原文快照" else "原文单独保存")
+                }
                 Reveal(busy) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (error.isNotBlank() && paragraphs.isEmpty()) {
                     Meta("本机暂未缓存快照。$error", true)
@@ -625,25 +821,150 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
                 if (focus.isNotBlank() && position < 0 && paragraphs.isNotEmpty()) Meta("这一版快照没有推荐的段落。", true)
             }
         }
-        itemsIndexed(paragraphs, key = { index, paragraph -> paragraph.str("id").ifBlank { "p$index" } }) { index, paragraph ->
-            val paragraphId = paragraph.str("id")
-            val highlighted = paragraphId == selected
-            val background by animateColorAsState(if (highlighted) ShiyePalette.moss else ShiyePalette.paper,
-                tween(FeedbackMillis), label = "paragraph-highlight")
-            Column(Modifier.fillMaxWidth().background(background).animateContentSize(tween(ExpandMillis))
-                .clickable(role = Role.Button, onClickLabel = "选择第 ${paragraph.optInt("section_index", index + 1)} 段") {
-                    selected = paragraphId
-                }.heightIn(min = 48.dp).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Meta("第 ${paragraph.optInt("section_index", index + 1)} 段", highlighted)
-                Text(paragraph.str("text"), style = TextStyle(
-                    fontFamily = if (paragraph.str("kind") == "code") FontFamily.Monospace else FontFamily.Serif,
-                    fontSize = 18.sp, lineHeight = 32.sp))
-                if (highlighted && snapshotId.isNotBlank()) TextButton({
-                    val latest = store.record(id) ?: record
-                    store.save(latest.copy().put("read_paragraph_id", paragraphId))
-                    show("已记下阅读位置。")
-                }, Modifier.heightIn(min = 48.dp)) { Text("记下阅读位置") }
+        itemsIndexed(blocks, key = { _, b -> b.key }) { blockIndex, block ->
+            when (block) {
+                is SnapBlock.Heading -> {
+                    val highlighted = block.id == selected
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(if (highlighted) ShiyePalette.moss else ShiyePalette.paper, RoundedCornerShape(8.dp))
+                            .padding(top = if (block.major && blockIndex > 0) 10.dp else 4.dp, bottom = 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (block.major && blockIndex > 0) Line()
+                        Text(
+                            block.text,
+                            fontSize = if (block.major) 14.sp else 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ShiyePalette.pine
+                        )
+                    }
+                }
+                is SnapBlock.Body -> {
+                    val paragraph = block.paragraph
+                    val paragraphId = paragraph.str("id")
+                    val kind = paragraph.str("kind")
+                    val text = paragraph.str("text").trim()
+                    val highlighted = paragraphId == selected
+                    val background by animateColorAsState(if (highlighted) ShiyePalette.moss else ShiyePalette.paper,
+                        tween(FeedbackMillis), label = "paragraph-highlight")
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(background, RoundedCornerShape(10.dp))
+                            .animateContentSize(tween(ExpandMillis))
+                            .clickable(role = Role.Button, onClickLabel = "选择第 ${paragraph.optInt("section_index", block.index + 1)} 段") {
+                                selected = paragraphId
+                            }
+                            .padding(horizontal = if (highlighted) 12.dp else 0.dp, vertical = if (highlighted) 10.dp else 2.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (highlighted) {
+                            Meta("第 ${paragraph.optInt("section_index", block.index + 1)} 段", true)
+                        }
+                        Text(
+                            text,
+                            style = TextStyle(
+                                fontFamily = if (kind == "code") FontFamily.Monospace else FontFamily.Default,
+                                fontSize = if (kind == "code") 14.sp else 16.sp,
+                                lineHeight = if (kind == "code") 22.sp else 28.sp,
+                                color = if (kind == "quote") ShiyePalette.quiet else ShiyePalette.ink
+                            )
+                        )
+                        if (highlighted && snapshotId.isNotBlank()) TextButton({
+                            val latest = store.record(id) ?: record
+                            store.save(latest.copy().put("read_paragraph_id", paragraphId))
+                            show("已记下阅读位置。")
+                        }, Modifier.heightIn(min = 44.dp)) { Text("记下阅读位置") }
+                    }
+                }
+                is SnapBlock.ImageCard -> {
+                    val group = block.group
+                    var ocrOpen by rememberSaveable(group.id) {
+                        mutableStateOf(!group.collapseByDefault || group.hasOcrAnchor(selected))
+                    }
+                    LaunchedEffect(selected) {
+                        if (group.hasOcrAnchor(selected)) ocrOpen = true
+                    }
+                    Surface(
+                        color = ShiyePalette.moss.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.5.dp, ShiyePalette.rule),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(group.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShiyePalette.pine)
+                                if (group.ocrChunks.isNotEmpty()) {
+                                    Text("图内文字 · 约 ${group.totalChars} 字", fontSize = 11.sp, color = ShiyePalette.quiet)
+                                }
+                            }
+                            if (!group.description.isNullOrBlank()) {
+                                Text(group.description, fontSize = 14.sp, lineHeight = 23.sp, color = ShiyePalette.ink)
+                            }
+                            if (group.ocrChunks.isNotEmpty()) {
+                                Surface(
+                                    color = ShiyePalette.paper.copy(alpha = 0.78f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.5.dp, ShiyePalette.rule.copy(alpha = 0.8f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        if (group.collapseByDefault) {
+                                            Row(
+                                                Modifier.fillMaxWidth()
+                                                    .clickable(role = Role.Button) { ocrOpen = !ocrOpen }
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    if (ocrOpen) "收起图中文字" else "展开图中文字（共 ${group.ocrChunks.size} 段 · 约 ${group.totalChars} 字）",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = ShiyePalette.pine
+                                                )
+                                                Icon(
+                                                    painterResource(if (ocrOpen) R.drawable.shiye_up else R.drawable.shiye_down),
+                                                    null,
+                                                    Modifier.size(14.dp),
+                                                    tint = ShiyePalette.quiet
+                                                )
+                                            }
+                                        }
+                                        if (ocrOpen) {
+                                            if (group.collapseByDefault) Line()
+                                            Column(
+                                                Modifier.fillMaxWidth().padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                group.ocrChunks.forEach { chunk ->
+                                                    val chunkHi = chunk.id == selected
+                                                    Text(
+                                                        chunk.text,
+                                                        fontSize = 13.5.sp,
+                                                        lineHeight = 22.sp,
+                                                        color = ShiyePalette.ink.copy(alpha = 0.92f),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .background(
+                                                                if (chunkHi) ShiyePalette.moss else androidx.compose.ui.graphics.Color.Transparent,
+                                                                RoundedCornerShape(6.dp)
+                                                            )
+                                                            .padding(if (chunkHi) 6.dp else 0.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -16,7 +16,7 @@ def voice(phone, capture, drain, monkeypatch):
     from shiye import transcribe
     from shiye.config import get_settings
     monkeypatch.setattr(get_settings(), "stt_provider", "whisper_cpp")
-    monkeypatch.setattr(transcribe, "transcribe", lambda *a: {"text": SAID, "language": "zh", "provider": "t"})
+    monkeypatch.setattr(transcribe, "transcribe", lambda *a, **k: {"text": SAID, "language": "zh", "provider": "t"})
 
     def go(jobs=60, **kw):
         a = {"id": U(), "kind": "audio", "filename": "v.m4a", "mime_type": "audio/mp4", "byte_size": 3,

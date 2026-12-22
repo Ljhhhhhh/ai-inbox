@@ -56,9 +56,8 @@ private struct DetailPopoverRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
         .onHover { hovering = $0 }
-        .pointer()
+        .pointer(disabled: disabled)
     }
 }
 
@@ -445,12 +444,14 @@ struct DetailView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         if store.tab == .discussion {
                             discussionPromptHeader
+                        } else if store.tab == .snapshot && entry.kind == .article && entry.isTitleDuplicatedInBody {
+                            socialSnapshotMasthead
                         } else {
                             sourceLine
-                            Text(entry.title)
-                                .font(Palette.title(28))
+                            Text(entry.displayTitle)
+                                .font(Palette.title(26))
                                 .foregroundStyle(Palette.green)
-                                .lineSpacing(4)
+                                .lineSpacing(5)
                                 .textSelection(.enabled)
                         }
                         if let conflict = store.library.conflicts[entry.id.wire] {
@@ -483,8 +484,9 @@ struct DetailView: View {
                         }
                     }
                     .frame(maxWidth: 640, alignment: .leading)
-                    .padding(.horizontal, 32).padding(.vertical, 24)
+                    .padding(.horizontal, 40).padding(.vertical, 28)
                     .frame(maxWidth: .infinity, alignment: .center)
+                    .paperScrollbars()
                 }
                 .onChange(of: store.anchor) { _, _ in moveToAnchor(using: proxy) }
                 .onChange(of: entry.paragraphs) { _, _ in moveToAnchor(using: proxy) }
@@ -518,9 +520,38 @@ struct DetailView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 14) {
+            if let returnContext = store.returnContext {
+                Button {
+                    let target = returnContext
+                    store.returnContext = nil
+                    switch target {
+                    case .seek: store.navigate(.search)
+                    case .review: store.navigate(.review)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.left")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(returnContext.label)
+                            .font(Palette.sans(12).weight(.medium))
+                    }
+                    .foregroundStyle(Palette.green)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(Palette.line.opacity(0.75), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .pointer()
+            }
             if entry.kind == .article {
-                ForEach(Store.DetailTab.allCases, id: \.self) { tab in
+                // 原文只作引用核对：从引用跳入时才显示该页签
+                ForEach(Store.DetailTab.allCases.filter { $0 != .snapshot || store.tab == .snapshot }, id: \.self) { tab in
                     Button(tab.rawValue) { store.anchor = nil; store.tab = tab }
                         .buttonStyle(PaperStyle(face: .tab, selected: tab == store.tab))
                         .accessibilityAddTraits(tab == store.tab ? .isSelected : [])
@@ -606,10 +637,80 @@ struct DetailView: View {
         }
     }
 
+    private var socialSnapshotMasthead: some View {
+        let rawAuthor = entry.author?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parsedAuthor: (name: String, handle: String?) = {
+            if let open = rawAuthor.range(of: " (@"), rawAuthor.hasSuffix(")") {
+                let name = String(rawAuthor[..<open.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let handle = String(rawAuthor[open.lowerBound...]).trimmingCharacters(in: CharacterSet(charactersIn: " ()"))
+                return (name.isEmpty ? entry.source.label : name, handle)
+            }
+            return (rawAuthor.isEmpty ? entry.source.label : rawAuthor, nil)
+        }()
+        let avatarGlyph = rawAuthor.isEmpty ? nil : String(parsedAuthor.name.prefix(1)).uppercased()
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(Palette.selected)
+                    if let avatarGlyph {
+                        Text(avatarGlyph)
+                            .font(Palette.sans(14).weight(.semibold))
+                            .foregroundStyle(Palette.green)
+                    } else {
+                        Image(systemName: entry.kind.icon)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Palette.green)
+                    }
+                }
+                .frame(width: 36, height: 36)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(parsedAuthor.name)
+                            .font(Palette.sans(15).weight(.semibold))
+                            .foregroundStyle(Palette.ink)
+                        if let handle = parsedAuthor.handle {
+                            Text(handle)
+                                .font(Palette.sans(12.5))
+                                .foregroundStyle(Palette.muted)
+                        }
+                    }
+                    HStack(spacing: 6) {
+                        Text(entry.source.label)
+                        Text("·")
+                        Text(displayDate(entry.createdAt, timezone: entry.timezone))
+                        if store.isPending(entry.id) {
+                            Text("· 待同步").foregroundStyle(Palette.orange)
+                        }
+                    }
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 0)
+            }
+            Rectangle().fill(Palette.line.opacity(0.65)).frame(height: 1)
+        }
+    }
+
     private var sourceLine: some View {
-        HStack(spacing: 8) {
-            if let site = entry.siteName { Text(site) }
-            Text(entry.source.label)
+        let label = entry.source.label
+        let site = entry.siteName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let author = entry.author?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showSite = site.map {
+            !$0.isEmpty
+                && $0.caseInsensitiveCompare(label) != .orderedSame
+                && (author.map { $0.caseInsensitiveCompare(site ?? "") != .orderedSame } ?? true)
+        } ?? false
+        return HStack(spacing: 6) {
+            if let author, !author.isEmpty {
+                Text(author)
+                Text("·")
+            }
+            if showSite, let site {
+                Text(site)
+                Text("·")
+            }
+            Text(label)
             Text("·")
             Text(displayDate(entry.createdAt, timezone: entry.timezone))
             if store.isPending(entry.id) { Text("· 待同步").foregroundStyle(Palette.orange) }
@@ -657,40 +758,52 @@ struct DetailView: View {
 
     @ViewBuilder private var reading: some View {
         if let reading = entry.reading {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(reading.judgment).font(Palette.sans(17).weight(.semibold))
-                Text(reading.reason).font(Palette.sans(14)).lineSpacing(5).textSelection(.enabled)
-            }.foregroundStyle(Palette.green).padding(.leading, 16)
-                .overlay(alignment: .leading) { Rectangle().fill(Palette.orange).frame(width: 3) }
             if entry.coverage == "partial" {
                 Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.orange)
             }
-            Rectangle().fill(Palette.line).frame(height: 1)
+            if reading.category != nil || !reading.judgment.isEmpty {
+                HStack(spacing: 10) {
+                    if let category = reading.category { ReadingChip(text: category, strong: true) }
+                    if reading.category != nil && !reading.judgment.isEmpty {
+                        Text("|")
+                            .font(Palette.sans(12))
+                            .foregroundStyle(Palette.muted.opacity(0.45))
+                    }
+                    if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment, strong: false) }
+                }
+            }
             VStack(alignment: .leading, spacing: 10) {
                 Text("内容提炼").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
                 Text(reading.summary).font(Palette.title(18)).lineSpacing(7).textSelection(.enabled)
             }
-            if !reading.recommendations.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("推荐段落").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
-                    ForEach(Array(reading.recommendations.enumerated()), id: \.offset) { _, rec in
-                        let paragraph = entry.paragraphs.first { $0.id == rec.paragraphId }
-                        Button {
-                            store.tab = .snapshot
-                            store.anchor = rec.paragraphId
-                        } label: {
-                            HStack(alignment: .firstTextBaseline, spacing: 14) {
-                                if let section = paragraph?.sectionIndex ?? Int(rec.paragraphId) {
-                                    Text(String(format: "%02d", section)).font(Palette.title(16)).foregroundStyle(Palette.orange)
-                                }
-                                Text(paragraph?.title ?? "原文段落")
-                                    .fontWeight(.semibold).frame(width: 124, alignment: .leading)
-                                Text(rec.reason).foregroundStyle(Palette.muted)
-                                Spacer(minLength: 4)
-                                Image(systemName: "arrow.right")
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.buttonStyle(PaperStyle(face: .row))
+            if let points = reading.keyPoints, !points.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("要点").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
+                    ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text(String(format: "%02d", index + 1)).font(Palette.title(15)).foregroundStyle(Palette.orange)
+                            Text(point).font(Palette.sans(15)).lineSpacing(6).textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
+                }
+            }
+            if let marks = reading.assessments, !marks.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("内容判断").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in AssessmentCard(mark: mark) }
+                    }
+                }
+            }
+            if reading.keyPoints == nil && reading.assessments == nil {
+                HStack(spacing: 10) {
+                    Text("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
+                        .font(Palette.sans(13)).foregroundStyle(Palette.muted)
+                    ActionButton(title: "重新提炼", face: .line) {
+                        store.requestAnalysis(entry, skill: .general)
+                        Task { await store.sync() }
+                    }.disabled(store.isProcessing(entry.id))
                 }
             }
         } else {
@@ -703,9 +816,6 @@ struct DetailView: View {
                         Task { await store.sync() }
                     }.disabled(store.isProcessing(entry.id))
                     ActionButton(title: "补录正文", face: .line) { bodyDraft = ""; showSupplement = true }
-                    if entry.snapshotId != nil || !entry.paragraphs.isEmpty {
-                        ActionButton(title: "阅读已取得的原文", face: .quiet) { store.tab = .snapshot }
-                    }
                 }
             }
         }
@@ -749,18 +859,196 @@ struct DetailView: View {
             }
             original
         } else {
-            if entry.coverage == "partial" { Text("以下仅为已取得的部分正文。").foregroundStyle(Palette.orange) }
-            ForEach(entry.paragraphs) { paragraph in
-                VStack(alignment: .leading, spacing: 9) {
-                    Text(paragraph.title).font(Palette.sans(13).weight(.semibold)).foregroundStyle(Palette.muted)
-                    Text(paragraph.text).font(Palette.title(18)).lineSpacing(8).textSelection(.enabled)
+            if entry.coverage == "partial" {
+                HStack(spacing: 7) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 12.5))
+                    Text("以下仅为已取得的部分正文。")
+                        .font(Palette.sans(12.5))
                 }
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(store.anchor == paragraph.id ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                .id(paragraph.id)
+                .foregroundStyle(Palette.orange)
+            }
+            let blocks = buildSnapshotBlocks(entry.paragraphs)
+            VStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, block in
+                    switch block {
+                    case .heading(let paragraph, let major):
+                        snapshotHeadingView(paragraph: paragraph, major: major, isFirstVisible: idx == 0)
+                            .id(paragraph.id)
+                    case .body(let paragraph, let legacySectionTitle):
+                        snapshotBodyView(paragraph: paragraph, isFirstVisible: idx == 0, legacySectionTitle: legacySectionTitle)
+                            .id(paragraph.id)
+                    case .imageCard(let group):
+                        SnapshotImageCard(group: group, anchor: store.anchor)
+                            .id(group.anchorId)
+                    }
+                }
             }
         }
         links
+    }
+
+    private enum SnapshotBlock: Identifiable {
+        case heading(Paragraph, major: Bool)
+        case body(Paragraph, legacySectionTitle: String?)
+        case imageCard(SnapshotImageGroup)
+
+        var id: String {
+            switch self {
+            case .heading(let p, _): "h-\(p.id)"
+            case .body(let p, _): "b-\(p.id)"
+            case .imageCard(let g): "img-\(g.id)"
+            }
+        }
+    }
+
+    private func isSnapshotHeading(_ paragraph: Paragraph) -> Bool {
+        if paragraph.kind == "heading" { return true }
+        if paragraph.kind != nil { return false }
+        let trimmed = paragraph.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed == paragraph.title.trimmingCharacters(in: .whitespacesAndNewlines) && !trimmed.hasPrefix("第 ")
+    }
+
+    private func isMajorSectionHeading(_ text: String) -> Bool {
+        ["配图内容", "引用帖文", "字幕内容", "口播转写", "视频简介"].contains { text.hasPrefix($0) }
+    }
+
+    private func isImageItemHeading(_ text: String) -> Bool {
+        text.range(of: #"^图\s*\d+$"#, options: .regularExpression) != nil
+    }
+
+    private func buildSnapshotBlocks(_ paragraphs: [Paragraph]) -> [SnapshotBlock] {
+        let hasExplicitHeadings = paragraphs.contains { isSnapshotHeading($0) }
+        var result: [SnapshotBlock] = []
+        var i = 0
+        while i < paragraphs.count {
+            let p = paragraphs[i]
+            let trimmed = p.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let heading = isSnapshotHeading(p)
+            if heading && i == 0 && trimmed == "帖文正文" && store.anchor != p.id {
+                i += 1
+                continue
+            }
+            if heading && isImageItemHeading(trimmed) {
+                var descText: String?
+                var descId: String?
+                var ocrItems: [SnapshotImageGroup.OcrChunk] = []
+                var j = i + 1
+                while j < paragraphs.count {
+                    let sub = paragraphs[j]
+                    if isSnapshotHeading(sub) { break }
+                    let subText = sub.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if subText.hasPrefix("画面描述：") {
+                        if let range = subText.range(of: "\n图中文字：") {
+                            let d = String(subText[..<range.lowerBound].dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            let o = String(subText[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !d.isEmpty { descText = d; descId = sub.id }
+                            if !o.isEmpty { ocrItems.append(.init(id: sub.id, text: o)) }
+                        } else {
+                            let d = String(subText.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !d.isEmpty { descText = d; descId = sub.id }
+                        }
+                    } else if subText.hasPrefix("图中文字：") {
+                        let o = String(subText.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !o.isEmpty { ocrItems.append(.init(id: sub.id, text: o)) }
+                    } else if !subText.isEmpty {
+                        ocrItems.append(.init(id: sub.id, text: subText))
+                    }
+                    j += 1
+                }
+                result.append(.imageCard(SnapshotImageGroup(
+                    id: p.id,
+                    label: trimmed,
+                    description: descText,
+                    descriptionId: descId,
+                    ocrChunks: ocrItems
+                )))
+                i = j
+                continue
+            }
+            if heading {
+                result.append(.heading(p, major: isMajorSectionHeading(trimmed)))
+            } else {
+                let prevTitle = i > 0 ? paragraphs[i - 1].title : nil
+                let legacyTitle = (!hasExplicitHeadings && !p.title.hasPrefix("第 ") && p.title != prevTitle && p.title != "帖文正文") ? p.title : nil
+                result.append(.body(p, legacySectionTitle: legacyTitle))
+            }
+            i += 1
+        }
+        return result
+    }
+
+    @ViewBuilder
+    private func snapshotHeadingView(paragraph: Paragraph, major: Bool, isFirstVisible: Bool) -> some View {
+        let highlighted = store.anchor == paragraph.id
+        let text = paragraph.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(alignment: .leading, spacing: major ? 12 : 4) {
+            if major && !isFirstVisible {
+                Rectangle()
+                    .fill(Palette.line.opacity(0.8))
+                    .frame(height: 1)
+                    .padding(.top, 10)
+            }
+            HStack(spacing: 8) {
+                if major {
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                        .fill(Palette.orange)
+                        .frame(width: 3, height: 14)
+                }
+                Text(text)
+                    .font(Palette.sans(major ? 14 : 15).weight(.semibold))
+                    .foregroundStyle(Palette.green)
+            }
+            .padding(.top, major ? 2 : (isFirstVisible ? 0 : 8))
+        }
+        .padding(.horizontal, highlighted ? 10 : 0)
+        .padding(.vertical, highlighted ? 6 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(highlighted ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func snapshotBodyView(paragraph: Paragraph, isFirstVisible: Bool, legacySectionTitle: String?) -> some View {
+        let highlighted = store.anchor == paragraph.id
+        Group {
+            if paragraph.kind == "code" {
+                Text(paragraph.text)
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .foregroundStyle(Palette.ink)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else if paragraph.kind == "quote" {
+                Text(paragraph.text)
+                    .font(Palette.sans(15.5))
+                    .foregroundStyle(Palette.muted)
+                    .lineSpacing(8)
+                    .textSelection(.enabled)
+                    .padding(.leading, 14)
+                    .padding(.vertical, 3)
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(Palette.green.opacity(0.45))
+                            .frame(width: 3)
+                    }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let legacySectionTitle {
+                        Text(legacySectionTitle)
+                            .font(Palette.sans(13.5).weight(.semibold))
+                            .foregroundStyle(Palette.green)
+                            .padding(.top, isFirstVisible ? 0 : 6)
+                    }
+                    SnapshotRichParagraph(text: paragraph.text)
+                }
+            }
+        }
+        .padding(.horizontal, highlighted ? 10 : 0)
+        .padding(.vertical, highlighted ? 8 : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(highlighted ? Palette.selected : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 
     private func conflictCard(_ conflict: Entry) -> some View {
@@ -1116,5 +1404,316 @@ struct DetailView: View {
                 playback = false
             } catch { store.notice = "回听失败。\(error.localizedDescription)" }
         }
+    }
+}
+
+/// 静态元信息印记（浅底小圆角 R5 / 轻点文本），严格区别于实心松墨主按钮。
+private struct ReadingChip: View {
+    let text: String
+    let strong: Bool
+
+    var body: some View {
+        if strong {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Palette.green.opacity(0.75))
+                    .frame(width: 2.5, height: 10)
+                Text(text)
+                    .font(Palette.sans(11.5).weight(.medium))
+                    .foregroundStyle(Palette.green)
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .frame(height: 22)
+            .background(Palette.tagFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Palette.tagBorder, lineWidth: 1)
+            )
+        } else {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(Palette.green.opacity(0.65))
+                    .frame(width: 5.5, height: 5.5)
+                Text(text)
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+            }
+        }
+    }
+}
+
+private struct AssessmentCard: View {
+    let mark: Assessment
+
+    private var color: Color {
+        switch mark.tone {
+        case 1: Palette.green
+        case -1: Palette.orange
+        default: Palette.ink
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(mark.label).font(Palette.sans(12.5)).foregroundStyle(Palette.muted)
+                Spacer(minLength: 6)
+                LevelDots(level: mark.level, color: color)
+            }
+            Text(mark.levelLabel).font(Palette.sans(15).weight(.semibold)).foregroundStyle(color)
+            if !mark.reason.isEmpty {
+                Text(mark.reason).font(Palette.sans(12.5)).foregroundStyle(Palette.muted)
+                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .background(mark.tone == -1 ? Palette.warm : Palette.parchment, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(mark.tone == -1 ? Palette.warmBorder : .clear, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LevelDots: View {
+    let level: String
+    let color: Color
+
+    var body: some View {
+        let filled = ["low": 1, "medium": 2, "high": 3][level] ?? 0
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle().fill(i < filled ? color : Palette.line).frame(width: 6, height: 6)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+private struct SnapshotImageGroup: Identifiable {
+    struct OcrChunk: Identifiable {
+        let id: String
+        let text: String
+    }
+
+    let id: String
+    let label: String
+    let description: String?
+    let descriptionId: String?
+    let ocrChunks: [OcrChunk]
+
+    var anchorId: String { descriptionId ?? id }
+    var totalOcrChars: Int { ocrChunks.reduce(0) { $0 + $1.text.count } }
+    var shouldCollapseByDefault: Bool { totalOcrChars > 160 || ocrChunks.count > 2 }
+
+    func containsAnchor(_ anchor: String?) -> Bool {
+        guard let anchor else { return false }
+        return anchor == id || anchor == descriptionId || ocrChunks.contains { $0.id == anchor }
+    }
+
+    func ocrContainsAnchor(_ anchor: String?) -> Bool {
+        guard let anchor else { return false }
+        return ocrChunks.contains { $0.id == anchor }
+    }
+}
+
+private struct SnapshotImageCard: View {
+    let group: SnapshotImageGroup
+    let anchor: String?
+    @State private var expanded: Bool
+
+    init(group: SnapshotImageGroup, anchor: String?) {
+        self.group = group
+        self.anchor = anchor
+        _expanded = State(initialValue: !group.shouldCollapseByDefault || group.ocrContainsAnchor(anchor))
+    }
+
+    var body: some View {
+        let cardHighlighted = anchor == group.id || anchor == group.descriptionId
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "photo")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Palette.green)
+                Text(group.label)
+                    .font(Palette.sans(13).weight(.semibold))
+                    .foregroundStyle(Palette.green)
+                Spacer(minLength: 4)
+                if !group.ocrChunks.isEmpty {
+                    Text("图内文字 · 约 \(group.totalOcrChars) 字")
+                        .font(Palette.sans(11))
+                        .foregroundStyle(Palette.muted)
+                }
+            }
+
+            if let desc = group.description, !desc.isEmpty {
+                Text(desc)
+                    .font(Palette.sans(14.5))
+                    .foregroundStyle(Palette.ink)
+                    .lineSpacing(6.5)
+                    .textSelection(.enabled)
+            }
+
+            if !group.ocrChunks.isEmpty {
+                VStack(alignment: .leading, spacing: 0) {
+                    if group.shouldCollapseByDefault {
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: "doc.text.viewfinder")
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(Palette.green)
+                                Text(expanded ? "收起图中文字" : "展开图中文字（共 \(group.ocrChunks.count) 段 · 约 \(group.totalOcrChars) 字）")
+                                    .font(Palette.sans(12.5).weight(.medium))
+                                    .foregroundStyle(Palette.green)
+                                Spacer(minLength: 4)
+                                Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Palette.muted)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 9)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointer()
+                    } else {
+                        Text("图中文字")
+                            .font(Palette.sans(11.5).weight(.semibold))
+                            .foregroundStyle(Palette.muted)
+                            .padding(.horizontal, 12)
+                            .padding(.top, 10)
+                            .padding(.bottom, 4)
+                    }
+
+                    if expanded {
+                        if group.shouldCollapseByDefault {
+                            Rectangle()
+                                .fill(Palette.line.opacity(0.65))
+                                .frame(height: 1)
+                        }
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(Array(group.ocrChunks.enumerated()), id: \.offset) { _, chunk in
+                                let chunkHighlighted = anchor == chunk.id
+                                Text(chunk.text)
+                                    .font(Palette.sans(13.5))
+                                    .foregroundStyle(Palette.ink.opacity(0.92))
+                                    .lineSpacing(6)
+                                    .textSelection(.enabled)
+                                    .padding(.horizontal, chunkHighlighted ? 8 : 0)
+                                    .padding(.vertical, chunkHighlighted ? 5 : 0)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(
+                                        chunkHighlighted ? Palette.selected : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .id(chunk.id)
+                            }
+                        }
+                        .padding(12)
+                    }
+                }
+                .background(Palette.paper.opacity(0.72), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Palette.line.opacity(0.65), lineWidth: 1)
+                )
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            (cardHighlighted ? Palette.selected : Palette.parchment.opacity(0.65)),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Palette.line.opacity(0.75), lineWidth: 1)
+        )
+        .onChange(of: anchor) { _, newAnchor in
+            if group.ocrContainsAnchor(newAnchor) && !expanded {
+                expanded = true
+            }
+        }
+    }
+}
+
+private struct SnapshotRichParagraph: View {
+    let text: String
+
+    private struct LineItem: Identifiable {
+        let id: Int
+        let isBullet: Bool
+        let content: String
+    }
+
+    private var lines: [LineItem] {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .enumerated()
+            .map { idx, line in
+                for prefix in ["· ", "• ", "- ", "* "] {
+                    if line.hasPrefix(prefix) {
+                        return LineItem(
+                            id: idx,
+                            isBullet: true,
+                            content: String(line.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                        )
+                    }
+                }
+                return LineItem(id: idx, isBullet: false, content: line)
+            }
+    }
+
+    var body: some View {
+        let items = lines
+        if items.count <= 1 && items.first?.isBullet != true {
+            styledText(items.first?.content ?? text)
+                .lineSpacing(9)
+                .textSelection(.enabled)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(items) { item in
+                    if item.isBullet {
+                        HStack(alignment: .firstTextBaseline, spacing: 9) {
+                            Text("·")
+                                .font(Palette.sans(16).weight(.bold))
+                                .foregroundStyle(Palette.green.opacity(0.85))
+                                .frame(width: 10, alignment: .center)
+                            styledText(item.content)
+                                .lineSpacing(8)
+                                .textSelection(.enabled)
+                        }
+                        .padding(.leading, 6)
+                    } else {
+                        styledText(item.content)
+                            .lineSpacing(9)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private func styledText(_ raw: String) -> Text {
+        if let colon = raw.range(of: "：") {
+            let lead = String(raw[..<colon.lowerBound])
+            let tail = String(raw[colon.upperBound...])
+            let cleanLead = lead.replacingOccurrences(of: #"^\d+[\.、]\s*"#, with: "", options: .regularExpression)
+            if (2...12).contains(cleanLead.count),
+               !lead.contains("，"), !lead.contains("。"), !tail.trimmingCharacters(in: .whitespaces).isEmpty {
+                return Text(lead + "：")
+                    .font(Palette.sans(16).weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                + Text(tail)
+                    .font(Palette.sans(16))
+                    .foregroundStyle(Palette.ink.opacity(0.92))
+            }
+        }
+        return Text(raw)
+            .font(Palette.sans(16))
+            .foregroundStyle(Palette.ink.opacity(0.92))
     }
 }
