@@ -42,7 +42,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 
 internal const val SectionLayer = "sections"
-internal fun String.isSection() = this == "inbox" || this == "review" || this == "archive"
+internal fun String.isSection() = this == "inbox" || this == "review" || this == "archive" || this == "bookmarks"
 internal fun pageLayer(route: String) = if (route.isSection()) SectionLayer else route
 
 // All top-level destinations share one AnimatedContent slot. Disposing the previous

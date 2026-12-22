@@ -1,6 +1,12 @@
 package app.shiye.mobile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.IconButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,14 +46,12 @@ internal fun recordSync(item: JSONObject, operations: List<Pending>, conflict: B
     else -> RecordSync.Local
 }
 
-/** 行内只提示需要留意的同步状态；正常的待传由标题旁的小状态表达。[warm] 表示画在暖色底上。 */
 @Composable
-internal fun SyncNotice(sync: RecordSync, warm: Boolean = false) {
+internal fun SyncNotice(sync: RecordSync) {
     val colors = ShiyePalette
     when (sync) {
         RecordSync.Failed -> RowWarning("同步失败", colors.rust)
-        // 冲突是在等用户决定，不是失败。
-        RecordSync.Conflict -> RowWarning("冲突待处理", if (warm) colors.rust else colors.orangeText)
+        RecordSync.Conflict -> RowWarning("冲突待处理", colors.quiet)
         RecordSync.Local -> Text("· 仅本机", fontSize = 12.sp, color = colors.quiet, fontWeight = FontWeight.Medium)
         RecordSync.Pending, RecordSync.Synced -> Unit
     }
@@ -63,124 +67,144 @@ private fun RowWarning(label: String, color: Color) = Row(verticalAlignment = Al
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false, now: Instant = Instant.now(),
-                     paired: Boolean = true,
+                     paired: Boolean = true, discussion: String = "", bookmark: (() -> Unit)? = null,
                      action: () -> Unit) {
     val kind = Kind.from(item.str("type"))
     val colors = ShiyePalette
     val done = item.done()
     val title = item.str("title")
-    PressScale(Modifier.fillMaxWidth(), action = action) {
-        Row(
-            Modifier.fillMaxWidth().padding(vertical = 11.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" })
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Text(
-                        title,
-                        Modifier.weight(1f),
-                        color = if (done) colors.quiet else colors.ink,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = if (done) FontWeight.Normal else FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        displayTime(item.str("created_at"), pattern = "HH:mm"),
-                        fontSize = 11.sp,
-                        color = colors.quiet
-                    )
-                }
-                val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
-                val preview = rawPreview.ifBlank {
-                    val atts = item.objects("attachments").filter { it.str("kind") != "audio" }
-                    val imgs = atts.count { it.str("kind") == "image" }
-                    val files = atts.count { it.str("kind") == "file" }
-                    when {
-                        imgs > 0 && files > 0 -> "图片 ×$imgs · 文件 ×$files"
-                        imgs > 0 -> if (imgs == 1) "图片附件" else "图片 ×$imgs"
-                        files > 0 -> if (files == 1) atts.first { it.str("kind") == "file" }.str("filename") else "文件 ×$files"
-                        item.str("audio_id").isNotBlank() -> {
-                            val dur = item.optLong("voice_duration")
-                            if (dur > 0L) "语音 · ${formatVoiceDuration(dur)}" else "语音录音"
-                        }
-                        else -> ""
+    val unread = item.unread()
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        PressScale(Modifier.weight(1f).then(if (unread) Modifier.semantics { stateDescription = "未读" } else Modifier),
+            action = action) {
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" })
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        if (unread) Box(Modifier.padding(top = 8.dp).size(7.dp).clip(CircleShape).background(colors.pine))
+                        Text(
+                            title,
+                            Modifier.weight(1f),
+                            color = if (done) colors.quiet else colors.ink,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = when {
+                                unread -> FontWeight.SemiBold
+                                done || kind == Kind.article -> FontWeight.Normal
+                                else -> FontWeight.Medium
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            displayTime(item.captureTime(), pattern = "HH:mm"),
+                            fontSize = 11.sp,
+                            color = colors.quiet
+                        )
                     }
-                }
-                if (!done && preview.isNotBlank() && !repeats(title, preview)) {
-                    Text(
-                        preview,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        fontSize = 13.sp,
-                        color = colors.quiet
-                    )
-                }
-                FlowRow(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (recent) {
-                        Text("已存本机", fontSize = 12.sp, color = colors.green, fontWeight = FontWeight.Medium)
-                        if (item.str("processing_mode") == "think") {
-                            Text("· 保存后思考", fontSize = 12.sp, color = colors.amber)
-                        }
-                    } else {
-                        val source = item.str("source_type")
-                        val sourceLabel = when (kind) {
-                            Kind.task -> "待办"
-                            Kind.article -> Capture.sourceLabel(source)
-                            Kind.note, Kind.idea -> {
-                                val src = Capture.sourceLabel(source)
-                                if (source.isBlank() || source == "text") kind.label else "${kind.label} · $src"
+                    val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
+                    val preview = rawPreview.ifBlank {
+                        val atts = item.objects("attachments").filter { it.str("kind") != "audio" }
+                        val imgs = atts.count { it.str("kind") == "image" }
+                        val files = atts.count { it.str("kind") == "file" }
+                        when {
+                            imgs > 0 && files > 0 -> "图片 ×$imgs · 文件 ×$files"
+                            imgs > 0 -> if (imgs == 1) "图片附件" else "图片 ×$imgs"
+                            files > 0 -> if (files == 1) atts.first { it.str("kind") == "file" }.str("filename") else "文件 ×$files"
+                            item.str("audio_id").isNotBlank() -> {
+                                val dur = item.optLong("voice_duration")
+                                if (dur > 0L) "语音 · ${formatVoiceDuration(dur)}" else "语音录音"
                             }
+                            else -> ""
                         }
-                        Text(sourceLabel, fontSize = 12.sp, color = colors.quiet)
-                        if (kind == Kind.task) {
-                            val due = dueOf(item, now)
-                            val tint = if (due.warn) colors.orangeText else if (due.bell) colors.pine else colors.quiet
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("·", fontSize = 12.sp, color = colors.quiet)
-                                if (due.bell) Icon(painterResource(R.drawable.shiye_bell), null, Modifier.size(12.dp), tint = tint)
-                                Text(due.text, fontSize = 12.sp, color = tint,
-                                    fontWeight = if (due.bell || due.warn) FontWeight.Medium else FontWeight.Normal)
+                    }
+                    if (!done && preview.isNotBlank() && !repeats(title, preview)) {
+                        Text(
+                            preview,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 13.sp,
+                            color = colors.quiet
+                        )
+                    }
+                    FlowRow(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (recent) {
+                            Text("已存本机", fontSize = 12.sp, color = colors.green, fontWeight = FontWeight.Medium)
+                            if (item.str("processing_mode") == "think") {
+                                Text("· 保存后思考", fontSize = 12.sp, color = colors.amber)
                             }
                         } else {
+                            when (kind) {
+                                Kind.task -> {
+                                    val due = dueOf(item, now)
+                                    val tint = if (due.warn) colors.orangeText else if (due.bell) colors.pine else colors.quiet
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        if (due.bell) Icon(painterResource(R.drawable.shiye_bell), null, Modifier.size(12.dp), tint = tint)
+                                        Text(due.text, fontSize = 12.sp, color = tint)
+                                    }
+                                }
+                                Kind.article -> {
+                                    Text(item.str("category").ifBlank { Capture.sourceLabel(item.str("source_type")) },
+                                        fontSize = 12.sp, color = colors.quiet)
+                                    item.readingHighlights(2).forEach { mark ->
+                                        Text("· ${mark.str("level_label")}", fontSize = 12.sp,
+                                            color = if (mark.assessmentTone() < 0) colors.rust else colors.pine)
+                                    }
+                                }
+                                Kind.note, Kind.idea -> if (discussion.isNotEmpty()) {
+                                    Text(discussion, fontSize = 12.sp, color = colors.quiet)
+                                }
+                            }
                             val state = recordState(item, paired)
-                            val failed = item.str("extraction_state") == "failed" || item.str("transcript_state") == "failed"
-                            if (failed && state.isNotBlank()) RowWarning(state, colors.rust)
-                            else if (state.isNotBlank() && state != "仅保存") {
-                                Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                                    color = if (state.startsWith("连接后")) colors.quiet else colors.pine)
+                            val failed = item.str("extraction_state") == "failed" || item.str("transcript_state") == "failed" ||
+                                item.str("processing_state") == "failed"
+                            if (state.isNotBlank()) {
+                                if (failed) RowWarning(state, colors.rust)
+                                else Text(state, fontSize = 12.sp, color = colors.quiet)
                             }
                         }
+                        if (sync == RecordSync.Pending && paired) Text("待同步", fontSize = 12.sp, color = colors.quiet)
+                        SyncNotice(sync)
                     }
-                    SyncNotice(sync)
                 }
             }
         }
+        if (bookmark != null) BookmarkButton(item.optBoolean("bookmarked"), bookmark)
     }
 }
 
-/** 非待办记录在列表里的处理状态。未连接服务器时只说连接后可以做什么。 */
+@Composable
+internal fun BookmarkButton(bookmarked: Boolean, toggle: () -> Unit) {
+    val colors = ShiyePalette
+    IconButton(toggle) {
+        Icon(painterResource(if (bookmarked) R.drawable.shiye_bookmark_filled else R.drawable.shiye_bookmark),
+            if (bookmarked) "取消书签" else "加书签", Modifier.size(16.dp),
+            tint = if (bookmarked) colors.pine else colors.quiet)
+    }
+}
+
 fun recordState(item: JSONObject, paired: Boolean = true): String = when {
     item.str("extraction_state") == "failed" -> "提取失败"
     item.str("transcript_state") == "failed" -> "转写失败"
     !paired && item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() -> "连接后可转写"
     item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() &&
         item.str("transcript_state") in listOf("", "queued", "running", "pending") -> "转写中…"
-    item.str("verdict").isNotBlank() -> item.str("verdict")
-    item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
     !paired && item.str("type") == "article" && item.str("snapshot_id").isBlank() -> "连接后可提炼"
-    !paired && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "连接后可思考"
-    item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "思考中…"
-    item.str("type") == "idea" && item.str("processing_state") in listOf("", "idle") -> "仅保存"
+    !paired && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "连接后可思考"
+    item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "思考中…"
+    item.str("processing_state") == "failed" -> "处理失败"
+    item.str("type") == "article" && item.str("processing_state") == "queued" -> "待提炼"
+    item.str("type") == "article" && item.str("processing_state") in listOf("running", "retrying") -> "提炼中…"
     else -> ""
 }

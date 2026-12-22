@@ -25,8 +25,51 @@ internal fun dayLabel(created: String, now: Instant, zone: ZoneId): String {
 /** 保持传入顺序（最新收录在前），按收录日期切段。 */
 internal fun groupByDay(records: List<JSONObject>, now: Instant, zone: ZoneId): List<Pair<String, List<JSONObject>>> {
     val groups = LinkedHashMap<String, MutableList<JSONObject>>()
-    records.forEach { groups.getOrPut(dayLabel(it.str("created_at"), now, zone)) { mutableListOf() }.add(it) }
+    records.forEach { groups.getOrPut(dayLabel(it.captureTime(), now, zone)) { mutableListOf() }.add(it) }
     return groups.map { it.key to it.value }
+}
+
+internal data class InboxAttention(val rows: List<JSONObject>, val overflow: Int, val dated: List<JSONObject>)
+
+internal fun inboxAttention(records: List<JSONObject>, now: Instant, completing: String = ""): InboxAttention {
+    val needsAction = todoSections(records.filter {
+        it.openTask() && !it.optBoolean("archived") && it.str("id") != completing
+    }, now)
+        .filter { (group, _) -> group == TodoGroup.Overdue || group == TodoGroup.Proposed }
+        .flatMap { it.second }
+    val ids = needsAction.mapTo(hashSetOf()) { it.str("id") }
+    return InboxAttention(needsAction.take(3), (needsAction.size - 3).coerceAtLeast(0),
+        records.filterNot { it.str("id") in ids })
+}
+
+internal fun JSONObject.hasReadingAnalysis(): Boolean =
+    str("type") == Kind.article.name && str("summary").isNotBlank() && str("coverage") != "none" &&
+        str("extraction_state") != "failed" && str("processing_state") !in listOf("queued", "running", "retrying", "failed")
+
+internal fun JSONObject.unread(): Boolean =
+    hasReadingAnalysis() && !optBoolean("archived") && str("deleted_at").isBlank() && opt("read") == false
+
+internal fun JSONObject.assessmentMarks(): List<JSONObject> =
+    objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }
+
+internal fun JSONObject.assessmentTone(): Int = assessmentTone(str("dimension"), str("level"),
+    opt("higher_is_better") as? Boolean)
+
+internal fun JSONObject.readingHighlights(limit: Int): List<JSONObject> {
+    if (!hasReadingAnalysis()) return emptyList()
+    val marks = assessmentMarks().filter { it.str("level_label") !in setOf("标题相符", "无推广") }
+    return (marks.filter { it.assessmentTone() == -1 } +
+        marks.filter { it.assessmentTone() == 1 && it.str("level") == "high" }).take(limit)
+}
+
+internal fun JSONObject.discussionLabel(messages: List<JSONObject>): String {
+    val rounds = messages.count { it.str("role") == "user" }
+    val total = optJSONObject("conversation")?.optInt("message_count") ?: 0
+    return when {
+        total > messages.size -> "聊过"
+        rounds > 0 -> "聊过 $rounds 轮"
+        else -> ""
+    }
 }
 
 internal fun JSONObject.done(): Boolean = str("type") == "task" && str("reminder_state") == "completed"
@@ -40,11 +83,11 @@ internal fun dueOf(record: JSONObject, now: Instant): Due {
         "completed" -> Due("已完成")
         "cancelled" -> Due("已取消")
         "proposed" -> instantOf(record.str("proposed_at"))
-            ?.let { Due("建议 ${TodoTime.short(it, now, zone)} · 待确认", warn = true, bell = true) }
+            ?.let { Due("按 ${TodoTime.short(it, now, zone)} 提醒？", warn = true, bell = true) }
             ?: Due("时间待确认", warn = true)
         "scheduled" -> instantOf(record.str("remind_at"))?.let {
             if (it.isAfter(now)) Due(TodoTime.short(it, now, zone), bell = true)
-            else Due("已到期 · ${TodoTime.short(it, now, zone)}", warn = true, bell = true)
+            else Due("${TodoTime.relative(it, now, zone)} · ${TodoTime.short(it, now, zone)}", warn = true, bell = true)
         } ?: Due("无日期")
         else -> Due("无日期")
     }

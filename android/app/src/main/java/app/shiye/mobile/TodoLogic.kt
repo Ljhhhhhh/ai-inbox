@@ -149,7 +149,7 @@ internal fun todoSections(records: List<JSONObject>, now: Instant): List<Pair<To
 internal fun JSONObject.openTask(): Boolean = str("type") == "task" && str("deleted_at").isEmpty() &&
     str("reminder_state") !in listOf("completed", "cancelled")
 
-internal enum class Tone { Green, Orange, Rust, Muted }
+internal enum class Tone { Green, Orange, Muted }
 
 /**
  * 提醒记录里一条的文字。服务端会写 confirmed、rescheduled、due、completed、cancelled；
@@ -215,7 +215,7 @@ internal fun reminderCardModel(record: JSONObject, now: Instant, canNotify: Bool
     if (at != null && !at.isAfter(now)) {
         val arrived = delivered || setup == "delivered"
         return timed(record.str("remind_at"), ReminderCardModel(
-            "提醒时间到了", Tone.Rust, relative = relative, warm = true,
+            "提醒时间到了", Tone.Orange, relative = relative, warm = true,
             note = when {
                 arrived -> "已送达"
                 !canNotify -> "系统通知关闭，仅在应用内显示。"
@@ -224,13 +224,13 @@ internal fun reminderCardModel(record: JSONObject, now: Instant, canNotify: Bool
             offerNotifications = !canNotify))
     }
     val card = when {
-        !canNotify -> ReminderCardModel("目前只在应用内提醒", Tone.Rust, note = "系统通知已关闭，手机不会弹出提醒。",
+        !canNotify -> ReminderCardModel("目前只在应用内提醒", Tone.Muted, note = "系统通知已关闭，手机不会弹出提醒。",
             offerNotifications = true)
         alarm.endsWith(":registered") -> ReminderCardModel("本机已设提醒", Tone.Green)
-        alarm.endsWith(":inexact") -> ReminderCardModel("本机已设近似提醒", Tone.Orange)
+        alarm.endsWith(":inexact") -> ReminderCardModel("本机已设近似提醒", Tone.Green)
         setup == "registered" -> ReminderCardModel("主提醒设备已登记", Tone.Green)
         setup == "delivered" -> ReminderCardModel("已送达", Tone.Green)
-        else -> ReminderCardModel("已保存时间，等待登记", Tone.Orange)
+        else -> ReminderCardModel("已保存时间，等待登记", Tone.Muted)
     }
     return timed(record.str("remind_at"), card.copy(relative = relative))
 }

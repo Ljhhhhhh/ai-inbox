@@ -37,28 +37,26 @@ import java.time.ZonedDateTime
 @Composable
 private fun ReviewHeading(kind: String) {
     val colors = ShiyePalette
-    // 到期卡是暖色底，小字用锈红；圆点统一用橙色表示需要处理。
     val (label, tint) = when (kind) {
-        "due" -> "提醒时间到了" to colors.rust
         "unconfirmed_task" -> "时间待确认" to colors.orangeText
         "undated_task" -> "还没有日期" to colors.blue
         "relation" -> "关联发现" to colors.violet
         else -> "回看记录" to colors.pine
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(if (kind == "due" || kind == "unconfirmed_task") colors.orange else tint))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (kind == "unconfirmed_task") colors.orange else tint))
         Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-private fun ReviewCard(warm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+private fun ReviewCard(warm: Boolean = false, compact: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val colors = ShiyePalette
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
-            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(if (compact) 12.dp else 18.dp),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 10.dp),
         content = content
     )
 }
@@ -101,13 +99,13 @@ private fun Cleared(store: Store, records: List<JSONObject>, enabled: Boolean) {
     }.sortedBy { epoch(it.str("remind_at")) }
     val shape = RoundedCornerShape(20.dp)
     Box(Modifier.fillMaxWidth().clip(shape).background(colors.composerSurface).border(1.dp, colors.rule, shape)) {
-        if (LocalDensity.current.fontScale <= 1.15f) DistantHills(true, Modifier.matchParentSize().padding(1.dp))
+        if (enabled && LocalDensity.current.fontScale <= 1.15f) DistantHills(true, Modifier.matchParentSize().padding(1.dp))
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 36.dp, bottom = 96.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(64.dp).clip(CircleShape).background(colors.moss), contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.shiye_check), null, Modifier.size(28.dp), tint = colors.pine)
             }
-            Text(if (!enabled) "今日回顾已暂停" else if (worked) "今天清空了" else "今天没有新的线索",
+            Text(if (enabled) "今天都清了" else "今日回顾已暂停",
                 fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = colors.pine,
                 textAlign = TextAlign.Center)
             if (enabled && worked) Meta(listOfNotNull(
@@ -128,7 +126,9 @@ internal class ReviewPlan(val enabled: Boolean, val due: List<JSONObject>, val c
 
 internal fun reviewPlan(store: Store, records: List<JSONObject>, time: Long): ReviewPlan {
     val review = cached(store, "review")
-    val due = records.filter { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time }
+    val due = records.filter {
+        it.active() && !it.optBoolean("archived") && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time
+    }
     if (store.get("review_enabled") == "false" || !review.optBoolean("enabled", true)) {
         return ReviewPlan(false, due, emptyList(), emptyList())
     }
@@ -141,7 +141,7 @@ internal fun reviewPlan(store: Store, records: List<JSONObject>, time: Long): Re
                 val id = item.str("item_id")
                 val localRecord = store.record(id)
                 localRecord == null || (localRecord.str("deleted_at").isBlank() && (it.str("kind") == "relation"
-                    || (!snoozed(id) && localRecord.str("reminder_state") in listOf("unscheduled", "proposed"))))
+                    || (!localRecord.optBoolean("archived") && !snoozed(id) && localRecord.str("reminder_state") in listOf("unscheduled", "proposed"))))
             }
     }
     val taskKinds = setOf("undated_task", "unconfirmed_task")
@@ -156,11 +156,12 @@ internal fun reviewPlan(store: Store, records: List<JSONObject>, time: Long): Re
 
 @Composable
 internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
-                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit) {
+                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit,
+                        complete: (JSONObject) -> Unit, snooze: (JSONObject) -> Unit) {
     val context = LocalContext.current
     val colors = ShiyePalette
     val now = rememberNow()
-    val plan = reviewPlan(store, records, System.currentTimeMillis())
+    val plan = reviewPlan(store, records, now.toEpochMilli())
     val enabled = plan.enabled
     val due = plan.due
     val activeCards = plan.cards
@@ -226,10 +227,13 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
         ) {
             Meta(displayTime(now(), pattern = "M 月 d 日 EEEE") + if (count > 0) " · $count 项" else "")
             due.forEach { item ->
-                ReviewCard(warm = true) {
-                    ReviewHeading("due")
+                ReviewCard(warm = true, compact = true) {
                     CardTitle(item.str("title")) { go("detail:${item.str("id")}") }
-                    Meta(displayTime(item.str("remind_at"), item.str("timezone")))
+                    Text(dueOf(item, now).text, fontSize = 12.sp, color = colors.orangeText)
+                    CardButtons {
+                        CardButton("完成") { complete(item) }
+                        CardButton("一小时后") { snooze(item) }
+                    }
                 }
             }
             run {

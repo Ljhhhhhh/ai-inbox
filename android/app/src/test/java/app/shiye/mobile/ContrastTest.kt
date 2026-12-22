@@ -17,7 +17,7 @@ class ContrastTest {
 
     @Test fun smallColouredTextIsReadableInBothThemes() {
         for (colors in listOf(LightShiyeColors, DarkShiyeColors)) {
-            check("orangeText", colors.orangeText, listOf(colors.paper, colors.composerSurface))
+            check("orangeText", colors.orangeText, listOf(colors.paper, colors.composerSurface, colors.warm))
             check("rust", colors.rust, listOf(colors.paper, colors.composerSurface, colors.warm))
             check("quiet", colors.quiet, listOf(colors.paper, colors.composerSurface, colors.moss, colors.composerChip))
             Kind.entries.forEach { check(it.name, it.tint(colors), listOf(colors.paper, colors.composerSurface, colors.moss)) }

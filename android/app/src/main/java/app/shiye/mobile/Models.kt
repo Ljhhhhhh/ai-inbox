@@ -19,6 +19,9 @@ fun JSONObject.objects(key: String): List<JSONObject> = optJSONArray(key).object
 fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else
     (0 until length()).mapNotNull(::optJSONObject)
 fun JSONObject.copy(): JSONObject = JSONObject(toString())
+// 旧版离线队列只有 created_at；这个时间就是当时的收录时间。
+internal fun JSONObject.captureTime(): String = str("captured_at").ifBlank { str("created_at") }
+
 fun JSONObject.active(): Boolean = str("type") == "task" && str("reminder_state") == "scheduled" && str("deleted_at").isEmpty()
 fun JSONObject.searchBody(): String = buildList {
     for (field in listOf("title", "body_text", "original_text", "source_url", "summary", "snapshot", "note")) {
@@ -166,7 +169,7 @@ object Capture {
             "audio_id" to audioId, "attachments" to attArray, "transcript" to "",
             "timezone" to zone.id, "type_source" to if (chosen != null) "user" else "auto",
             "title_source" to if (suppliedTitle.isNotBlank()) "user" else "auto",
-            "created_at" to stamp, "updated_at" to stamp,
+            "captured_at" to stamp, "created_at" to stamp, "updated_at" to stamp,
             "processing_mode" to if (thinks) "think" else "save",
             "processing_state" to if (kind == Kind.article || thinks) "queued" else "idle",
             "reminder_state" to if (candidate != null) "proposed" else "unscheduled",

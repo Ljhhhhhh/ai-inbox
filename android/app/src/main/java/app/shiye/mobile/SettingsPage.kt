@@ -57,6 +57,7 @@ private fun GroupLabel(text: String) = Text(
 /** 待传队列里每种操作的名称。新增入队种类时必须在这里补上，OperationLabelTest 会核对。 */
 internal val operationLabels = mapOf(
     "create" to "新增记录",
+    "item_flag" to "更新书签或已读状态",
     "record" to "修改记录",
     "duplicate" to "补充备注",
     "delete" to "删除记录",

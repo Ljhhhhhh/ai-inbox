@@ -70,6 +70,6 @@ class VoiceInputTest {
         assertEquals("转写失败", recordState(local))
 
         local.put("transcript_state", "succeeded").put("transcript", "明天复盘")
-        assertEquals("仅保存", recordState(local))
+        assertEquals("", recordState(local))
     }
 }
