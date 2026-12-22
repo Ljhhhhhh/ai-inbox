@@ -51,7 +51,7 @@ struct MainView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 12))
-                            .foregroundStyle(Palette.orange)
+                            .foregroundStyle(Palette.rust)
                         Text(error).font(Palette.sans(12.5)).textSelection(.enabled)
                         Spacer()
                     }
@@ -230,7 +230,7 @@ struct MainView: View {
     private var windowSafeBar: some View {
         HStack(spacing: 6) {
             HStack(spacing: 7) {
-                BrandMark(size: 28)
+                BrandMark(size: 28, flips: store.captureCount)
                 Text("拾页")
                     .font(Palette.title(20).weight(.bold))
                     .tracking(1)
@@ -429,9 +429,14 @@ struct MainView: View {
         } label: {
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
-                Text(label)
-                    .font(Palette.sans(13).weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? Palette.green : Palette.muted)
+                HStack(spacing: 3.5) {
+                    if let kind { KindGlyph(glyph: kind.glyph, color: Palette.kind(kind), size: 13) }
+                    Text(label)
+                        .font(Palette.sans(13).weight(selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? Palette.green : Palette.muted)
+                        .lineLimit(1)
+                }
+                .fixedSize()
                 Spacer(minLength: 0)
                 RoundedRectangle(cornerRadius: 1)
                     .fill(selected ? Palette.green : .clear)
@@ -445,11 +450,15 @@ struct MainView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func statusColor(for entry: Entry) -> Color {
-        let status = entry.statusLabel(connected: store.connected)
-        let needsAttention = status == "提取失败" || status == "待确认" || status == "已到期"
-            || store.library.failedIntents.contains(where: { $0.entryId == entry.id })
-        if needsAttention { return Palette.orange }
+    private func failed(_ entry: Entry) -> Bool {
+        (entry.kind == .article && entry.reading == nil && entry.processingError != nil)
+            || store.library.failedIntents.contains { $0.entryId == entry.id }
+    }
+
+    private func statusColor(_ status: String, failed: Bool, selected: Bool) -> Color {
+        if failed { return Palette.rust }
+        // 选中底上橙色小字对比度不够，改用锈红。
+        if status == "待确认" || status == "已到期" { return selected ? Palette.rust : Palette.badgeOrange }
         if status == "讨论中" || status == "已确认时间" || status == "已完成" { return Palette.green }
         return Palette.muted
     }
@@ -457,11 +466,12 @@ struct MainView: View {
     private func row(_ entry: Entry) -> some View {
         let isSelected = !store.composing && store.route != .review && store.current?.id == entry.id
         let status = entry.statusLabel(connected: store.connected)
+        let failed = failed(entry)
+        let color = statusColor(status, failed: failed, selected: isSelected)
         return VStack(spacing: 0) {
             Button { store.select(entry.id) } label: {
                 HStack(alignment: .top, spacing: 10) {
-                    KindGlyph(glyph: entry.source == .voice ? .voice : entry.glyph, color: Palette.kind(entry.kind))
-                        .frame(width: 28, height: 28)
+                    KindTile(kind: entry.kind, glyph: entry.source == .voice ? .voice : entry.glyph)
                         .accessibilityElement()
                         .accessibilityLabel(entry.kind.label)
                     VStack(alignment: .leading, spacing: 4) {
@@ -489,9 +499,15 @@ struct MainView: View {
                             if !status.isEmpty {
                                 Text("·")
                                     .foregroundStyle(Palette.muted.opacity(0.6))
+                                if failed {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 9.5))
+                                        .foregroundStyle(color)
+                                        .accessibilityLabel("需处理")
+                                }
                                 Text(status)
-                                    .fontWeight(statusColor(for: entry) == Palette.muted ? .regular : .medium)
-                                    .foregroundStyle(statusColor(for: entry))
+                                    .fontWeight(color == Palette.muted ? .regular : .medium)
+                                    .foregroundStyle(color)
                             }
                         }
                         .font(Palette.sans(11))
@@ -784,21 +800,20 @@ private struct WindowSyncUtility: View {
             HStack(spacing: 4) {
                 Image(systemName: "icloud.and.arrow.up")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Palette.orange)
                 Text(compact ? "\(count)" : "\(count) 待同步")
                     .font(Palette.sans(11).weight(.medium))
-                    .foregroundStyle(Palette.rust)
             }
+            .foregroundStyle(Palette.green)
             .padding(.horizontal, 8)
             .frame(height: 24)
-            .background(Palette.warm, in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.warmBorder, lineWidth: 1))
+            .background(Palette.selected, in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.syncBorder, lineWidth: 1))
             .contentShape(Capsule())
         case .attention(let count):
             HStack(spacing: 4) {
-                Image(systemName: "exclamationmark.circle.fill")
+                Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 11))
-                    .foregroundStyle(Palette.orange)
+                    .foregroundStyle(Palette.rust)
                 if !compact || count > 1 {
                     Text(compact ? "\(count)" : count > 1 ? "\(count) 项需处理" : "同步需处理")
                         .font(Palette.sans(11).weight(.semibold))
@@ -808,7 +823,7 @@ private struct WindowSyncUtility: View {
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(Palette.warm, in: Capsule())
-            .overlay(Capsule().strokeBorder(Palette.orange, lineWidth: 1))
+            .overlay(Capsule().strokeBorder(Palette.rust.opacity(0.45), lineWidth: 1))
             .contentShape(Capsule())
         case .localOnly:
             HStack(spacing: 5) {

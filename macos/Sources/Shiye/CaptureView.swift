@@ -393,7 +393,9 @@ struct CaptureView: View {
 
             voiceMessages
             if let message = store.storageError {
-                footnote(message, color: Palette.orange)
+                FailureLabel(message, size: 12)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
             }
 
             Rectangle()
@@ -431,10 +433,10 @@ struct CaptureView: View {
         }
     }
 
-    private func footnote(_ text: String, color: Color = Palette.muted) -> some View {
+    private func footnote(_ text: String) -> some View {
         Text(text)
             .font(Palette.sans(12))
-            .foregroundStyle(color)
+            .foregroundStyle(Palette.muted)
             .padding(.horizontal, page ? 0 : 16)
             .padding(.bottom, page ? 0 : 8)
     }

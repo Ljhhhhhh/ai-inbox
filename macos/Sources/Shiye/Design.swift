@@ -33,6 +33,7 @@ enum Palette {
     static let greenPressed = Color(nsColor: dynamic((28, 48, 42), (111, 169, 151)))
     static let onGreen = Color(nsColor: dynamic((252, 251, 246), (14, 36, 30)))
     static let paper = Color(nsColor: nsPaper)
+    /// 橙：品牌（折角、光标）和「需要你处理」的图形，不用于小字。
     static let orange = Color(nsColor: dynamic((218, 83, 43), (235, 111, 73)))
     static let ink = Color(nsColor: dynamic((28, 48, 42), (230, 236, 232)))
     static let muted = Color(nsColor: dynamic((96, 113, 106), (148, 168, 160)))
@@ -41,6 +42,7 @@ enum Palette {
     static let sidebarHover = Color(nsColor: dynamic((224, 229, 220), (21, 30, 27)))
     static let sidebarDock = Color(nsColor: dynamic((227, 232, 223), (27, 40, 36)))
     static let elevated = Color(nsColor: dynamic((252, 251, 246), (33, 48, 43)))
+    /// 锈红：失败与删除，失败时同时配警示图标。也用于暖色底上的小字。
     static let rust = Color(nsColor: dynamic((155, 55, 30), (242, 149, 121)))
     static let warm = Color(nsColor: dynamic((247, 237, 227), (51, 32, 26)))
     static let warmBorder = Color(nsColor: dynamic((235, 211, 190), (90, 51, 38)))
@@ -67,6 +69,7 @@ enum Palette {
     static let card = Color(nsColor: dynamic((255, 255, 255), (23, 34, 31)))
     static let tagFill = Color(nsColor: dynamic((237, 242, 238), (27, 40, 36)))
     static let tagBorder = Color(nsColor: dynamic((201, 215, 206), (42, 59, 53)))
+    /// 橙色小字与数字角标：浅色底上达到 4.5:1。暖色底和选中底上的小字用 `rust`。
     static let badgeOrange = Color(nsColor: dynamic((199, 69, 31), (235, 111, 73)))
     static let veil = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -92,8 +95,30 @@ enum Palette {
 
 struct BrandMark: View {
     var size: CGFloat = 31
+    /// 数值变化时折角轻翻一次；系统开启「减弱动态效果」时不动。
+    var flips = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var played = 0
 
     var body: some View {
+        ZStack {
+            flap
+                .keyframeAnimator(initialValue: 0.0, trigger: played) { view, angle in
+                    // 沿折线（左上到右下）翻起再落回。
+                    view.rotation3DEffect(.degrees(angle), axis: (x: 1, y: 1, z: 0),
+                                          anchor: UnitPoint(x: 160 / 240, y: 70 / 240), perspective: 0.4)
+                } keyframes: { _ in
+                    CubicKeyframe(68, duration: 0.09)
+                    CubicKeyframe(0, duration: 0.11)
+                }
+            outline
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .onChange(of: flips) { _, _ in if !reduceMotion { played += 1 } }
+    }
+
+    private var flap: some View {
         Canvas { context, canvasSize in
             let sx = canvasSize.width / 240
             let sy = canvasSize.height / 240
@@ -105,7 +130,15 @@ struct BrandMark: View {
             flap.addCurve(to: CGPoint(x: 132, y: 98), control1: CGPoint(x: 180, y: 113), control2: CGPoint(x: 148, y: 114))
             flap.addCurve(to: CGPoint(x: 118, y: 28), control1: CGPoint(x: 116, y: 82), control2: CGPoint(x: 117, y: 50))
             flap.closeSubpath()
+            context.fill(Path(flap).applying(scale), with: .color(Palette.orange))
+        }
+    }
 
+    private var outline: some View {
+        Canvas { context, canvasSize in
+            let sx = canvasSize.width / 240
+            let sy = canvasSize.height / 240
+            let scale = CGAffineTransform(scaleX: sx, y: sy)
             let contour = CGMutablePath()
             contour.move(to: CGPoint(x: 38, y: 158))
             contour.addLine(to: CGPoint(x: 38, y: 68))
@@ -116,15 +149,12 @@ struct BrandMark: View {
             contour.addCurve(to: CGPoint(x: 162, y: 212), control1: CGPoint(x: 202, y: 196), control2: CGPoint(x: 186, y: 212))
             contour.addLine(to: CGPoint(x: 92, y: 212))
 
-            context.fill(Path(flap).applying(scale), with: .color(Palette.orange))
             context.stroke(
                 Path(contour).applying(scale),
                 with: .color(Palette.green),
                 style: StrokeStyle(lineWidth: 22 * sx, lineCap: .round, lineJoin: .round)
             )
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 
@@ -597,6 +627,25 @@ extension View {
     func cursor(_ cursor: NSCursor) -> some View { modifier(FixedCursor(cursor: cursor)) }
 }
 
+/// 失败提示：锈红文字配警示图标，不只靠颜色区分。
+struct FailureLabel: View {
+    let text: String
+    var size: CGFloat = 12.5
+
+    init(_ text: String, size: CGFloat = 12.5) {
+        self.text = text
+        self.size = size
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size - 1.5)).accessibilityHidden(true)
+            Text(text).font(Palette.sans(size)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Palette.rust)
+    }
+}
+
 enum ControlFace { case solid, soft, quiet, line, tab, row }
 
 struct PaperStyle: ButtonStyle {
@@ -613,7 +662,7 @@ struct PaperStyle: ButtonStyle {
             .frame(minHeight: 30)
             .background(background(configuration.isPressed), in: RoundedRectangle(cornerRadius: face == .row ? 8 : 15))
             .overlay(alignment: .bottom) {
-                if face == .tab && selected { Rectangle().fill(Palette.orange).frame(height: 2) }
+                if face == .tab && selected { Rectangle().fill(Palette.green).frame(height: 2) }
             }
             .overlay {
                 if face == .line { Capsule().strokeBorder(Palette.line, lineWidth: 1) }

@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Shiye
 
@@ -243,5 +244,33 @@ final class NewcomerTests: XCTestCase {
         let notes = [Entry(kind: .note, title: "a", originalText: "a")]
         XCTAssertEqual(SeekPrompts.questions(for: notes).count, 2)
         XCTAssertFalse(SeekPrompts.questions(for: notes).contains { $0.contains("待办") })
+    }
+
+    // MARK: 颜色
+
+    func testWarningTextMeetsContrastInBothAppearances() throws {
+        func luminance(_ color: Color, _ name: NSAppearance.Name) throws -> CGFloat {
+            var resolved: NSColor?
+            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+                resolved = NSColor(cgColor: NSColor(color).cgColor)?.usingColorSpace(.sRGB)
+            }
+            let c = try XCTUnwrap(resolved)
+            let parts = [c.redComponent, c.greenComponent, c.blueComponent].map {
+                $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+        }
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let pairs: [(Color, [Color])] = [
+                (Palette.badgeOrange, [Palette.paper, Palette.index, Palette.elevated, Palette.card]),
+                (Palette.rust, [Palette.paper, Palette.index, Palette.elevated, Palette.card, Palette.warm, Palette.selected]),
+            ]
+            for (text, grounds) in pairs {
+                for ground in grounds {
+                    let a = try luminance(text, name), b = try luminance(ground, name)
+                    XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5, "\(name.rawValue) \(text) on \(ground)")
+                }
+            }
+        }
     }
 }

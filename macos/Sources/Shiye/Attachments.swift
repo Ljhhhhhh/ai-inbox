@@ -418,7 +418,7 @@ private struct AttachmentImageSheet: View {
                     .scaledToFit()
                     .frame(maxWidth: 820, maxHeight: 620)
             } else if let error {
-                Text(error).foregroundStyle(Palette.orange)
+                FailureLabel(error)
             } else {
                 ProgressView("正在加载图片…").padding(40)
             }

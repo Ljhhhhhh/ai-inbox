@@ -29,7 +29,7 @@ struct SettingsOverlayView: View {
     }
 
     private var hasSyncIssue: Bool {
-        store.syncStatus != nil || !failedOperations.isEmpty || (store.everPaired && !store.library.intents.isEmpty)
+        store.syncStatus != nil || !failedOperations.isEmpty
     }
 
     var body: some View {
@@ -182,14 +182,14 @@ struct SettingsOverlayView: View {
     private func navDotStyle(for tab: Store.SettingsTab) -> SettingsNavRow.DotStyle {
         switch tab {
         case .sync:
-            if hasSyncIssue { return .orange }
+            if hasSyncIssue { return .rust }
             if isPaired { return .green }
             return .none
         case .judgment:
             return judgmentHasUnsaved ? .orange : .none
         case .reminders:
             let hasExcerptIssue = store.library.excerpts.contains { $0.status == "needs_preview" || $0.writeStatus == "failed" || $0.status == "failed" }
-            return hasExcerptIssue ? .orange : .none
+            return hasExcerptIssue ? .rust : .none
         case .general:
             return .none
         }
@@ -334,7 +334,7 @@ struct SettingsOverlayView: View {
                 HStack(alignment: .top, spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.rust)
                         .padding(.top, 2)
                     Text(message)
                         .font(Palette.sans(12))
@@ -359,9 +359,11 @@ struct SettingsOverlayView: View {
     private var serverOnlinePill: some View {
         let healthy = store.syncStatus == nil
         return HStack(spacing: 5) {
-            Circle()
-                .fill(healthy ? Palette.green : Palette.orange)
-                .frame(width: 6, height: 6)
+            if healthy {
+                Circle().fill(Palette.green).frame(width: 6, height: 6)
+            } else {
+                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9.5))
+            }
             Text(!healthy ? "同步需处理" : store.syncing || store.library.settings.lastSync == nil ? "正在同步" : "在线 · 已同步")
                 .font(Palette.sans(11).weight(.medium))
                 .foregroundStyle(healthy ? Palette.green : Palette.rust)
@@ -375,9 +377,9 @@ struct SettingsOverlayView: View {
         VStack(alignment: .leading, spacing: 11) {
             HStack {
                 HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
+                    Image(systemName: cap.aiAvailable ? "sparkles" : "exclamationmark.triangle.fill")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.orange)
+                        .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.rust)
                     Text(cap.aiAvailable ? "智能体已就绪" : "智能体当前不可用")
                         .font(Palette.sans(12.5).weight(.semibold))
                         .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.rust)
@@ -457,13 +459,14 @@ struct SettingsOverlayView: View {
         let opCount = store.library.intents.count
         let failedCount = failedOperations.count
         let localOnly = !store.everPaired && failedCount == 0
-        let hasWarning = failedCount > 0 || (opCount > 0 && !localOnly)
+        let hasWarning = failedCount > 0
+        let waiting = opCount > 0 && !localOnly
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: hasWarning ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                Image(systemName: hasWarning ? "exclamationmark.triangle.fill" : waiting ? "arrow.up.circle" : "checkmark.circle.fill")
                     .font(.system(size: 14))
-                    .foregroundStyle(hasWarning ? Palette.orange : Palette.green)
+                    .foregroundStyle(hasWarning ? Palette.rust : Palette.green)
 
                 if failedCount > 0 {
                     Text(store.everPaired ? "离线队列：\(failedCount) 项需处理，\(opCount) 项待同步" : "本机记录：\(failedCount) 项需处理")
@@ -479,7 +482,7 @@ struct SettingsOverlayView: View {
                         : "\(opCount) 项操作待传"
                     Text("离线队列：\(summary)")
                         .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(Palette.rust)
+                        .foregroundStyle(Palette.ink)
                 } else {
                     Text("离线队列：0 项待传")
                         .font(Palette.sans(13.5).weight(.semibold))
@@ -511,7 +514,7 @@ struct SettingsOverlayView: View {
                                 .foregroundStyle(Palette.onGreen)
                                 .padding(.horizontal, 9)
                                 .frame(height: 24)
-                                .background(Palette.orange, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .background(Palette.green, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -599,7 +602,7 @@ struct SettingsOverlayView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.rust)
                     Text(operation.error ?? "操作待处理")
                         .font(Palette.sans(12))
                         .foregroundStyle(Palette.ink)
@@ -883,9 +886,7 @@ struct SettingsOverlayView: View {
                                     .lineLimit(1)
                             }
                             if let error = item.error {
-                                Text(error)
-                                    .font(Palette.sans(11.5))
-                                    .foregroundStyle(Palette.rust)
+                                FailureLabel(error, size: 11.5)
                             }
                         }
 
@@ -915,7 +916,10 @@ struct SettingsOverlayView: View {
 
     private func excerptBadge(_ item: Excerpt) -> some View {
         let isWarn = item.status == "needs_preview" || item.status == "failed" || item.writeStatus == "failed" || item.writeStatus == "conflict"
-        return Text("\(item.target.label) · \(excerptStatus(item.status))")
+        return HStack(spacing: 4) {
+            if isWarn { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)) }
+            Text("\(item.target.label) · \(excerptStatus(item.status))")
+        }
             .font(Palette.sans(10.5).weight(.medium))
             .foregroundStyle(isWarn ? Palette.rust : Palette.green)
             .padding(.horizontal, 7)
@@ -1012,7 +1016,7 @@ typealias SettingsView = SettingsOverlayView
 // MARK: - Settings Nav Row & Visual Theme Preview Card
 
 private struct SettingsNavRow: View {
-    enum DotStyle { case none, green, orange }
+    enum DotStyle { case none, green, orange, rust }
 
     let tab: Store.SettingsTab
     let selected: Bool
@@ -1040,6 +1044,11 @@ private struct SettingsNavRow: View {
                     }
                 case .orange:
                     Circle().fill(Palette.orange).frame(width: 6.5, height: 6.5)
+                case .rust:
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Palette.rust)
+                        .accessibilityLabel("需处理")
                 case .none:
                     EmptyView()
                 }

@@ -275,7 +275,7 @@ struct ReviewView: View {
                 Circle().fill(accent).frame(width: 6, height: 6)
                 Text(String(format: "%02d · %@", index, label))
                     .font(Palette.sans(11.5).weight(.semibold))
-                    .foregroundStyle(accent == Palette.orange ? Palette.rust : Palette.green)
+                    .foregroundStyle(accent == Palette.orange ? Palette.badgeOrange : Palette.green)
             }
             content()
         }
@@ -876,10 +876,10 @@ private struct SeekCitationStrip: View {
             HStack(spacing: 8) {
                 Text("[\(index)]")
                     .font(Palette.sans(11).weight(.semibold))
-                    .foregroundStyle(Palette.rust)
+                    .foregroundStyle(Palette.green)
                     .padding(.horizontal, 6)
                     .frame(height: 19)
-                    .background(Palette.warm, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
 
                 Text(citation.title)
                     .font(Palette.sans(12).weight(.medium))
@@ -1050,7 +1050,7 @@ struct ExcerptView: View {
                 HStack(spacing: 10) {
                     Text("连接服务器后，才能预览差异并写入外部知识库。")
                         .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.ink)
                     Spacer()
                     ActionButton(title: "连接服务器", face: .line) {
                         dismiss()
@@ -1058,7 +1058,7 @@ struct ExcerptView: View {
                     }
                 }
                 .padding(10)
-                .background(Palette.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8))
             }
             Text("拟写入的摘录").fontWeight(.semibold)
             TextEditor(text: $item.text).font(Palette.sans()).frame(height: 108).accessibilityLabel("拟写入的摘录")
@@ -1069,7 +1069,7 @@ struct ExcerptView: View {
             }.pickerStyle(.menu).pointer()
             if let capability = store.capabilities?.knowledge.first(where: { $0.target == item.target }) {
                 if let location = capability.location { Text(location).foregroundStyle(Palette.muted) }
-                if !capability.available { Text(capability.reason ?? "该目标当前不可写入。").foregroundStyle(Palette.orange) }
+                if !capability.available { FailureLabel(capability.reason ?? "该目标当前不可写入。") }
             }
             if ready, let diff = item.preview {
                 Text(item.destination ?? item.target.label).fontWeight(.semibold).textSelection(.enabled)
@@ -1080,7 +1080,7 @@ struct ExcerptView: View {
                 }
                 .frame(height: 122).background(Palette.parchment)
             }
-            if let error = item.error { Text(error).foregroundStyle(Palette.orange).font(Palette.sans(12)) }
+            if let error = item.error { FailureLabel(error, size: 12) }
             Text("只写入摘录与来源。预览和取消不会写入目标库。").font(Palette.sans(12)).foregroundStyle(Palette.muted)
             HStack {
                 Spacer()
