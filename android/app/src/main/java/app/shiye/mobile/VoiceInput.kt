@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -41,8 +42,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -62,8 +65,58 @@ import kotlin.math.sqrt
 
 internal const val MIN_VOICE_DURATION_MS = 600L
 internal const val INPUT_HOLD_DELAY_MS = 220L
-internal const val MIC_HOLD_DELAY_MS = 60L
 private const val VOICE_WAVE_BARS = 18
+
+internal fun canHoldToRecord(
+    voiceAvailable: Boolean,
+    busy: Boolean,
+    textEmpty: Boolean,
+    imeVisible: Boolean
+): Boolean = voiceAvailable && !busy && textEmpty && !imeVisible
+
+internal fun shouldShowHomeSendButton(canSubmit: Boolean, busy: Boolean): Boolean =
+    canSubmit || busy
+
+internal fun homeComposerHint(
+    voiceAvailable: Boolean,
+    imeVisible: Boolean,
+    thinkActive: Boolean,
+    chosen: Kind?
+): String = when {
+    voiceAvailable && !imeVisible ->
+        if (thinkActive) "按住说话，保存后思考" else "点一下打字，按住说话"
+    thinkActive -> "写下来，保存后自动思考…"
+    chosen == Kind.article -> "粘贴一个链接…"
+    chosen == Kind.idea -> "写下想法，一句话就够…"
+    chosen == Kind.task -> "要做什么？例如明天下午三点交清单"
+    chosen == Kind.note -> "写一条笔记…"
+    else -> "记下想法或粘贴链接…"
+}
+
+internal fun conversationComposerHint(
+    skill: String,
+    hasAssistantQuestion: Boolean,
+    isEmptyConversation: Boolean,
+    voiceAvailable: Boolean,
+    imeVisible: Boolean
+): String {
+    val holdHint = voiceAvailable && !imeVisible
+    return when {
+        skill == "grill_me" && hasAssistantQuestion ->
+            if (holdHint) "回答这个问题，按住说话" else "回答这个问题…"
+        skill == "grill_me" ->
+            if (holdHint) "补充背景，按住说话" else "补充背景，或等待第一个问题…"
+        isEmptyConversation ->
+            if (holdHint) "问点什么，按住说话" else "问点什么…"
+        else ->
+            if (holdHint) "继续这条对话，按住说话" else "继续这条对话…"
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun rememberImeVisible(): Boolean =
+    WindowInsets.isImeVisible || WindowInsets.ime.getBottom(LocalDensity.current) > 0
 
 @Stable
 internal class VoiceCaptureController(
@@ -200,13 +253,14 @@ internal fun Modifier.holdToRecord(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        controller.show(if (granted) "已开启麦克风权限，长按输入框即可说话" else "需要麦克风权限才能录语音")
+        controller.show(if (granted) "已开启麦克风权限，按住输入框即可说话" else "需要麦克风权限才能录语音")
     }
 
     pointerInput(controller, holdDelayMs) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (!currentEnabled) return@awaitEachGesture
+            down.consume()
             val pointerId = down.id
             val startPos = down.position
             var endedBeforeHold = false
@@ -222,13 +276,15 @@ internal fun Modifier.holdToRecord(
                     } ?: break
                     val change = event.changes.firstOrNull { it.id == pointerId }
                     if (change == null || !change.pressed) {
+                        change?.consume()
                         endedBeforeHold = true
                         break
                     }
-                    if ((change.position - startPos).getDistance() > touchSlop * 1.5f) {
+                    if ((change.position - startPos).getDistance() > touchSlop) {
                         movedTooMuch = true
                         break
                     }
+                    change.consume()
                 }
                 if (endedBeforeHold) {
                     currentOnShortTap?.invoke()
@@ -238,12 +294,10 @@ internal fun Modifier.holdToRecord(
             }
 
             if (!controller.hasPermission()) {
-                down.consume()
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                 return@awaitEachGesture
             }
 
-            down.consume()
             currentOnBeforeStart()
             if (!controller.start(currentOnRecorded)) return@awaitEachGesture
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -284,44 +338,14 @@ internal fun Modifier.holdToRecord(
 }
 
 @Composable
-internal fun VoiceHoldButton(
-    enabled: Boolean,
-    controller: VoiceCaptureController,
-    onBeforeStart: () -> Unit = {},
-    onRecorded: (audioId: String, durationMs: Long) -> Unit
-) {
-    val palette = ShiyePalette
-    Box(
-        Modifier
-            .size(36.dp)
-            .clip(CircleShape)
-            .background(palette.composerChip)
-            .holdToRecord(
-                enabled = enabled,
-                controller = controller,
-                holdDelayMs = MIC_HOLD_DELAY_MS,
-                onShortTap = { controller.show("按住说话，松开发送；上滑取消") },
-                onBeforeStart = onBeforeStart,
-                onRecorded = onRecorded
-            )
-            .semantics { contentDescription = "按住说话" },
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            painterResource(R.drawable.shiye_mic),
-            null,
-            Modifier.size(18.dp),
-            tint = if (enabled) palette.pine else palette.quiet.copy(alpha = 0.6f)
-        )
-    }
-}
-
-@Composable
 internal fun VoiceRecordingOverlay(
     controller: VoiceCaptureController,
     modifier: Modifier = Modifier
 ) {
     val palette = ShiyePalette
+    BackHandler(controller.recording) {
+        controller.finishOrCancel(cancel = true)
+    }
     AnimatedVisibility(
         visible = controller.recording,
         enter = fadeIn(tween(120)),
@@ -396,7 +420,7 @@ internal fun VoiceRecordingOverlay(
                 }
             }
 
-            // 下部：取消圆钮 + 底部弧形松开发送区
+            // 下部：取消圆钮 + 底部弧形松开发送区（同时支持 TalkBack 点按完成或取消）
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -404,7 +428,14 @@ internal fun VoiceRecordingOverlay(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(bottom = 26.dp)
+                    modifier = Modifier
+                        .padding(bottom = 26.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable(role = Role.Button, onClickLabel = "取消录音") {
+                            controller.finishOrCancel(cancel = true)
+                        }
+                        .semantics(mergeDescendants = true) { contentDescription = "取消录音" }
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                 ) {
                     Box(
                         Modifier
@@ -427,7 +458,16 @@ internal fun VoiceRecordingOverlay(
                     color = dockBg,
                     shape = RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp),
                     shadowElevation = 14.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(topStart = 96.dp, topEnd = 96.dp))
+                        .clickable(role = Role.Button, onClickLabel = "发送语音") {
+                            controller.finishOrCancel(cancel = false)
+                        }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = if (cancelling) "松开手指，取消发送" else "发送语音"
+                            liveRegion = LiveRegionMode.Polite
+                        }
                 ) {
                     Column(
                         Modifier

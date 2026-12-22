@@ -1,7 +1,9 @@
 package app.shiye.mobile
 
+import android.Manifest
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -133,30 +135,79 @@ internal fun CircularSendButton(
     enabled: Boolean,
     busy: Boolean = false,
     contentDescription: String = "发送",
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val palette = ShiyePalette
     val bg by animateColorAsState(
-        if (enabled && !busy) palette.pine else palette.composerChip,
+        if (enabled || busy) palette.pine else palette.composerChip,
         tween(FeedbackMillis), label = "send-circle-bg"
     )
     val tint by animateColorAsState(
-        if (enabled && !busy) palette.onPine else palette.quiet.copy(alpha = 0.72f),
+        if (enabled || busy) palette.onPine else palette.quiet.copy(alpha = 0.72f),
         tween(FeedbackMillis), label = "send-circle-tint"
     )
     Box(
-        Modifier
-            .size(36.dp)
+        modifier
+            .size(48.dp)
             .clip(CircleShape)
-            .background(bg)
             .clickable(enabled = enabled && !busy, role = Role.Button, onClickLabel = contentDescription, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        if (busy) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.onPine)
-        } else {
-            Icon(painterResource(R.drawable.shiye_up), null, Modifier.size(18.dp), tint = tint)
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(bg),
+            contentAlignment = Alignment.Center
+        ) {
+            if (busy) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = palette.onPine)
+            } else {
+                Icon(painterResource(R.drawable.shiye_up), null, Modifier.size(18.dp), tint = tint)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkIconButton(
+    on: Boolean,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onToggle: (Boolean) -> Unit
+) {
+    val palette = ShiyePalette
+    val bg by animateColorAsState(
+        if (on) palette.pine else palette.composerChip,
+        tween(FeedbackMillis), label = "think-icon-bg"
+    )
+    val tint by animateColorAsState(
+        if (on) palette.onPine else palette.quiet,
+        tween(FeedbackMillis), label = "think-icon-tint"
+    )
+    Box(
+        modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onToggle)
+            .semantics { contentDescription = "保存后思考" },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                painterResource(R.drawable.shiye_sparkle),
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                tint = if (enabled) tint else tint.copy(alpha = 0.55f)
+            )
         }
     }
 }
@@ -222,6 +273,14 @@ internal fun HomeComposer(
         ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> appendUris(uris, forceImage = false) }
 
+    val voicePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        voiceCapture?.show(if (granted) "已开启麦克风权限，按住输入框即可说话" else "需要麦克风权限才能录语音")
+    }
+
+    val imeVisible = rememberImeVisible()
+
     BackHandler(drawerOpen) { drawerOpen = false }
 
     LaunchedEffect(model.focusRequested) {
@@ -269,7 +328,27 @@ internal fun HomeComposer(
             }
         )
 
-        // Single unified 24dp floating surface (also houses the expanded '+' drawer)
+        // Single unified 24dp floating surface (also houses tag row and expanded '+' drawer)
+        val canHoldVoice = voiceCapture != null && canHoldToRecord(
+            voiceAvailable = voiceAvailable,
+            busy = busy,
+            textEmpty = draft.text.isEmpty(),
+            imeVisible = imeVisible
+        )
+        val recordingVoice = voiceCapture?.recording == true
+        val showSend = shouldShowHomeSendButton(canSubmit = draft.canSubmit, busy = busy)
+        val showKindTag = !drawerOpen && (draft.kind != Kind.idea || draft.chosen != null)
+        val showAskLibrary = draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy
+        val hasTagRow = showKindTag || showAskLibrary
+        val hint = homeComposerHint(
+            voiceAvailable = voiceAvailable,
+            imeVisible = imeVisible,
+            thinkActive = draft.think && offerThink,
+            chosen = draft.chosen
+        )
+        val buttonTopPad = if (hasTagRow) 2.dp else 6.dp
+        val rowMinHeight = if (hasTagRow) 56.dp else 60.dp
+
         Surface(
             color = palette.composerSurface,
             shape = RoundedCornerShape(24.dp),
@@ -277,157 +356,48 @@ internal fun HomeComposer(
             border = BorderStroke(if (focused || drawerOpen) 1.dp else 0.5.dp, cardBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Row 1: 100% width multiline text input + lightweight clear button
-                val canHoldVoice = voiceAvailable && voiceCapture != null && !busy
-                val recordingVoice = voiceCapture?.recording == true
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 2.dp)
-                        .then(
-                            if (voiceCapture != null) Modifier.holdToRecord(
-                                enabled = canHoldVoice && draft.text.isEmpty(),
-                                controller = voiceCapture,
-                                holdDelayMs = INPUT_HOLD_DELAY_MS,
-                                onBeforeStart = {
-                                    drawerOpen = false
-                                    focusManager.clearFocus()
-                                    keyboard?.hide()
-                                },
-                                onRecorded = { audioId, duration -> model.submitVoice(audioId, duration) }
-                            ) else Modifier
-                        ),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    BasicTextField(
-                        value = field,
-                        onValueChange = {
-                            if (!busy && !recordingVoice) {
-                                field = it
-                                if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
-                            }
-                        },
-                        // 保存和录音期间只读而不是禁用，否则会丢焦点、收起键盘。
-                        readOnly = busy || recordingVoice,
-                        modifier = Modifier
-                            .weight(1f)
-                            .focusRequester(focusRequester)
-                            .onFocusChanged {
-                                focused = it.isFocused
-                                if (it.isFocused) drawerOpen = false
-                            }
-                            .semantics { contentDescription = "记下一件事" }
-                            .onPreviewKeyEvent { event ->
-                                if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && event.isCtrlPressed) {
-                                    if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) model.submit()
-                                    true
-                                } else false
-                            },
-                        singleLine = false,
-                        minLines = 1,
-                        maxLines = 5,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink, lineHeight = 22.sp),
-                        cursorBrush = SolidColor(palette.orange),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                        decorationBox = { inner ->
-                            Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
-                                if (draft.text.isEmpty()) {
-                                    val hint = when {
-                                        voiceAvailable && draft.think -> "记下想法，保存后思考，或长按说话…"
-                                        voiceAvailable -> "记下想法、粘贴链接，或长按说话…"
-                                        draft.think -> "记下想法或链接，保存后自动思考…"
-                                        else -> "记下想法或粘贴链接…"
-                                    }
-                                    Text(
-                                        when {
-                                            draft.think && offerThink ->
-                                                if (voiceAvailable) "写下来或长按说话，保存后思考…" else "写下来，保存后自动思考…"
-                                            draft.chosen == Kind.article -> "粘贴一个链接…"
-                                            draft.chosen == Kind.idea -> "写下想法，一句话就够…"
-                                            draft.chosen == Kind.task -> "要做什么？例如明天下午三点交清单"
-                                            draft.chosen == Kind.note -> "写一条笔记…"
-                                            voiceAvailable -> "记下想法、粘贴链接，或长按说话…"
-                                            else -> "记下想法或粘贴链接…"
-                                        },
-                                        color = palette.quiet.copy(alpha = 0.72f),
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                }
-                                inner()
-                            }
-                        }
-                    )
-                    if (draft.text.isNotEmpty() && !busy) {
-                        Box(
-                            Modifier
-                                .size(22.dp)
-                                .clip(CircleShape)
-                                .background(palette.composerChip)
-                                .clickable(role = Role.Button, onClickLabel = "清空文字") {
-                                    model.edit(model.draft.copy(text = ""))
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = palette.quiet)
-                        }
-                    }
-                }
-
-                // Row 2: [+] + 保存后思考开关 + [问资料库] / 非默认类型 | [↑]
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
+            Column(Modifier.fillMaxWidth()) {
+                // 标签行：仅在有内容时出现在输入区上方，不属录音热区。
+                if (hasTagRow) {
                     Row(
-                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 0.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val plusBg by animateColorAsState(
-                            if (drawerOpen) palette.pine else palette.composerChip,
-                            tween(FeedbackMillis), label = "plus-bg"
-                        )
-                        Box(
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(plusBg)
-                                .clickable(enabled = !busy, role = Role.Button,
-                                    onClickLabel = if (drawerOpen) "收起更多选项" else "展开更多选项") {
-                                    val next = !drawerOpen
-                                    drawerOpen = next
-                                    if (next) {
-                                        focusManager.clearFocus()
-                                        keyboard?.hide()
-                                    }
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                if (drawerOpen) Icons.Outlined.Close else Icons.Outlined.Add,
-                                null,
-                                Modifier.size(18.dp),
-                                tint = if (drawerOpen) palette.onPine else palette.pine
-                            )
+                        if (showKindTag) {
+                            Surface(
+                                color = palette.moss,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(enabled = !busy, role = Role.Button,
+                                        onClickLabel = model.draft.clearKind().let { next ->
+                                            if (next.kind == draft.kind) "取消选定的类型" else "改为${next.kind.label}"
+                                        }) { model.edit(model.draft.clearKind()) }
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(painterResource(draft.kind.icon), null, Modifier.size(14.dp), tint = draft.kind.tint(palette))
+                                    Text(draft.kind.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.pine)
+                                    Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.quiet)
+                                }
+                            }
                         }
 
-                        if (offerThink) ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
-
-                        if (draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy) {
+                        if (showAskLibrary) {
                             Surface(
                                 color = palette.composerChip,
-                                shape = RoundedCornerShape(17.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(17.dp))
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable(role = Role.Button) {
                                         val q = draft.text.trim()
                                         focusManager.clearFocus()
@@ -445,48 +415,212 @@ internal fun HomeComposer(
                                 }
                             }
                         }
+                    }
+                }
 
-                        // 当前会存成的类型：默认想法时不占位，点一下改回去。
-                        if (!drawerOpen && (draft.kind != Kind.idea || draft.chosen != null)) {
-                            Surface(
-                                color = palette.moss,
-                                shape = RoundedCornerShape(17.dp),
-                                modifier = Modifier
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(17.dp))
-                                    .clickable(enabled = !busy, role = Role.Button,
-                                        onClickLabel = model.draft.clearKind().let { next ->
-                                            if (next.kind == draft.kind) "取消选定的类型" else "改为${next.kind.label}"
-                                        }) { model.edit(model.draft.clearKind()) }
+                // 主输入行：[+] [输入区 + 声波提示 / 清空×] [思考图标] [发送]
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    val plusBg by animateColorAsState(
+                        if (drawerOpen) palette.pine else palette.composerChip,
+                        tween(FeedbackMillis), label = "plus-bg"
+                    )
+                    Box(
+                        Modifier
+                            .padding(top = buttonTopPad, bottom = 6.dp)
+                            .width(44.dp)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                enabled = !busy,
+                                role = Role.Button,
+                                onClickLabel = if (drawerOpen) "收起更多选项" else "展开更多选项"
                             ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(painterResource(draft.kind.icon), null, Modifier.size(14.dp), tint = draft.kind.tint(palette))
-                                    Text(draft.kind.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.pine)
-                                    Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.quiet)
+                                val next = !drawerOpen
+                                drawerOpen = next
+                                if (next) {
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
                                 }
+                            }
+                            .semantics { contentDescription = if (drawerOpen) "收起更多选项" else "展开更多选项" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(plusBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (drawerOpen) Icons.Outlined.Close else Icons.Outlined.Add,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = if (drawerOpen) palette.onPine else palette.pine
+                            )
+                        }
+                    }
+
+                    // 整块输入区（含装饰声波提示）均为按住说话热区；键盘弹出或有文字时不接管触摸。
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = rowMinHeight)
+                            .then(
+                                if (voiceCapture != null) Modifier.holdToRecord(
+                                    enabled = canHoldVoice,
+                                    controller = voiceCapture,
+                                    holdDelayMs = INPUT_HOLD_DELAY_MS,
+                                    onShortTap = {
+                                        drawerOpen = false
+                                        focusRequester.requestFocus()
+                                        keyboard?.show()
+                                    },
+                                    onBeforeStart = {
+                                        drawerOpen = false
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                    },
+                                    onRecorded = { audioId, duration -> model.submitVoice(audioId, duration) }
+                                ) else Modifier
+                            ),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        BasicTextField(
+                            value = field,
+                            onValueChange = {
+                                if (!busy && !recordingVoice) {
+                                    field = it
+                                    if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
+                                }
+                            },
+                            // 保存和录音期间只读而不是禁用，否则会丢焦点、收起键盘。
+                            readOnly = busy || recordingVoice,
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                                .onFocusChanged {
+                                    focused = it.isFocused
+                                    if (it.isFocused) drawerOpen = false
+                                }
+                                .semantics {
+                                    contentDescription = "记下一件事"
+                                    if (canHoldVoice) {
+                                        customActions = listOf(
+                                            CustomAccessibilityAction("开始语音录音") {
+                                                val vc = voiceCapture ?: return@CustomAccessibilityAction false
+                                                if (!vc.hasPermission()) {
+                                                    voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                                } else {
+                                                    drawerOpen = false
+                                                    focusManager.clearFocus()
+                                                    keyboard?.hide()
+                                                    vc.start { audioId, duration ->
+                                                        model.submitVoice(audioId, duration)
+                                                    }
+                                                }
+                                                true
+                                            }
+                                        )
+                                    }
+                                }
+                                .onPreviewKeyEvent { event ->
+                                    if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && event.isCtrlPressed) {
+                                        if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) model.submit()
+                                        true
+                                    } else false
+                                },
+                            singleLine = false,
+                            minLines = 1,
+                            maxLines = 5,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink, lineHeight = 22.sp),
+                            cursorBrush = SolidColor(palette.orange),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                            decorationBox = { inner ->
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = rowMinHeight)
+                                        .padding(
+                                            start = 6.dp,
+                                            end = if (draft.text.isNotEmpty() || canHoldVoice) 4.dp else 10.dp,
+                                            top = if (hasTagRow) 10.dp else 14.dp,
+                                            bottom = 14.dp
+                                        ),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (draft.text.isEmpty()) {
+                                        Text(
+                                            hint,
+                                            color = palette.quiet.copy(alpha = 0.72f),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+
+                        if (draft.text.isNotEmpty() && !busy) {
+                            Box(
+                                Modifier
+                                    .padding(bottom = 14.dp, end = 2.dp)
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button, onClickLabel = "清空文字") {
+                                        model.edit(model.draft.copy(text = ""))
+                                    }
+                                    .semantics { contentDescription = "清空文字" },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.composerChip),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = palette.quiet)
+                                }
+                            }
+                        } else if (canHoldVoice) {
+                            Box(
+                                Modifier
+                                    .height(rowMinHeight)
+                                    .padding(
+                                        start = 2.dp,
+                                        end = if (offerThink || showSend) 6.dp else 14.dp
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painterResource(R.drawable.shiye_voice),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = palette.quiet.copy(alpha = 0.72f)
+                                )
                             }
                         }
                     }
 
-                    if (voiceAvailable && !busy && !draft.canSubmit && voiceCapture != null) {
-                        VoiceHoldButton(
+                    if (offerThink) {
+                        ThinkIconButton(
+                            on = draft.think,
                             enabled = !busy,
-                            controller = voiceCapture,
-                            onBeforeStart = {
-                                drawerOpen = false
-                                focusManager.clearFocus()
-                                keyboard?.hide()
-                            },
-                            onRecorded = { audioId, duration -> model.submitVoice(audioId, duration) }
-                        )
-                    } else {
+                            modifier = Modifier.padding(top = buttonTopPad, bottom = 6.dp)
+                        ) { model.edit(model.draft.copy(think = it)) }
+                    }
+
+                    if (showSend) {
                         CircularSendButton(
                             enabled = draft.canSubmit && !busy,
                             busy = busy,
+                            modifier = Modifier.padding(top = buttonTopPad, bottom = 6.dp),
                             onClick = model::submit
                         )
                     }
@@ -499,7 +633,9 @@ internal fun HomeComposer(
                     exit = shrinkVertically(tween(FeedbackMillis)) + fadeOut(tween(100))
                 ) {
                     Column(
-                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         HorizontalDivider(thickness = 0.5.dp, color = palette.composerBorder.copy(alpha = 0.75f))
