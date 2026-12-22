@@ -97,7 +97,7 @@ internal fun TimeSheet(zone: String, existing: String, confirm: (String) -> Unit
                 Line()
                 PickRow("钟点", "%02d:%02d".format(hour, minute)) { pickingClock = true }
             }
-            if (past) Text("这个时间已经过去，请选一个之后的时间。", fontSize = 12.sp, color = colors.rust)
+            if (past) Meta("这个时间已经过去，请选一个之后的时间。", true)
             Button({ confirm(selected.toInstant().toString()) }, Modifier.fillMaxWidth().heightIn(min = 50.dp), enabled = !past) {
                 Text("定在 ${TodoTime.short(selected.toInstant(), now.toInstant(), zoneId)}")
             }

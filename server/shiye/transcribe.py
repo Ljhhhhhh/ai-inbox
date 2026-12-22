@@ -68,18 +68,32 @@ def probe_streams(path: Path, cancelled=None) -> tuple[bool, bool] | None:
             any(x.get("codec_type") == "audio" for x in streams))
 
 
-def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200, job_id=None) -> dict:
+CLOUD_MAX_BYTES = 24 * 1024 * 1024
+CLOUD_CHUNK_SECONDS = 1200  # 20 分钟 @ 48k MP3 约 7 MB，远低于 OpenRouter 25 MB 单次上限
+
+
+def _encode_mp3(ffmpeg_bin: str, wav: Path, mp3: Path, timeout: int, cancelled) -> tuple[Path, str, str]:
+    code, _, _ = proc.run([ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                           "-i", str(wav), "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)],
+                          timeout=timeout, cancelled=cancelled)
+    if code == 0 and mp3.is_file() and mp3.stat().st_size > 0:
+        return mp3, "audio.mp3", "audio/mpeg"
+    return wav, "audio.wav", "audio/wav"
+
+
+def transcribe(path: Path, cancelled=None, *, max_seconds: int | None = None, job_id=None) -> dict:
     s = get_settings()
     ok, why = status()
     if not ok:
         raise JobError("transcription_unavailable", why)
-    limit_sec = str(max(1, int(max_seconds)))
     try:
         with tempfile.TemporaryDirectory(prefix="shiye-stt-") as d:
             wav = Path(d) / "a.wav"
-            code, _, _ = proc.run([s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                                   "-i", str(path), "-t", limit_sec, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                                   str(wav)], timeout=s.stt_timeout_seconds, cancelled=cancelled)
+            cmd = [s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", str(path)]
+            if max_seconds is not None:
+                cmd += ["-t", str(max(1, int(max_seconds)))]
+            cmd += ["-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)]
+            code, _, _ = proc.run(cmd, timeout=s.stt_timeout_seconds, cancelled=cancelled)
             if code != 0 or not wav.is_file() or wav.stat().st_size < 2000:
                 raise JobError("audio_invalid", "录音无法解码或时长过短。可以回听或手动输入。")
             if s.stt_provider == "whisper_cpp":
@@ -94,17 +108,33 @@ def transcribe(path: Path, cancelled=None, *, max_seconds: int = 7200, job_id=No
                     raise JobError("transcription_failed", "语音转写失败。可以重试或手动输入。", retryable=True)
                 text, model = out.read_text("utf-8", "replace"), s.stt_whisper_model.stem
             else:
-                # 云端接口有上传体积上限（OpenRouter 为 25 MB），WAV 20 分钟约 37 MB；压成单声道 MP3 后约 7 MB
-                upload, name, mime = wav, "audio.wav", "audio/wav"
-                mp3 = Path(d) / "a.mp3"
-                code, _, _ = proc.run([s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
-                                       "-i", str(wav), "-c:a", "libmp3lame", "-b:a", "48k", str(mp3)],
-                                      timeout=s.stt_timeout_seconds, cancelled=cancelled)
-                if code == 0 and mp3.is_file() and mp3.stat().st_size > 0:
-                    upload, name, mime = mp3, "audio.mp3", "audio/mpeg"
-                # WAV 为 16 kHz 单声道 16 位，时长可由大小直接得出
-                seconds = max(0.0, (wav.stat().st_size - 44) / 32000)
-                text, model = _cloud(upload, name, mime, seconds, cancelled, job_id), s.stt_model
+                # 云端接口有上传体积上限（OpenRouter 为 25 MB），压成单声道 48k MP3（20 分钟约 7 MB）；超长录音按段切分后顺序转写拼接
+                upload, name, mime = _encode_mp3(s.stt_ffmpeg_bin, wav, Path(d) / "a.mp3", s.stt_timeout_seconds, cancelled)
+                total_seconds = max(0.0, (wav.stat().st_size - 44) / 32000)
+                if upload.stat().st_size <= CLOUD_MAX_BYTES:
+                    text = _cloud(upload, name, mime, total_seconds, cancelled, job_id)
+                else:
+                    parts: list[str] = []
+                    offset = 0.0
+                    idx = 0
+                    while offset < total_seconds:
+                        seg_wav = Path(d) / f"seg_{idx}.wav"
+                        code, _, _ = proc.run(
+                            [s.stt_ffmpeg_bin, "-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe",
+                             "-ss", f"{offset:.3f}", "-t", str(CLOUD_CHUNK_SECONDS), "-i", str(wav),
+                             "-c:a", "pcm_s16le", str(seg_wav)],
+                            timeout=s.stt_timeout_seconds, cancelled=cancelled,
+                        )
+                        if code != 0 or not seg_wav.is_file() or seg_wav.stat().st_size < 2000:
+                            break
+                        seg_up, seg_name, seg_mime = _encode_mp3(
+                            s.stt_ffmpeg_bin, seg_wav, Path(d) / f"seg_{idx}.mp3", s.stt_timeout_seconds, cancelled)
+                        seg_sec = max(0.0, (seg_wav.stat().st_size - 44) / 32000)
+                        parts.append(_cloud(seg_up, seg_name, seg_mime, seg_sec, cancelled, job_id).strip())
+                        offset += CLOUD_CHUNK_SECONDS
+                        idx += 1
+                    text = "\n".join(p for p in parts if p)
+                model = s.stt_model
     except proc.ProcMissing:
         raise JobError("transcription_unavailable", "服务器缺少音频处理程序。") from None
     except proc.ProcTimeout:

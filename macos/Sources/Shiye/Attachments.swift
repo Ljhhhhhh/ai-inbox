@@ -294,7 +294,7 @@ struct AttachmentsGalleryView: View {
                                     HStack(spacing: 6) {
                                         Text(MediaImport.formatBytes(att.byteSize))
                                         if att.state != "ready" {
-                                            Text("· 等待上传").foregroundStyle(Palette.orange)
+                                            Text(store.everPaired ? "· 等待上传" : "· 仅本机")
                                         } else if att.extractState == "succeeded" {
                                             Text("· 已提取文本").foregroundStyle(Palette.green)
                                         }
@@ -418,7 +418,7 @@ private struct AttachmentImageSheet: View {
                     .scaledToFit()
                     .frame(maxWidth: 820, maxHeight: 620)
             } else if let error {
-                Text(error).foregroundStyle(Palette.orange)
+                FailureLabel(error)
             } else {
                 ProgressView("正在加载图片…").padding(40)
             }

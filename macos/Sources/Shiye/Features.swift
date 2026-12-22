@@ -88,10 +88,10 @@ extension Store {
             if answer {
                 searchAnswer = StandingAnswer(
                     text: searchHits.isEmpty
-                        ? "当前未配对，未生成 AI 回答，且本机缓存中没有匹配的记录。"
-                        : "当前未配对，未生成 AI 回答。以下为本机缓存中的相关原句：",
+                        ? "还没有连接服务器，不能生成回答。本机记录里也没有找到匹配的内容。"
+                        : "还没有连接服务器，不能生成回答。以下是本机记录里的相关原句：",
                     citations: searchHits,
-                    scope: "配对服务器后可进行跨记录 AI 问答。"
+                    scope: "连接服务器后可以跨记录提问。"
                 )
             }
             return
@@ -165,8 +165,9 @@ extension Store {
         } catch { notice = error.localizedDescription }
     }
 
-    func loadReview() async {
+    func loadReview(quiet: Bool = false) async {
         guard library.settings.showReview, let api else { return }
+        lastReviewAttempt = Date()
         let timezone = TimeZone.current.identifier
         let requestedAt = Date()
         do {
@@ -178,7 +179,7 @@ extension Store {
             let held = Set((library.intents + library.failedIntents).filter { $0.action == .reviewAction }.map(\.entryId))
             let cards = data.objects("cards").compactMap(ReviewCard.init).filter { !held.contains($0.id) }
             transaction { $0.dailyReview = DailyReview(date: Date(), timezone: timezone, cards: Array(cards.prefix(3))) }
-        } catch { notice = "服务端回顾暂不可用。\(error.localizedDescription)" }
+        } catch { if !quiet { notice = "服务端回顾暂不可用。\(error.localizedDescription)" } }
     }
 
     func actOnReview(_ card: ReviewCard, action: String) {

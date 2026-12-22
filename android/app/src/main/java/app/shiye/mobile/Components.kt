@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -39,9 +41,9 @@ import kotlin.math.roundToInt
 
 /** 类型图标的淡彩底块。待办未完成是空心圆，完成后才是带勾的实心圆。 */
 @Composable
-internal fun TypeTile(kind: Kind, done: Boolean = false, spoken: Boolean = false) {
+internal fun TypeTile(kind: Kind, done: Boolean = false, spoken: Boolean = false, attention: Boolean = false) {
     val colors = ShiyePalette
-    val tint = kind.tint(colors)
+    val tint = if (attention) colors.orangeText else kind.tint(colors)
     Box(
         Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(tint.copy(alpha = if (done) .07f else .12f)),
         contentAlignment = Alignment.Center
@@ -52,6 +54,19 @@ internal fun TypeTile(kind: Kind, done: Boolean = false, spoken: Boolean = false
         } else {
             Icon(painterResource(if (spoken) R.drawable.shiye_voice else kind.icon), kind.label, Modifier.size(20.dp), tint = tint)
         }
+    }
+}
+
+/** 失败和需要留意的说明：警示图标加锈红字，不只靠颜色区分。 */
+@Composable
+internal fun WarningText(text: String, color: Color = ShiyePalette.rust, style: TextStyle = MaterialTheme.typography.bodySmall) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 图标跟着首行居中，字体放大时一起变大。
+        val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+        Box(Modifier.height(line), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.shiye_alert), null, Modifier.size(line * .74f), tint = color)
+        }
+        Text(text, Modifier.weight(1f, fill = false), color = color, style = style)
     }
 }
 
@@ -113,8 +128,10 @@ internal fun SettingRow(title: String, subtitle: String? = null, warning: Boolea
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.ink)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, fontSize = 12.sp, lineHeight = 17.sp,
-                color = if (warning) colors.rust else colors.quiet)
+            val style = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
+            if (!subtitle.isNullOrBlank()) {
+                if (warning) WarningText(subtitle, style = style) else Text(subtitle, color = colors.quiet, style = style)
+            }
         }
         trailing()
     }
@@ -139,29 +156,47 @@ internal fun Pill(label: String, icon: Int? = null, enabled: Boolean = true, act
     }
 }
 
-internal enum class SyncBadge { None, Syncing, Offline, Failed }
+/** [short] 用在窄屏或大字体下，避免标题栏里的字被截断。 */
+internal enum class SyncBadge(val label: String, val warning: Boolean = false, val short: String = label) {
+    None(""), Syncing("同步中"), Offline("离线 · 待同步", short = "待同步"), Failed("同步失败", true),
+    /** 从未连接过服务器，这是正常状态。 */
+    Local("仅本机"),
+    /** 配过对，但登录已失效。 */
+    Expired("需重新连接", true, "需重连"),
+    /** 还没连接，但有内容必须先修正才能上传。 */
+    Invalid("内容需修正", true, "需修正")
+}
+
+internal fun syncBadge(paired: Boolean, everPaired: Boolean, rejected: Boolean, syncError: Boolean, waiting: Boolean,
+                       online: Boolean): SyncBadge = when {
+    !paired && everPaired -> SyncBadge.Expired
+    !paired -> if (rejected) SyncBadge.Invalid else SyncBadge.Local
+    rejected || syncError -> SyncBadge.Failed
+    !waiting -> SyncBadge.None
+    !online -> SyncBadge.Offline
+    else -> SyncBadge.Syncing
+}
+
+/** 屏幕窄或字体放大，一行放不下常规间距。 */
+@Composable
+internal fun cramped(): Boolean = LocalConfiguration.current.let { it.screenWidthDp / it.fontScale < 380f }
 
 /** 标题旁的同步小状态；正常已同步时什么都不显示。 */
 @Composable
 internal fun SyncChip(badge: SyncBadge, open: () -> Unit) {
     if (badge == SyncBadge.None) return
     val colors = ShiyePalette
-    val failed = badge == SyncBadge.Failed
-    val label = when (badge) {
-        SyncBadge.Failed -> "同步失败"
-        SyncBadge.Offline -> "离线 · 待同步"
-        else -> "同步中"
-    }
+    val failed = badge.warning
     Row(
         Modifier.clip(CircleShape).background(if (failed) colors.warm else colors.moss)
-            .clickable(role = Role.Button, onClickLabel = "查看同步状态", onClick = open)
+            .clickable(role = Role.Button, onClickLabel = if (badge == SyncBadge.Local) "连接服务器" else "查看同步状态", onClick = open)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(painterResource(if (failed) R.drawable.shiye_cloud_alert else R.drawable.shiye_cloud_upload), null,
+        if (badge != SyncBadge.Local) Icon(painterResource(if (failed) R.drawable.shiye_cloud_alert else R.drawable.shiye_cloud_upload), null,
             Modifier.size(12.dp), tint = if (failed) colors.rust else colors.quiet)
-        Text(label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1)
+        Text(if (cramped()) badge.short else badge.label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1)
     }
 }
 

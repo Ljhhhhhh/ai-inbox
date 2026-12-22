@@ -25,7 +25,7 @@ private struct DetailPopoverRow: View {
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(
                                 disabled ? Palette.muted.opacity(0.5)
-                                    : destructive ? Palette.orange
+                                    : destructive ? Palette.rust
                                     : selected ? Palette.green : Palette.muted
                             )
                     }
@@ -37,7 +37,7 @@ private struct DetailPopoverRow: View {
                         .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
                         .foregroundStyle(
                             disabled ? Palette.muted.opacity(0.55)
-                                : destructive ? Palette.orange
+                                : destructive ? Palette.rust
                                 : selected ? Palette.green : Palette.ink
                         )
                     if let subtitle {
@@ -161,6 +161,7 @@ private struct SkillPickerPopover: View {
 private struct RecordActionsPopover: View {
     let entry: Entry
     let onArchive: () -> Void
+    let onToggleRead: () -> Void
     let onCorrectKind: (Kind) -> Void
     let onDelete: () -> Void
     @State private var open = false
@@ -189,10 +190,19 @@ private struct RecordActionsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 DetailPopoverRow(
                     icon: entry.archived ? "tray.and.arrow.up" : "archivebox",
-                    title: entry.archived ? "恢复到收件箱" : "归档"
+                    title: entry.archived ? "移回收件箱" : "归档"
                 ) {
                     open = false
                     onArchive()
+                }
+                if entry.canToggleRead {
+                    DetailPopoverRow(
+                        icon: entry.read == false ? "envelope.open" : "envelope.badge",
+                        title: entry.read == false ? "标为已读" : "标为未读"
+                    ) {
+                        open = false
+                        onToggleRead()
+                    }
                 }
                 Rectangle()
                     .fill(Palette.line.opacity(0.55))
@@ -425,7 +435,10 @@ struct DetailView: View {
     @State private var showDate = false
     @State private var showDelete = false
     @State private var audio: AVAudioPlayer?
-    @State private var playback = false
+    /// 正在回听的录音。
+    @State private var playingAudio: UUID?
+    /// 每点一次「全部 N 项」加一。
+    @State private var marksJump = 0
     @State private var copiedMessageId: UUID?
     @FocusState private var composerFocused: Bool
 
@@ -467,7 +480,7 @@ struct DetailView: View {
                         }
                         if let failure = store.library.failedIntents.first(where: { $0.entryId == entry.id && $0.action == .upsert && $0.previous == nil }) {
                             VStack(alignment: .leading, spacing: 9) {
-                                Text(failure.error ?? "此条记录同步失败，原文仍在本机。").foregroundStyle(Palette.orange)
+                                FailureLabel(failure.error ?? "此条记录同步失败，原文仍在本机。", size: 13)
                                 HStack {
                                     ActionButton(title: "复制本机原文", face: .line) { copy(entry.originalText) }
                                     if !store.library.remoteEntries.contains(where: { $0.id == entry.id }) {
@@ -498,6 +511,11 @@ struct DetailView: View {
                     .padding(.horizontal, 40).padding(.vertical, 28)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .paperScrollbars()
+                }
+                // macOS 上滚动区域默认不裁剪，正文会画到顶栏上。
+                .clipped()
+                .onChange(of: marksJump) { _, _ in
+                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("assessments", anchor: .top) }
                 }
                 .onChange(of: store.anchor) { _, _ in moveToAnchor(using: proxy) }
                 .onChange(of: entry.paragraphs) { _, _ in moveToAnchor(using: proxy) }
@@ -601,6 +619,7 @@ struct DetailView: View {
                 RecordActionsPopover(
                     entry: entry,
                     onArchive: { store.archive(entry); Task { await store.sync() } },
+                    onToggleRead: { store.setRead(entry, entry.read == false); Task { await store.sync() } },
                     onCorrectKind: { kind in store.correctKind(entry, kind); Task { await store.sync() } },
                     onDelete: { showDelete = true }
                 )
@@ -622,7 +641,7 @@ struct DetailView: View {
                 .foregroundStyle(selected ? Palette.green : Palette.muted)
                 .frame(height: HeaderMetrics.height)
                 .overlay(alignment: .bottom) {
-                    if selected { Rectangle().fill(Palette.orange).frame(height: 2) }
+                    if selected { Rectangle().fill(Palette.green).frame(height: 2) }
                 }
                 .contentShape(Rectangle())
         }
@@ -669,20 +688,16 @@ struct DetailView: View {
     }
 
     private var discussionPromptHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(entry.title)
-                .font(Palette.sans(18).weight(.semibold))
-                .foregroundStyle(Palette.ink)
-                .lineSpacing(5)
-                .textSelection(.enabled)
-            sourceLine
-        }
-        .padding(.leading, 13)
-        .padding(.vertical, 2)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(Palette.green.opacity(0.45))
-                .frame(width: 2.5)
+        HStack(alignment: .top, spacing: 10) {
+            KindTile(kind: entry.kind, glyph: entry.source == .voice ? .voice : entry.glyph)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(entry.displayTitle)
+                    .font(Palette.sans(18).weight(.semibold))
+                    .foregroundStyle(Palette.ink)
+                    .lineSpacing(5)
+                    .textSelection(.enabled)
+                sourceLine
+            }
         }
     }
 
@@ -726,9 +741,7 @@ struct DetailView: View {
                         Text(entry.source.label)
                         Text("·")
                         Text(displayDate(entry.createdAt, timezone: entry.timezone))
-                        if store.isPending(entry.id) {
-                            Text("· 待同步").foregroundStyle(Palette.orange)
-                        }
+                        if store.isPending(entry.id) { pendingMark }
                     }
                     .font(Palette.sans(12))
                     .foregroundStyle(Palette.muted)
@@ -738,6 +751,8 @@ struct DetailView: View {
             Rectangle().fill(Palette.line.opacity(0.65)).frame(height: 1)
         }
     }
+
+    private var pendingMark: some View { Text(store.everPaired ? "· 待同步" : "· 仅本机") }
 
     private var sourceLine: some View {
         let label = entry.source.label
@@ -765,9 +780,10 @@ struct DetailView: View {
             Text(label)
             Text("·")
             Text(displayDate(entry.createdAt, timezone: entry.timezone))
-            if store.isPending(entry.id) { Text("· 待同步").foregroundStyle(Palette.orange) }
-            if entry.audioId != nil {
-                ActionButton(title: playback ? "停止回听" : "回听录音", icon: playback ? "stop.fill" : "play.fill", face: .quiet) { play() }
+            if store.isPending(entry.id) { pendingMark }
+            if let id = entry.audioId {
+                let playing = playingAudio == id
+                ActionButton(title: playing ? "停止回听" : "回听录音", icon: playing ? "stop.fill" : "play.fill", face: .quiet) { play(id) }
             }
         }
         .font(Palette.sans(12))
@@ -812,22 +828,39 @@ struct DetailView: View {
         }
     }
 
+    /// 分类旁写最突出的几项判断，完整判断仍在下方。
+    @ViewBuilder private func readingTags(_ reading: Reading) -> some View {
+        let marks = reading.assessments ?? []
+        if reading.category != nil || !reading.judgment.isEmpty || !marks.isEmpty {
+            TagFlow(spacing: 8) {
+                if let category = reading.category { CategoryChip(text: category) }
+                if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment).frame(minHeight: 22) }
+                ForEach(Array(reading.highlights(3).enumerated()), id: \.offset) { _, mark in HighlightTag(mark: mark) }
+                if !marks.isEmpty {
+                    Button { marksJump += 1 } label: {
+                        HStack(spacing: 3) {
+                            Text("全部 \(marks.count) 项")
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(Palette.sans(12))
+                        .foregroundStyle(Palette.green)
+                        .frame(height: 22)
+                        .padding(.horizontal, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .pointer()
+                }
+            }
+        }
+    }
+
     @ViewBuilder private var reading: some View {
         if let reading = entry.reading {
             if entry.coverage == "partial" {
-                Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.orange)
+                Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.badgeOrange)
             }
-            if reading.category != nil || !reading.judgment.isEmpty {
-                HStack(spacing: 10) {
-                    if let category = reading.category { ReadingChip(text: category, strong: true) }
-                    if reading.category != nil && !reading.judgment.isEmpty {
-                        Text("|")
-                            .font(Palette.sans(12))
-                            .foregroundStyle(Palette.muted.opacity(0.45))
-                    }
-                    if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment, strong: false) }
-                }
-            }
+            readingTags(reading)
             VStack(alignment: .leading, spacing: 10) {
                 Text("内容提炼").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
                 Text(reading.summary).font(Palette.title(18)).lineSpacing(7).textSelection(.enabled)
@@ -837,7 +870,7 @@ struct DetailView: View {
                     Text("要点").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.green)
                     ForEach(Array(points.enumerated()), id: \.offset) { index, point in
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(String(format: "%02d", index + 1)).font(Palette.title(15)).foregroundStyle(Palette.orange)
+                            Text(String(format: "%02d", index + 1)).font(Palette.title(15)).foregroundStyle(Palette.muted)
                             Text(point).font(Palette.sans(15)).lineSpacing(6).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -851,6 +884,7 @@ struct DetailView: View {
                         ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in AssessmentCard(mark: mark) }
                     }
                 }
+                .id("assessments")
             }
             if reading.keyPoints == nil && reading.assessments == nil {
                 HStack(spacing: 10) {
@@ -864,13 +898,22 @@ struct DetailView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                Text(entry.processingError ?? (entry.processingPending ? "等待取得正文与提炼结果。" : "当前只有已保存的原始内容。"))
-                    .font(Palette.sans(15)).foregroundStyle(entry.processingError == nil ? Palette.muted : Palette.orange)
+                if let error = entry.processingError {
+                    FailureLabel(error, size: 15)
+                } else {
+                    Text(!store.connected ? "已存本机，连接服务器后可提炼。"
+                         : entry.processingPending ? "等待取得正文与提炼结果。" : "当前只有已保存的原始内容。")
+                        .font(Palette.sans(15)).foregroundStyle(Palette.muted)
+                }
                 HStack {
-                    ActionButton(title: entry.snapshotId == nil ? "重新提取" : "重新提炼", face: .line) {
-                        store.requestAnalysis(entry, skill: .general)
-                        Task { await store.sync() }
-                    }.disabled(store.isProcessing(entry.id))
+                    if store.connected {
+                        ActionButton(title: entry.snapshotId == nil ? "重新提取" : "重新提炼", face: .line) {
+                            store.requestAnalysis(entry, skill: .general)
+                            Task { await store.sync() }
+                        }.disabled(store.isProcessing(entry.id))
+                    } else {
+                        ActionButton(title: "连接服务器", face: .line) { store.openSettingsOverlay(tab: .sync) }
+                    }
                     ActionButton(title: "补录正文", face: .line) { bodyDraft = ""; showSupplement = true }
                 }
             }
@@ -922,7 +965,7 @@ struct DetailView: View {
                     Text("以下仅为已取得的部分正文。")
                         .font(Palette.sans(12.5))
                 }
-                .foregroundStyle(Palette.orange)
+                .foregroundStyle(Palette.badgeOrange)
             }
             let blocks = buildSnapshotBlocks(entry.paragraphs)
             VStack(alignment: .leading, spacing: 18) {
@@ -1048,7 +1091,7 @@ struct DetailView: View {
             HStack(spacing: 8) {
                 if major {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(highlighted ? .clear : Palette.orange)
+                        .fill(highlighted ? .clear : Palette.green)
                         .frame(width: 3, height: 14)
                 }
                 Text(text)
@@ -1174,99 +1217,33 @@ struct DetailView: View {
     }
 
     private var discussion: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: 14) {
             if entry.messages.isEmpty {
                 Text(entry.skill == .general ? "可以围绕这条记录提问，或在右上角选择一个 Skill 开始深挖。" : "已选择 \(entry.skill.label)。")
                     .font(Palette.sans(13.5))
                     .foregroundStyle(Palette.muted)
-                if waitingForReply { Text("等待同步或生成…").font(Palette.sans(13)).foregroundStyle(Palette.muted) }
+                if waitingForReply {
+                    Text(store.connected ? "等待同步或生成…" : "已存本机，连接服务器后自动发送。").font(Palette.sans(13)).foregroundStyle(Palette.muted)
+                } else if entry.skill == .general && reply.isEmpty && replyAttachments.isEmpty {
+                    promptSuggestions
+                }
             }
             ForEach(entry.messages) { message in
-                VStack(alignment: .leading, spacing: 11) {
-                    Rectangle().fill(Palette.line.opacity(0.75)).frame(height: 1)
-                    HStack(spacing: 6) {
-                        if message.role == .assistant {
-                            BrandMark(size: 14)
-                        }
-                        Text(message.role == .user ? "我" : message.skill == .general ? "拾页" : "拾页 · \(message.skill.label)")
-                            .font(Palette.sans(12).weight(.semibold))
-                            .foregroundStyle(message.role == .user ? Palette.muted : Palette.green)
-                    }
-                    if message.text.isEmpty && (message.attachments?.isEmpty ?? true) {
-                        if message.status == "failed" {
-                            Text("这次回复失败。")
-                                .font(Palette.sans(14.5))
-                                .foregroundStyle(Palette.muted)
-                        } else if store.api == nil {
-                            HStack(spacing: 10) {
-                                Text("已存本机，配对后自动发送并生成回复")
-                                    .font(Palette.sans(13.5))
-                                    .foregroundStyle(Palette.muted)
-                                ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
-                            }
-                        } else {
-                            Text("正在思考…")
-                                .font(Palette.sans(14.5))
-                                .foregroundStyle(Palette.muted)
-                        }
-                    } else if !message.text.isEmpty {
-                        if message.role == .assistant {
-                            FormattedMessageView(text: message.text)
-                        } else {
-                            Text(message.text)
-                                .font(Palette.sans(14.5))
-                                .lineSpacing(6)
-                                .foregroundStyle(Palette.ink)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    if let atts = message.attachments?.filter({ $0.kind != "audio" }), !atts.isEmpty {
-                        AttachmentsGalleryView(attachments: atts, store: store)
-                    }
-                    if let error = message.error {
-                        Text(error).font(Palette.sans(12)).foregroundStyle(Palette.orange)
-                    }
-                    ForEach(message.citations ?? []) { citation in
-                        ActionButton(title: citation.source + " · " + citation.title, icon: "arrow.right", face: .quiet) {
-                            store.open(citation.entryId, tab: .snapshot, anchor: citation.paragraphId)
-                        }
-                    }
-                    if message.status == "failed" || message.status == "cancelled" {
-                        ActionButton(title: "重试回复", face: .line) { store.retryMessage(message, entry: entry) }
-                    }
-                    if !message.text.isEmpty, message.role == .assistant {
-                        HStack(spacing: 4) {
-                            MessageGhostButton(icon: "bookmark", title: "精选摘录") {
-                                store.stageExcerpt(text: message.text, citations: [Citation(entryId: entry.id,
-                                    paragraphId: "message-\(message.id.uuidString)", title: entry.title, source: "本条对话", quote: message.text)])
-                            }
-                            MessageGhostButton(
-                                icon: copiedMessageId == message.id ? "checkmark" : "doc.on.doc",
-                                title: copiedMessageId == message.id ? "已复制" : "复制",
-                                active: copiedMessageId == message.id
-                            ) {
-                                copy(message.text)
-                                copiedMessageId = message.id
-                                Task {
-                                    try? await Task.sleep(for: .seconds(1.5))
-                                    if copiedMessageId == message.id { copiedMessageId = nil }
-                                }
-                            }
-                        }
-                        .padding(.top, 2)
-                    }
-                }.id("message-\(message.id.uuidString)")
+                Group {
+                    if message.role == .user { ownMessage(message) } else { assistantMessage(message) }
+                }
+                .id("message-\(message.id.uuidString)")
             }
             if hasOfflineQueuedReply, !(entry.messages.last?.role == .assistant && (entry.messages.last?.text.isEmpty ?? true)) {
                 HStack(spacing: 10) {
                     Image(systemName: "clock")
                         .font(.system(size: 12))
-                        .foregroundStyle(Palette.orange)
-                    Text("已存本机，配对后自动发送")
+                        .foregroundStyle(Palette.muted)
+                    Text("已存本机，连接服务器后自动发送")
                         .font(Palette.sans(13))
                         .foregroundStyle(Palette.muted)
                     Spacer()
-                    ActionButton(title: "去配对", face: .line) { store.navigate(.settings) }
+                    ActionButton(title: "连接服务器", face: .line) { store.navigate(.settings) }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 9)
@@ -1274,6 +1251,159 @@ struct DetailView: View {
             }
             Color.clear.frame(height: 1).id("thread-end")
         }
+    }
+
+    /// 点了只填进输入框，要不要发由用户决定。
+    private var promptSuggestions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("可以这样问")
+                .font(Palette.sans(11.5).weight(.semibold))
+                .foregroundStyle(Palette.muted)
+            ForEach(DiscussionPrompts.questions(for: entry.kind), id: \.self) { question in
+                Button {
+                    reply = question
+                    composerFocused = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Palette.green)
+                        Text(question)
+                            .font(Palette.sans(13))
+                            .foregroundStyle(Palette.ink)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .pointer()
+            }
+        }
+    }
+
+    /// 我的消息靠右、松绿底；附件沿用自己的浅色卡片，放在气泡下面。
+    private func ownMessage(_ message: Message) -> some View {
+        let voices = message.attachments?.filter { $0.kind == "audio" } ?? []
+        let others = message.attachments?.filter { $0.kind != "audio" } ?? []
+        return HStack(spacing: 0) {
+            Spacer(minLength: 72)
+            VStack(alignment: .trailing, spacing: 8) {
+                if !message.text.isEmpty || !voices.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(voices) { voice in
+                            let playing = playingAudio == voice.id
+                            Button { play(voice.id) } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: playing ? "stop.fill" : "play.fill")
+                                    Text(playing ? "停止回听" : "回听语音")
+                                }
+                                .font(Palette.sans(12.5).weight(.semibold))
+                                .foregroundStyle(Palette.onGreen)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .pointer()
+                        }
+                        if !message.text.isEmpty {
+                            Text(message.text)
+                                .font(Palette.sans(14.5))
+                                .lineSpacing(6)
+                                .foregroundStyle(Palette.onGreen)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(Palette.green, in: UnevenRoundedRectangle(
+                        topLeadingRadius: 16, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 6, style: .continuous))
+                }
+                if !others.isEmpty {
+                    AttachmentsGalleryView(attachments: others, store: store)
+                        .frame(maxWidth: 360)
+                }
+                if let error = message.error {
+                    FailureLabel(error, size: 12)
+                }
+                if message.status == "failed" || message.status == "cancelled" {
+                    ActionButton(title: "重试回复", face: .line) { store.retryMessage(message, entry: entry) }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("我")
+    }
+
+    /// 拾页的回复靠左、浅底。
+    private func assistantMessage(_ message: Message) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 6) {
+                BrandMark(size: 14)
+                Text(message.skill == .general ? "拾页" : "拾页 · \(message.skill.label)")
+                    .font(Palette.sans(12).weight(.semibold))
+                    .foregroundStyle(Palette.green)
+            }
+            if message.text.isEmpty && (message.attachments?.isEmpty ?? true) {
+                if message.status == "failed" {
+                    Text("这次回复失败。")
+                        .font(Palette.sans(14.5))
+                        .foregroundStyle(Palette.muted)
+                } else if store.api == nil {
+                    HStack(spacing: 10) {
+                        Text("已存本机，连接服务器后自动发送")
+                            .font(Palette.sans(13.5))
+                            .foregroundStyle(Palette.muted)
+                        ActionButton(title: "连接服务器", face: .line) { store.navigate(.settings) }
+                    }
+                } else {
+                    Text("正在思考…")
+                        .font(Palette.sans(14.5))
+                        .foregroundStyle(Palette.muted)
+                }
+            } else if !message.text.isEmpty {
+                FormattedMessageView(text: message.text)
+            }
+            if let atts = message.attachments?.filter({ $0.kind != "audio" }), !atts.isEmpty {
+                AttachmentsGalleryView(attachments: atts, store: store)
+            }
+            if let error = message.error {
+                FailureLabel(error, size: 12)
+            }
+            ForEach(message.citations ?? []) { citation in
+                ActionButton(title: citation.source + " · " + citation.title, icon: "arrow.right", face: .quiet) {
+                    store.open(citation.entryId, tab: .snapshot, anchor: citation.paragraphId)
+                }
+            }
+            if message.status == "failed" || message.status == "cancelled" {
+                ActionButton(title: "重试回复", face: .line) { store.retryMessage(message, entry: entry) }
+            }
+            if !message.text.isEmpty {
+                HStack(spacing: 4) {
+                    MessageGhostButton(icon: "bookmark", title: "精选摘录") {
+                        store.stageExcerpt(text: message.text, citations: [Citation(entryId: entry.id,
+                            paragraphId: "message-\(message.id.uuidString)", title: entry.title, source: "本条对话", quote: message.text)])
+                    }
+                    MessageGhostButton(
+                        icon: copiedMessageId == message.id ? "checkmark" : "doc.on.doc",
+                        title: copiedMessageId == message.id ? "已复制" : "复制",
+                        active: copiedMessageId == message.id
+                    ) {
+                        copy(message.text)
+                        copiedMessageId = message.id
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if copiedMessageId == message.id { copiedMessageId = nil }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(message.status == "failed" ? Palette.warm : Palette.parchment, in: UnevenRoundedRectangle(
+            topLeadingRadius: 6, bottomLeadingRadius: 16, bottomTrailingRadius: 16, topTrailingRadius: 16, style: .continuous))
     }
 
     private var composer: some View {
@@ -1413,54 +1543,110 @@ struct DetailView: View {
         }
     }
 
-    private func play() {
-        if audio?.isPlaying == true { audio?.stop(); playback = false; return }
-        guard let id = entry.audioId else { return }
+    private func play(_ id: UUID) {
+        let stopping = playingAudio == id
+        audio?.stop()
+        playingAudio = nil
+        if stopping { return }
         Task {
             guard await store.downloadAudio(id) else { return }
             do {
-                audio = try AVAudioPlayer(contentsOf: store.audioURL(id))
-                playback = audio?.play() == true
-                while audio?.isPlaying == true { try await Task.sleep(for: .milliseconds(200)) }
-                playback = false
+                let player = try AVAudioPlayer(contentsOf: store.audioURL(id))
+                audio?.stop()
+                audio = player
+                guard player.play() else { return }
+                playingAudio = id
+                while player.isPlaying { try await Task.sleep(for: .milliseconds(200)) }
+                if audio === player { playingAudio = nil }
             } catch { store.notice = "回听失败。\(error.localizedDescription)" }
         }
     }
 }
 
-/// 静态元信息印记（浅底小圆角 R5 / 轻点文本），严格区别于实心松墨主按钮。
-private struct ReadingChip: View {
+/// 分类只是归档信息，样式要和带圆点的判断亮点分得开。
+private struct CategoryChip: View {
     let text: String
-    let strong: Bool
 
     var body: some View {
-        if strong {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(Palette.green)
-                    .frame(width: 5.5, height: 5.5)
-                Text(text)
-                    .font(Palette.sans(11.5).weight(.medium))
-                    .foregroundStyle(Palette.green)
-            }
-            .padding(.leading, 6)
-            .padding(.trailing, 8)
+        Text(text)
+            .font(Palette.sans(11.5))
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, 8)
             .frame(height: 22)
-            .background(Palette.tagFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5, style: .continuous)
-                    .strokeBorder(Palette.tagBorder, lineWidth: 1)
-            )
-        } else {
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(Palette.green.opacity(0.65))
-                    .frame(width: 5.5, height: 5.5)
-                Text(text)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-            }
+            .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
+/// 总评：轻点文本，不带底色。
+private struct ReadingChip: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(Palette.green.opacity(0.65))
+                .frame(width: 5.5, height: 5.5)
+            Text(text)
+                .font(Palette.sans(12))
+                .foregroundStyle(Palette.muted)
         }
+    }
+}
+
+/// 标题下的亮点：负面锈红，优点松绿。
+private struct HighlightTag: View {
+    let mark: Assessment
+
+    var body: some View {
+        let negative = mark.tone < 0
+        HStack(spacing: 5) {
+            Circle().fill(negative ? Palette.rust : Palette.green).frame(width: 5.5, height: 5.5)
+            Text(mark.levelLabel)
+                .font(Palette.sans(11.5).weight(.medium))
+                .foregroundStyle(negative ? Palette.rust : Palette.green)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(negative ? Palette.warm : Palette.tagFill, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .strokeBorder(negative ? Palette.warmBorder : Palette.tagBorder, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(mark.label)：\(mark.levelLabel)")
+    }
+}
+
+/// 标签放不下时换行。
+private struct TagFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, arrange(width: bounds.width, subviews: subviews).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                          proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], size: CGSize) {
+        var frames: [CGRect] = []
+        var origin = CGPoint.zero
+        var rowHeight: CGFloat = 0
+        var used: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if origin.x > 0 && origin.x + size.width > width {
+                origin = CGPoint(x: 0, y: origin.y + rowHeight + spacing)
+                rowHeight = 0
+            }
+            frames.append(CGRect(origin: origin, size: size))
+            origin.x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            used = max(used, origin.x - spacing)
+        }
+        return (frames, CGSize(width: used, height: origin.y + rowHeight))
     }
 }
 
@@ -1470,7 +1656,7 @@ private struct AssessmentCard: View {
     private var color: Color {
         switch mark.tone {
         case 1: Palette.green
-        case -1: Palette.orange
+        case -1: Palette.rust
         default: Palette.ink
         }
     }

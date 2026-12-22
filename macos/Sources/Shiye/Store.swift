@@ -7,6 +7,8 @@ final class Store: ObservableObject {
     @Published var notice: String?
     @Published var storageError: String?
     @Published var syncStatus: String?
+    /// 配对没有成功的原因，只在连接卡片里显示。
+    @Published var pairingError: String?
     @Published var syncing = false
     @Published var asking = false
     @Published var route: Route = .inbox
@@ -17,6 +19,10 @@ final class Store: ObservableObject {
     @Published var excerptDraft: Excerpt?
     @Published var notificationStatus = "站内提醒可用"
     @Published var hotKeyStatus = ""
+    /// 全局快捷键已开启并注册成功。
+    @Published var hotKeyReady = false
+    /// 本机每收下一条加一。
+    @Published private(set) var captureCount = 0
     @Published var capabilities: ServerCapabilities?
     @Published var searchAnswer: StandingAnswer?
     @Published var searchQuery = ""
@@ -33,6 +39,17 @@ final class Store: ObservableObject {
     @Published var settingsExpandQueue = false
     @Published var returnContext: ReturnContext?
     @Published var recentSeekQueries: [String] = []
+    /// 「待办」标签里展开了的已完成、已取消分组。
+    @Published var expandedTodoGroups: Set<TodoGroup> = []
+    /// 用户亲自打开的记录；程序自动选中的不算，据此决定能否标为已读。
+    @Published private(set) var openedByUser: UUID?
+    /// 手动标为未读后仍停在这一页的记录，离开再打开前不自动变回已读。
+    private var heldUnread: UUID?
+    /// 刚归档、还可以撤销的记录。
+    @Published var archivedUndo: UUID?
+    /// 到分钟变化时触发界面重算「今天」、到期等。
+    @Published private(set) var minute = 0
+    var lastReviewAttempt = Date.distantPast
     var authBlocked = false
     var nextAutomaticSync = Date.distantPast
     var retryDelay: TimeInterval = 2
@@ -49,6 +66,7 @@ final class Store: ObservableObject {
     enum Route: String, CaseIterable {
         case inbox = "收件箱", review = "今日回顾", search = "索问", archive = "归档"
         case settings = "同步与设置"
+        case bookmarks = "书签"
         var icon: String {
             switch self {
             case .inbox: "tray"
@@ -56,6 +74,7 @@ final class Store: ObservableObject {
             case .search: "magnifyingglass"
             case .archive: "archivebox"
             case .settings: "arrow.triangle.2.circlepath"
+            case .bookmarks: "bookmark"
             }
         }
     }
@@ -77,7 +96,7 @@ final class Store: ObservableObject {
         }
         var subtitle: String {
             switch self {
-            case .sync: "个人服务器连接、智能体能力与离线队列"
+            case .sync: "个人服务器、设备与本机记录"
             case .general: "外观主题、全局快捷键与每日回顾偏好"
             case .judgment: "修改仅影响之后的提炼"
             case .reminders: "Mac 系统通知与外部知识库精选同步"
@@ -120,12 +139,14 @@ final class Store: ObservableObject {
             } else if fixture {
                 library.entries = Fixtures.entries()
                 try persist(library)
+            } else {
+                library.settings.onboarding = Onboarding()
             }
             if let id = library.settings.deviceId {
                 credentials = try CredentialStorage.read(id: id, directory: isolated ? directory : nil)
             }
         } catch { storageError = "本地存储初始化失败。\(error.localizedDescription)" }
-        selection = visibleEntries.first?.id
+        selection = shownEntries.first?.id
     }
 
     var entries: [Entry] { library.entries.filter { !$0.deleted } }
@@ -133,11 +154,62 @@ final class Store: ObservableObject {
         entries.filter { entry in
             switch route {
             case .archive: return entry.archived
+            case .bookmarks: return entry.bookmarked == true
             default: return !entry.archived && (filter == nil || filter == entry.kind)
             }
         }.sorted { $0.createdAt > $1.createdAt }
     }
-    var current: Entry? { visibleEntries.first { $0.id == selection } ?? visibleEntries.first }
+    func listSections(now: Date = Date()) -> [ListSection] {
+        ListSection.make(visibleEntries, inbox: route != .archive && route != .bookmarks, filter: filter,
+                         expanded: expandedTodoGroups, now: now)
+    }
+    /// 列表里实际显示的行，按显示顺序。
+    var shownEntries: [Entry] { listSections().flatMap(\.entries) }
+    var current: Entry? {
+        let all = visibleEntries
+        // 折叠分组里的记录仍可停留；没有选中项时取显示顺序的第一条。
+        return all.first { $0.id == selection } ?? shownEntries.first ?? all.first
+    }
+
+    func dueTaskCount(now: Date = Date()) -> Int {
+        entries.count { $0.kind == .task && !$0.archived && TodoGroup.of($0, now: now) == .overdue }
+    }
+
+    func tick(_ now: Date = Date()) {
+        let value = Int(now.timeIntervalSince1970 / 60)
+        if value != minute { minute = value }
+    }
+
+    func toggleTodoGroup(_ group: TodoGroup) {
+        expandedTodoGroups.formSymmetricDifference([group])
+    }
+
+    /// 配对过服务器。断开或会话失效后仍为真。
+    var everPaired: Bool { library.settings.serverId != nil }
+    var connected: Bool { credentials != nil }
+
+    var hotKeyLabel: String? { hotKeyReady ? GlobalShortcut.display(library.settings) : nil }
+
+    var starterSteps: StarterSteps? {
+        .resolve(library.settings.onboarding, everPaired: everPaired, hasRecords: !entries.isEmpty)
+    }
+
+    func markWelcomeSeen() {
+        guard entries.isEmpty, library.settings.onboarding?.welcomeSeen == false else { return }
+        updateSettings { $0.onboarding?.welcomeSeen = true }
+    }
+
+    func dismissStarterSteps() { updateSettings { $0.onboarding?.dismissed = true } }
+
+    static let savedLocally = "已存本机。"
+    static let savedPendingSync = "已存本机，等待同步。"
+    var savedNotice: String { everPaired ? Self.savedPendingSync : Self.savedLocally }
+    static func isSavedNotice(_ notice: String?) -> Bool { notice == savedLocally || notice == savedPendingSync }
+
+    var syncState: SyncState {
+        .resolve(failed: library.failedIntents.count, problem: syncStatus != nil, pending: library.intents.count,
+                 syncing: syncing, everPaired: everPaired, connected: connected)
+    }
 
     var pendingEntries: [Entry] {
         let ids = Set(library.intents.map(\.entryId))
@@ -174,9 +246,10 @@ final class Store: ObservableObject {
         reviewEntries.filter { $0.reminder?.status != .scheduled && (library.settings.serverId == nil || $0.version == 0) }
     }
 
+    var reviewDueCount: Int { reviewEntries.count { $0.reminder?.status == .scheduled } }
+
     var reviewCount: Int {
-        let due = reviewEntries.count { $0.reminder?.status == .scheduled }
-        return due + min(3, localReviewCards.count + remoteReview.count + (association == nil ? 0 : 1))
+        return reviewDueCount + min(3, localReviewCards.count + remoteReview.count + (association == nil ? 0 : 1))
     }
 
     var association: (Entry, Entry, Citation)? {
@@ -198,14 +271,18 @@ final class Store: ObservableObject {
         return nil
     }
 
-    func open(_ id: UUID, tab: DetailTab = .reading, anchor: String? = nil, returnTo: ReturnContext? = nil) {
+    /// - Parameter byUser: 收录后程序自动跳过去时传 false，不计入已读。
+    func open(_ id: UUID, tab: DetailTab = .reading, anchor: String? = nil, returnTo: ReturnContext? = nil,
+              byUser: Bool = true) {
         preserveReadingPosition()
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         showSeekOverlay = false
         showSettingsOverlay = false
+        let holding = heldUnread == id && showingDetail && current?.id == id
         composing = false
         route = entry.archived ? .archive : .inbox
         filter = nil
+        if byUser { userOpened(id, holding: holding) } else { leaveDetail() }
         selection = id
         self.tab = tab
         self.anchor = anchor
@@ -222,13 +299,15 @@ final class Store: ObservableObject {
         case .settings:
             openSettingsOverlay()
         case .review:
+            leaveDetail()
             composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
             route = .review
             anchor = nil
             returnContext = nil
-        case .inbox, .archive:
+        case .inbox, .archive, .bookmarks:
+            leaveDetail()
             composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
@@ -268,8 +347,33 @@ final class Store: ObservableObject {
 
     func endComposing() { composing = false }
 
+    private var showingDetail: Bool { !composing && route != .review }
+
+    private func userOpened(_ id: UUID, holding: Bool) {
+        guard !holding else { return }
+        heldUnread = nil
+        openedByUser = id
+    }
+
+    private func leaveDetail() {
+        heldUnread = nil
+        openedByUser = nil
+    }
+
+    /// 上下键切换；到头时停住。
+    @discardableResult
+    func moveSelection(_ step: Int) -> Bool {
+        let rows = shownEntries
+        guard !rows.isEmpty else { return false }
+        let index = rows.firstIndex { $0.id == current?.id }
+        let next = index.map { min(rows.count - 1, max(0, $0 + step)) } ?? (step > 0 ? 0 : rows.count - 1)
+        if index != next { select(rows[next].id) }
+        return true
+    }
+
     func select(_ id: UUID) {
         preserveReadingPosition()
+        userOpened(id, holding: heldUnread == id && showingDetail && current?.id == id)
         composing = false
         if route == .review { route = .inbox }
         returnContext = nil
@@ -339,8 +443,25 @@ final class Store: ObservableObject {
         }
     }
 
+    /// - Parameter fromPanel: 在浮窗里收下的。
     @discardableResult
-    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
+    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool,
+                 keepBlankBody: Bool = false, fromPanel: Bool = false) -> Bool {
+        let first = entries.isEmpty
+        let count = library.entries.count
+        guard record(text, kind: kind, audioId: audioId, attachments: attachments, thoughtful: thoughtful,
+                     keepBlankBody: keepBlankBody) else { return false }
+        guard library.entries.count > count else { return true }
+        captureCount += 1
+        if var progress = library.settings.onboarding {
+            if first { progress.firstCaptured = true }
+            if fromPanel { progress.panelCaptured = true }
+            if progress != library.settings.onboarding { updateSettings { $0.onboarding = progress } }
+        }
+        return true
+    }
+
+    private func record(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment], thoughtful: Bool, keepBlankBody: Bool) -> Bool {
         let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submitted = blankBody ? "" : text
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil || !attachments.isEmpty else { return false }
@@ -359,7 +480,7 @@ final class Store: ObservableObject {
                 db.entries.append(record)
                 db.failedIntents.append(Intent(action: .upsert, entryId: record.id, entry: record, error: error))
             }) else { return false }
-            open(record.id)
+            open(record.id, byUser: false)
             notice = error
             return true
         }
@@ -372,7 +493,7 @@ final class Store: ObservableObject {
                 if !put(record) { return false }
             }
             notice = existing.originalText == submitted ? "已打开之前收录的链接。" : "已打开之前收录的链接，本次输入已另存为笔记。"
-            open(existing.id)
+            open(existing.id, byUser: false)
             return true
         }
         if blankBody {
@@ -391,13 +512,13 @@ final class Store: ObservableObject {
                 db.intents.append(Intent(action: .upsert, entryId: record.id, entry: record, previous: nil))
                 db.intents.append(Intent(action: .upsert, entryId: record.id, entry: patched, previous: prior, wire: patch))
             }) else { return false }
-            notice = "已存本机，等待同步。"
-            open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
+            notice = savedNotice
+            open(record.id, tab: record.captureMode == "think" ? .discussion : .reading, byUser: false)
             return true
         }
         guard put(record) else { return false }
-        notice = "已存本机，等待同步。"
-        open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
+        notice = savedNotice
+        open(record.id, tab: record.captureMode == "think" ? .discussion : .reading, byUser: false)
         return true
     }
 
@@ -419,10 +540,28 @@ final class Store: ObservableObject {
     func toggleBookmark(_ entry: Entry) {
         var edited = latest(entry)
         edited.bookmarked = !(edited.bookmarked ?? false)
+        if put(edited) { selectIfMissing() }
+    }
+
+    /// 打开着且提炼结果可见时才能自动标为已读。
+    func awaitsRead(_ id: UUID) -> Bool {
+        openedByUser == id && current?.id == id && showingDetail && !showSeekOverlay && !showSettingsOverlay
+            && tab == .reading && current?.isUnread == true
+    }
+
+    func setRead(_ entry: Entry, _ read: Bool) {
+        var edited = latest(entry)
+        guard edited.canToggleRead, edited.read != read else { return }
+        edited.read = read
+        if !read {
+            heldUnread = edited.id
+            if openedByUser == edited.id { openedByUser = nil }
+        }
         _ = put(edited)
     }
 
-    func correctKind(_ entry: Entry, _ kind: Kind) {
+    /// - Parameter reveal: 从列表里改时不跳走。
+    func correctKind(_ entry: Entry, _ kind: Kind, reveal: Bool = true) {
         var edited = latest(entry)
         edited.kind = kind
         edited.autoKind = false
@@ -433,7 +572,7 @@ final class Store: ObservableObject {
         if kind != .task { edited.reminder = nil }
         edited.processingPending = kind == .article && edited.reading == nil
         if put(edited, analyze: edited.processingPending) {
-            open(edited.id)
+            if reveal { open(edited.id) } else { selectIfMissing() }
             Task { await refreshNotifications() }
         }
     }
@@ -532,6 +671,25 @@ final class Store: ObservableObject {
         if put(edited) { Task { await refreshNotifications() } }
     }
 
+    /// 重新打开已完成或已取消的待办。旧提醒不会恢复。
+    func reopen(_ entry: Entry) {
+        let previous = latest(entry)
+        guard previous.kind == .task, Self.isClosed(previous),
+              let wire = try? API.wire("POST", "/items/\(previous.id.wire)/task-status", ["status": "open"]) else { return }
+        var edited = previous
+        var reminder = edited.reminder ?? Reminder()
+        reminder.status = .undated
+        reminder.date = nil
+        reminder.history.append("\(displayDate(Date())) · 重新打开")
+        edited.reminder = reminder
+        edited.taskStatus = "open"
+        if transaction({ db in
+            guard let row = db.entries.firstIndex(where: { $0.id == edited.id }) else { return }
+            db.entries[row] = edited
+            db.intents.append(Intent(action: .upsert, entryId: edited.id, entry: edited, previous: previous, wire: wire))
+        }) { Task { await refreshNotifications() } }
+    }
+
     /// 只有待办能标为完成。首次同步前服务端可能识别成别的类型，先在创建之后明确提交类型。
     private func confirmAsTask(_ entry: inout Entry) {
         guard entry.version == 0, entry.autoKind == true,
@@ -555,10 +713,24 @@ final class Store: ObservableObject {
     func archive(_ entry: Entry) {
         var edited = latest(entry)
         edited.archived.toggle()
-        if put(edited) { selectIfMissing() }
+        if put(edited) {
+            archivedUndo = edited.archived ? edited.id : nil
+            selectIfMissing()
+        }
+    }
+
+    func undoArchive() {
+        guard let id = archivedUndo, var edited = entries.first(where: { $0.id == id }), edited.archived else { return }
+        edited.archived = false
+        archivedUndo = nil
+        if put(edited), route == .inbox {
+            selection = id
+            selectIfMissing()
+        }
     }
 
     func delete(_ entry: Entry) {
+        if archivedUndo == entry.id { archivedUndo = nil }
         if library.failedIntents.contains(where: { $0.entryId == entry.id && $0.action == .upsert && $0.previous == nil }),
            !library.remoteEntries.contains(where: { $0.id == entry.id }) {
             if transaction({ Self.tombstone(entry.id, in: &$0) }) {
@@ -576,7 +748,7 @@ final class Store: ObservableObject {
     }
 
     func selectIfMissing() {
-        if current?.id != selection { selection = current?.id; tab = .reading; anchor = nil }
+        if current?.id != selection { leaveDetail(); selection = current?.id; tab = .reading; anchor = nil }
     }
 
     @discardableResult
@@ -594,6 +766,20 @@ final class Store: ObservableObject {
         }
     }
 
+    static func shouldReloadReview(_ review: DailyReview?, lastAttempt: Date, minimumGap: TimeInterval,
+                                   now: Date, calendar: Calendar) -> Bool {
+        let fresh = review.map { $0.timezone == calendar.timeZone.identifier && calendar.isDate($0.date, inSameDayAs: now) } ?? false
+        return !fresh && now.timeIntervalSince(lastAttempt) >= minimumGap
+    }
+
+    /// 应用一直开着时跨天补取回顾。失败不提示，隔一段时间再试。
+    func reloadReviewIfStale(minimumGap: TimeInterval) async {
+        guard library.settings.showReview, api != nil,
+              Self.shouldReloadReview(library.dailyReview, lastAttempt: lastReviewAttempt, minimumGap: minimumGap,
+                                      now: Date(), calendar: .current) else { return }
+        await loadReview(quiet: true)
+    }
+
     func updateSettings(_ change: (inout Settings) -> Void) {
         transaction { change(&$0.settings) }
     }
@@ -604,6 +790,21 @@ final class Store: ObservableObject {
 
     func isProcessing(_ id: UUID) -> Bool {
         library.intents.contains { $0.entryId == id && ($0.action == .reply || $0.action == .analyze) }
+    }
+}
+
+/// 窗口顶部的同步状态。
+enum SyncState: Equatable {
+    case synced, syncing, pending(count: Int), attention(count: Int), localOnly
+
+    /// 从未配对时，存在本机就是正常状态，待传内容不算待办；真正的失败始终要提示。
+    static func resolve(failed: Int, problem: Bool, pending: Int, syncing: Bool, everPaired: Bool, connected: Bool) -> SyncState {
+        if failed > 0 { return .attention(count: failed) }
+        if problem { return .attention(count: 1) }
+        guard everPaired else { return .localOnly }
+        if pending > 0 { return .pending(count: pending) }
+        if syncing { return .syncing }
+        return connected ? .synced : .localOnly
     }
 }
 

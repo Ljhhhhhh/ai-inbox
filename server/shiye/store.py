@@ -88,7 +88,7 @@ def items_json(conn, ids: list) -> dict[str, dict]:
         out[str(r["id"])] = plain({
             **{k: r[k] for k in (
                 "id", "version", "type", "type_source", "title", "raw_text", "body_text", "note", "capture_notes",
-                "capture_mode", "archived", "archived_at", "bookmarked", "read_paragraph_id", "processing", "extraction",
+                "capture_mode", "archived", "archived_at", "bookmarked", "read", "read_paragraph_id", "processing", "extraction",
                 "analysis", "transcription", "captured_at", "timezone", "created_by_device_id", "created_at",
                 "updated_at", "deleted_at", "purge_at")},
             "source": {"kind": r["source_kind"], **{k: r[k] for k in (
@@ -220,11 +220,15 @@ def reindex(conn, item_id) -> None:
         snap = conn.execute("SELECT paragraphs FROM snapshots WHERE id = %s", (sid,)).fetchone()
         for p in snap["paragraphs"] if snap else []:
             add("snapshot", p["text"], sid, p["id"], p["section_index"])
+    msg_texts: dict = {}
     for m in conn.execute("SELECT id, text FROM messages WHERE item_id = %s AND status = 'succeeded' AND text <> ''",
                           (item_id,)):
+        msg_texts[m["id"]] = (m["text"] or "").strip()
         add("message", m["text"], message_id=m["id"])
-    for a in conn.execute("SELECT filename, extracted_text, message_id FROM attachments WHERE item_id = %s ORDER BY created_at, id",
+    for a in conn.execute("SELECT kind, filename, extracted_text, message_id FROM attachments WHERE item_id = %s ORDER BY created_at, id",
                           (item_id,)):
+        if a["kind"] == "audio" and a["message_id"] is not None and (a["extracted_text"] or "").strip() == msg_texts.get(a["message_id"], ""):
+            continue
         parts = [p for p in (a["filename"], a["extracted_text"]) if (p or "").strip()]
         if parts:
             add("attachment", "\n".join(parts), message_id=a["message_id"])

@@ -28,11 +28,48 @@ class ListLogicTest {
             "type" to "task", "reminder_state" to state, "timezone" to zone.id, "remind_at" to remind, "proposed_at" to proposed)
         assertEquals("明天 14:00", dueOf(task("scheduled", at(12, 23, 14).toString()), now).text)
         val late = dueOf(task("scheduled", at(12, 22, 9).toString()), now)
-        assertEquals("已到期 · 今天 09:00", late.text)
+        assertEquals("已过 5 小时 · 今天 09:00", late.text)
+        assertEquals("已过 2 天 · 20 日 10:00", dueOf(task("scheduled", at(12, 20, 10).toString()), now).text)
+        val yesterday = LocalDate.of(2026, 12, 21).atTime(20, 57).atZone(zone).toInstant()
+        assertEquals("已过 1 天 · 昨天 20:57", dueOf(task("scheduled", yesterday.toString()), now).text)
+        assertEquals("明天 10:00", dueOf(task("scheduled", at(12, 23, 10).toString()), now).text)
         assertTrue(late.warn)
-        assertEquals("建议 25 日 09:00 · 待确认", dueOf(task("proposed", proposed = at(12, 25, 9).toString()), now).text)
+        assertEquals("按 25 日 09:00 提醒？", dueOf(task("proposed", proposed = at(12, 25, 9).toString()), now).text)
         assertFalse(dueOf(task("completed"), now).warn)
         assertEquals("无日期", dueOf(task("unscheduled"), now).text)
+    }
+
+    @Test
+    fun yesterdayAndTomorrowFollowReminderTimezoneAcrossYearBoundary() {
+        val start = LocalDate.of(2027, 1, 1).atTime(0, 30).atZone(zone).toInstant()
+        val yesterday = LocalDate.of(2026, 12, 31).atTime(23, 55).atZone(zone).toInstant()
+        val tomorrow = LocalDate.of(2027, 1, 2).atTime(10, 0).atZone(zone).toInstant()
+        assertEquals("昨天 23:55", TodoTime.short(yesterday, start, zone))
+        assertEquals("已过 1 天", TodoTime.relative(yesterday, start, zone))
+        assertEquals("明天 10:00", TodoTime.short(tomorrow, start, zone))
+    }
+
+    @Test
+    fun attentionShowsThreeAndExcludesAllActionableTasksFromDatedRows() {
+        fun task(id: String, state: String, time: String = "", archived: Boolean = false) = json(
+            "id" to id, "type" to "task", "reminder_state" to state, "archived" to archived,
+            "timezone" to zone.id, "remind_at" to time, "proposed_at" to time)
+        val records = listOf(
+            task("proposed-later", "proposed", at(12, 25, 15).toString()),
+            task("next", "scheduled", at(12, 26, 10).toString()),
+            task("overdue-recent", "scheduled", at(12, 21, 10).toString()),
+            task("done", "completed"),
+            task("proposed-soon", "proposed", at(12, 24, 15).toString()),
+            task("overdue-first", "scheduled", at(12, 20, 10).toString()),
+            task("archived", "scheduled", at(12, 18, 10).toString(), archived = true)
+        )
+        val split = inboxAttention(records, now)
+        assertEquals(listOf("overdue-first", "overdue-recent", "proposed-soon"), split.rows.map { it.str("id") })
+        assertEquals(1, split.overflow)
+        assertEquals(listOf("next", "done", "archived"), split.dated.map { it.str("id") })
+        val completing = inboxAttention(records, now, "overdue-first")
+        assertEquals(0, completing.overflow)
+        assertTrue(completing.dated.any { it.str("id") == "overdue-first" })
     }
 
     @Test

@@ -19,6 +19,9 @@ fun JSONObject.objects(key: String): List<JSONObject> = optJSONArray(key).object
 fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else
     (0 until length()).mapNotNull(::optJSONObject)
 fun JSONObject.copy(): JSONObject = JSONObject(toString())
+// 旧版离线队列只有 created_at；这个时间就是当时的收录时间。
+internal fun JSONObject.captureTime(): String = str("captured_at").ifBlank { str("created_at") }
+
 fun JSONObject.active(): Boolean = str("type") == "task" && str("reminder_state") == "scheduled" && str("deleted_at").isEmpty()
 fun JSONObject.searchBody(): String = buildList {
     for (field in listOf("title", "body_text", "original_text", "source_url", "summary", "snapshot", "note")) {
@@ -43,6 +46,9 @@ object Capture {
     private val time = Regex("""(今天|明天|后天)?\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|点(?:(\d{1,2})分?)?)""")
 
     fun link(text: String): String = links.find(text)?.value?.trimEnd('。', '，', '！', '？', '.', ',', ')', '）').orEmpty()
+
+    /** 用户没有选类型时：带链接的是阅读，其余都是想法。 */
+    fun defaultKind(text: String): Kind = if (link(text).isNotEmpty()) Kind.article else Kind.idea
 
     fun source(url: String): String {
         val host = runCatching { URI(url).host.orEmpty().lowercase() }.getOrDefault("")
@@ -129,6 +135,8 @@ object Capture {
             task.containsMatchIn(text) -> Kind.task
             else -> Kind.idea
         }
+        // 阅读保存后会自动提炼，不再单独思考。
+        val thinks = think && kind != Kind.article
         val zone = ZoneId.systemDefault()
         val stamp = now()
         val candidate = if (kind == Kind.task) suggested(text, ZonedDateTime.now(zone)) else null
@@ -161,9 +169,9 @@ object Capture {
             "audio_id" to audioId, "attachments" to attArray, "transcript" to "",
             "timezone" to zone.id, "type_source" to if (chosen != null) "user" else "auto",
             "title_source" to if (suppliedTitle.isNotBlank()) "user" else "auto",
-            "created_at" to stamp, "updated_at" to stamp,
-            "processing_mode" to if (think) "think" else "save",
-            "processing_state" to if (kind == Kind.article || think) "queued" else "idle",
+            "captured_at" to stamp, "created_at" to stamp, "updated_at" to stamp,
+            "processing_mode" to if (thinks) "think" else "save",
+            "processing_state" to if (kind == Kind.article || thinks) "queued" else "idle",
             "reminder_state" to if (candidate != null) "proposed" else "unscheduled",
             "proposed_at" to candidate?.toInstant()?.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)?.toString(), "version" to 0
         )

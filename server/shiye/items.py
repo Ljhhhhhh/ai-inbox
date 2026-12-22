@@ -161,7 +161,7 @@ def _merge_duplicate(conn, target_id, body: m.ItemIn, text: str, url: str, devic
 
 
 # ---------- 修改与冲突 ----------
-LAST_WRITE_WINS = {"bookmarked", "read_paragraph_id"}
+LAST_WRITE_WINS = {"bookmarked", "read", "read_paragraph_id"}
 NULLABLE = {"read_paragraph_id"}
 
 
@@ -439,7 +439,7 @@ def append_chunk(conn, attachment_id, offset: int, data: bytes) -> dict:
     if state == "ready":
         if a["kind"] == "audio" and a["message_id"] is None and get_settings().stt_provider != "none":
             start_stage(conn, a["item_id"], "transcribe")
-        if a["kind"] in ("image", "file"):
+        if a["kind"] in ("image", "file") or (a["kind"] == "audio" and a["message_id"] is not None):
             enqueue(conn, "extract_attachment", item_id=a["item_id"], entity_id=a["id"])
         if a["message_id"] is not None:
             touch(conn, "message", a["message_id"])

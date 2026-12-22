@@ -34,6 +34,7 @@
           "archived": false,
           "archived_at": null,
           "bookmarked": false,
+          "read": false,
           "read_paragraph_id": null,
           "processing": {
             "error": null,
@@ -235,6 +236,7 @@
           "archived": false,
           "archived_at": null,
           "bookmarked": false,
+          "read": false,
           "read_paragraph_id": null,
           "processing": {
             "stage": null,

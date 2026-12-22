@@ -54,7 +54,8 @@ data class DraftAttachment(
     val filename: String,
     val mimeType: String,
     val byteSize: Long,
-    val sha256: String
+    val sha256: String,
+    val durationMs: Long? = null
 ) {
     fun encode(): JSONObject = json(
         "id" to id,
@@ -64,7 +65,9 @@ data class DraftAttachment(
         "byte_size" to byteSize,
         "sha256" to sha256,
         "state" to "pending"
-    )
+    ).apply {
+        durationMs?.takeIf { it > 0L }?.let { put("duration_ms", it) }
+    }
 
     fun toWireJson(): JSONObject = json(
         "id" to id,
@@ -73,7 +76,9 @@ data class DraftAttachment(
         "mime_type" to mimeType,
         "byte_size" to byteSize,
         "sha256" to sha256
-    )
+    ).apply {
+        durationMs?.takeIf { it > 0L }?.let { put("duration_ms", it) }
+    }
 
     companion object {
         fun decode(obj: JSONObject): DraftAttachment? {
@@ -86,7 +91,8 @@ data class DraftAttachment(
                 filename = obj.str("filename").ifBlank { "file" },
                 mimeType = obj.str("mime_type").ifBlank { "application/octet-stream" },
                 byteSize = obj.optLong("byte_size"),
-                sha256 = obj.str("sha256")
+                sha256 = obj.str("sha256"),
+                durationMs = obj.optLong("duration_ms").takeIf { it > 0L }
             )
         }
 

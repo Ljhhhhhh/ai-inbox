@@ -150,7 +150,7 @@ struct JudgmentSettingsSection: View {
                                 HStack(spacing: 8) {
                                     Image(systemName: "exclamationmark.triangle.fill")
                                         .font(.system(size: 12))
-                                        .foregroundStyle(Palette.orange)
+                                        .foregroundStyle(Palette.rust)
                                     Text(message)
                                         .font(Palette.sans(12))
                                         .foregroundStyle(Palette.rust)
@@ -384,7 +384,7 @@ struct JudgmentSettingsSection: View {
                     Text("\(descCount) / 300")
                         .font(Palette.sans(11))
                         .monospacedDigit()
-                        .foregroundStyle(descCount > 280 ? Palette.orange : Palette.muted)
+                        .foregroundStyle(descCount > 280 ? Palette.badgeOrange : Palette.muted)
                 }
 
                 TextEditor(text: binding.description)
@@ -404,7 +404,7 @@ struct JudgmentSettingsSection: View {
                         if binding.wrappedValue.higherIsBetter {
                             return level == 0 ? Palette.muted : Palette.green
                         } else {
-                            return level == 0 ? Palette.green : level == 1 ? Palette.muted : Palette.orange
+                            return level == 0 ? Palette.green : level == 1 ? Palette.muted : Palette.rust
                         }
                     }()
                     VStack(alignment: .leading, spacing: 4) {
@@ -457,7 +457,7 @@ struct JudgmentSettingsSection: View {
         .background(higherIsBetter ? Palette.selected : Palette.warm, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(higherIsBetter ? Palette.green.opacity(0.22) : Palette.orange.opacity(0.26), lineWidth: 1)
+                .strokeBorder(higherIsBetter ? Palette.green.opacity(0.22) : Palette.warmBorder, lineWidth: 1)
         )
     }
 
@@ -508,7 +508,7 @@ struct JudgmentSettingsSection: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(active ? (warm ? Palette.orange.opacity(0.32) : Palette.green.opacity(0.28)) : .clear, lineWidth: 1)
+                    .strokeBorder(active ? (warm ? Palette.warmBorder : Palette.green.opacity(0.28)) : .clear, lineWidth: 1)
             )
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
@@ -602,7 +602,7 @@ struct JudgmentSettingsSection: View {
                 HStack(spacing: 6) {
                     if !isFallback {
                         Circle()
-                            .fill(isEditing ? Palette.orange : Palette.green.opacity(0.55))
+                            .fill(isEditing ? Palette.green : Palette.green.opacity(0.45))
                             .frame(width: 6, height: 6)
                     }
                     Text(row.name.isEmpty ? "未命名分类" : row.name)
@@ -690,7 +690,7 @@ struct JudgmentSettingsSection: View {
                 if draft?.supportsNotes == true {
                     Text("说明 \(noteCount) / 100 字")
                         .font(Palette.sans(11))
-                        .foregroundStyle(noteCount > 100 ? Palette.orange : Palette.muted)
+                        .foregroundStyle(noteCount > 100 ? Palette.rust : Palette.muted)
                 }
             }
 
@@ -808,13 +808,16 @@ struct JudgmentSettingsSection: View {
         let problem = draft?.problem
         return HStack(spacing: 0) {
             HStack(spacing: 10) {
-                Circle().fill(Palette.orange).frame(width: 7, height: 7)
                 if let problem {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.rust)
                     Text(problem)
                         .font(Palette.sans(12.5).weight(.semibold))
                         .foregroundStyle(Palette.rust)
                         .lineLimit(1)
                 } else {
+                    Circle().fill(Palette.orange).frame(width: 7, height: 7)
                     Text("有未保存的修改")
                         .font(Palette.sans(12.5).weight(.semibold))
                         .foregroundStyle(Palette.ink)
@@ -909,9 +912,7 @@ struct JudgmentSettingsSection: View {
                     .font(Palette.sans(13))
                     .foregroundStyle(Palette.muted)
             } else {
-                Text(message ?? "暂时读不到服务器设置。")
-                    .font(Palette.sans(13))
-                    .foregroundStyle(Palette.rust)
+                FailureLabel(message ?? "暂时读不到服务器设置。", size: 13)
                 ActionButton(title: "重新读取", face: .line) {
                     Task { await load() }
                 }

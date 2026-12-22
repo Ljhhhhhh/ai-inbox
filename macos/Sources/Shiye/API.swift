@@ -235,6 +235,7 @@ enum WireMapping {
         entry.siteName = source.string("site_name")
         entry.archived = json.flag("archived")
         entry.bookmarked = json.flag("bookmarked")
+        entry.read = json["read"] as? Bool
         entry.deleted = json.string("deleted_at") != nil
         entry.createdAt = json.date("captured_at") ?? entry.createdAt
         entry.timezone = json.string("timezone") ?? entry.timezone

@@ -16,20 +16,27 @@ import org.json.JSONObject
 
 internal data class QuickDraft(
     val text: String = "",
-    val kind: Kind = Kind.idea,
+    /** 用户亲自选的类型；没选过是 null，由内容决定。 */
+    val chosen: Kind? = null,
     val think: Boolean = false,
     val attachments: List<DraftAttachment> = emptyList()
 ) {
     val canSubmit get() = text.isNotBlank() || attachments.isNotEmpty()
+    /** 现在发送会存成的类型。 */
+    val kind: Kind get() = chosen ?: Capture.defaultKind(text)
 
-    fun record(): JSONObject {
+    /** 点掉类型标识：自动归为阅读的改回想法，其余恢复默认。 */
+    fun clearKind(): QuickDraft = copy(chosen = if (chosen != Kind.idea && Capture.defaultKind(text) != Kind.idea) Kind.idea else null)
+
+    fun record(canThink: Boolean = true): JSONObject {
         require(canSubmit)
-        return Capture.record(text, "", "", think, kind, attachments)
+        return Capture.record(text, "", "", think && canThink, kind, attachments)
     }
 
     fun encode() = json(
         "text" to text,
-        "kind" to kind.name,
+        "kind" to (chosen ?: Kind.idea).name,
+        "chosen" to (chosen != null),
         "think" to think,
         "attachments" to JSONArray().apply { attachments.forEach { put(it.encode()) } }
     ).toString()
@@ -38,9 +45,12 @@ internal data class QuickDraft(
         fun decode(saved: String): QuickDraft {
             if (saved.isBlank()) return QuickDraft()
             val data = JSONObject(saved)
+            val kind = Kind.entries.find { it.name == data.str("kind") }
+            // 旧草稿没有 chosen：默认值就是「想法」，其余只可能是用户选的。
+            val chosen = if (data.has("chosen")) data.optBoolean("chosen") else kind != Kind.idea
             return QuickDraft(
                 data.str("text"),
-                Kind.entries.find { it.name == data.str("kind") } ?: Kind.idea,
+                kind.takeIf { chosen },
                 data.optBoolean("think"),
                 DraftAttachment.decodeList(data.optJSONArray("attachments"))
             )
@@ -53,6 +63,7 @@ internal data class QuickReceipt(val id: String, val duplicate: Boolean, val nee
 // Scoped to the activity, so changing sections or rotating cannot cancel an in-flight creation.
 internal class QuickCapture(application: Application) : AndroidViewModel(application) {
     private val store = Store.of(application)
+    private val network = Network(application)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val writes = Dispatchers.IO.limitedParallelism(1)
     private var pendingEdit: Job? = null
@@ -64,6 +75,19 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         private set
     var receipt by mutableStateOf<QuickReceipt?>(null)
         private set
+
+    /** 页面上的入口请求打开输入框，输入框拿到焦点后清掉。 */
+    var focusRequested by mutableStateOf(false)
+        private set
+
+    fun focusHandled() { focusRequested = false }
+
+    /** 选好类型并打开输入。已有草稿时只换类型，不改内容。 */
+    fun begin(kind: Kind, link: String = "") {
+        val empty = !draft.canSubmit
+        edit(draft.copy(chosen = kind, text = if (empty && link.isNotEmpty()) link else draft.text))
+        focusRequested = true
+    }
 
     fun edit(next: QuickDraft) {
         if (busy || next == draft) return
@@ -88,7 +112,7 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         error = ""
         viewModelScope.launch {
             try {
-                val (id, duplicate) = withContext(writes) { store.submitQuickDraft(input) }
+                val (id, duplicate) = withContext(writes) { store.submitQuickDraft(input, network.everPaired) }
                 draft = QuickDraft()
                 receipt = QuickReceipt(id, duplicate, containsNullCharacter(input.text))
             } catch (ex: CancellationException) {
@@ -110,10 +134,10 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         error = ""
         viewModelScope.launch {
             try {
-                val record = Capture.record("", "", audioId, input.think, input.kind)
+                val record = Capture.record("", "", audioId, input.think && network.everPaired, input.chosen ?: Kind.idea)
                     .put("voice_duration", duration)
                 val (id, duplicate) = withContext(writes) { store.capture(record) }
-                val nextDraft = input.copy(kind = Kind.idea, think = false)
+                val nextDraft = input.copy(chosen = null, think = false)
                 draft = nextDraft
                 withContext(writes) { store.saveQuickDraft(nextDraft) }
                 receipt = QuickReceipt(id, duplicate, false)

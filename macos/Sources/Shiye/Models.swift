@@ -173,6 +173,8 @@ struct Entry: Codable, Identifiable, Equatable {
     var captureMode: String?
     var supplementalText: String?
     var bookmarked: Bool?
+    /// 只有服务端返回过这个字段才有值；没有时当作已读，也绝不发送。
+    var read: Bool?
     var messages: [Message] = []
     var skill: Skill = .general
     var reminder: Reminder?
@@ -289,13 +291,18 @@ struct Entry: Codable, Identifiable, Equatable {
         return originalText.isEmpty ? "已保留录音" : nil
     }
 
-    var statusLabel: String {
+    var statusLabel: String { statusLabel(connected: true) }
+
+    /// 未连接服务器时，等待服务器处理的状态改说连接后能做什么。
+    func statusLabel(connected: Bool) -> String {
         switch kind {
         case .article:
             if let reading { return reading.judgment }
             if processingError != nil { return "提取失败" }
-            if processingPending { return "待提炼" }
-            return paragraphs.isEmpty ? "待提取" : "原文已缓存"
+            if processingPending || paragraphs.isEmpty {
+                return !connected ? "连接后可提炼" : processingPending ? "待提炼" : "待提取"
+            }
+            return "原文已缓存"
         case .task:
             switch reminder?.status {
             case .proposed: return "待确认"
@@ -305,7 +312,7 @@ struct Entry: Codable, Identifiable, Equatable {
             }
         default:
             if !messages.isEmpty { return "讨论中" }
-            return processingPending ? "待思考" : "仅保存"
+            return !processingPending ? "仅保存" : connected ? "待思考" : "连接后可思考"
         }
     }
 
@@ -342,11 +349,28 @@ struct Entry: Codable, Identifiable, Equatable {
         return entry
     }
 
-    static func firstWebURL(in text: String) -> URL? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
-        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
-            .compactMap(\.url)
-            .first { ["http", "https"].contains($0.scheme?.lowercased() ?? "") && $0.host != nil && $0.user == nil && $0.password == nil }
+    /// 没有亲自选类型时的归属：写明 http(s) 的链接归「阅读」，其余都是「想法」。
+    static func defaultKind(for text: String) -> Kind { explicitWebURL(in: text) == nil ? .idea : .article }
+
+    static func firstWebURL(in text: String) -> URL? { explicitWebURL(in: text) ?? webURLs(in: text).first?.url }
+
+    /// 只认写明 http:// 或 https:// 的链接；「example.com」这类裸域名不算。
+    static func explicitWebURL(in text: String) -> URL? {
+        guard text.range(of: "http", options: .caseInsensitive) != nil else { return nil }
+        return webURLs(in: text).first {
+            let typed = $0.typed.lowercased()
+            return typed.hasPrefix("http://") || typed.hasPrefix("https://")
+        }?.url
+    }
+
+    private static func webURLs(in text: String) -> [(url: URL, typed: Substring)] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let url = match.url, let range = Range(match.range, in: text),
+                  ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  url.host != nil, url.user == nil, url.password == nil else { return nil }
+            return (url, text[range])
+        }
     }
 
     static func proposedDate(in text: String, now: Date, calendar: Calendar) -> Date? {
@@ -473,6 +497,8 @@ struct Settings: Codable, Equatable {
     var isPrimary: Bool?
     var lastReportedPermission: String?
     var lastSync: Date?
+    /// 是否已为补齐 `read` 从头拉取过一次。
+    var readBackfilled: Bool?
     var hotKeyCode: UInt32 = 49
     var hotKeyModifiers: UInt32 = 2048
     var hotKeyEnabled = true
@@ -481,6 +507,7 @@ struct Settings: Codable, Equatable {
     var reviewOpenedAt: Date?
     var skippedAssociationUntil: Date?
     var themeMode: ThemeMode?
+    var onboarding: Onboarding?
 
     var resolvedThemeMode: ThemeMode { themeMode ?? .system }
 }
@@ -521,17 +548,31 @@ enum LocalSearch {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let terms = tokens(query)
         guard !query.isEmpty else { return [] }
+        func score(_ text: String) -> Int {
+            let haystack = text.lowercased()
+            return haystack.contains(query) ? 100 : terms.filter { haystack.contains($0) }.count
+        }
         return entries.filter { !$0.deleted }.compactMap { entry -> (Int, Citation)? in
-            var candidates = entry.paragraphs.map { ($0.id as String?, $0.text) }
-            if !entry.originalText.isEmpty { candidates.append((nil, entry.originalText)) }
-            candidates += entry.messages.map { ("message-\($0.id.uuidString)" as String?, $0.text) }
-            return candidates.compactMap { anchor, quote -> (Int, Citation)? in
-                let haystack = [entry.title, quote].joined(separator: " ").lowercased()
-                let score = haystack.contains(query) ? 100 : terms.filter { haystack.contains($0) }.count
-                guard score > 0 else { return nil }
-                return (score, Citation(entryId: entry.id, paragraphId: anchor, title: entry.title,
-                                        source: entry.source.label, quote: String(quote.prefix(520))))
-            }.max { $0.0 < $1.0 }
+            let title = entry.displayTitle
+            // 备注和提炼结果没有段落锚点，点开后落在提炼页。
+            var candidates: [(String?, String)] = [(nil, entry.originalText)]
+            candidates += (entry.captureNotes ?? []).map { (nil, $0) }
+            if let reading = entry.reading {
+                candidates += ([reading.summary] + (reading.keyPoints ?? []) + [reading.category].compactMap { $0 }).map { (nil, $0) }
+            }
+            candidates += entry.paragraphs.map { ($0.id, $0.text) }
+            if let body = entry.bodyText { candidates.append((nil, body)) }
+            candidates += entry.messages.map { ("message-\($0.id.uuidString)", $0.text) }
+            let matched = candidates.filter { score($0.1) > 0 }
+                .map { (total: score(title + " " + $0.1), own: score($0.1), anchor: $0.0, quote: $0.1) }
+                .max { ($0.total, $0.own) < ($1.total, $1.own) }
+            let titleScore = score(title)
+            let best = max(titleScore, matched?.total ?? 0)
+            guard best > 0 else { return nil }
+            let quote = matched?.quote ?? entry.reading?.summary ?? entry.paragraphs.first?.text ?? entry.originalText
+            return (best * 2 + (titleScore > 0 ? 1 : 0),
+                    Citation(entryId: entry.id, paragraphId: matched?.anchor, title: title,
+                             source: entry.source.label, quote: String(quote.prefix(520))))
         }.sorted { $0.0 > $1.0 }.prefix(5).map(\.1)
     }
 }

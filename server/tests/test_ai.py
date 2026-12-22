@@ -248,6 +248,53 @@ def test_transcript_fills_only_when_untouched(phone, capture, drain, monkeypatch
     assert b["body_text"] == "本机转写" and b["transcription"]["text"].startswith("明天")
 
 
+def test_conversation_voice_message_transcribes_and_replies(phone, capture, drain, monkeypatch):
+    import hashlib
+
+    from shiye import transcribe
+    from shiye.config import get_settings
+    from shiye.jobs import JobError
+
+    monkeypatch.setattr(get_settings(), "stt_provider", "openai_compatible")
+    monkeypatch.setattr(get_settings(), "stt_base_url", "https://openrouter.ai/api/v1")
+    monkeypatch.setattr(get_settings(), "stt_model", "qwen/qwen-audio-3.1-asr-flash-filetrans")
+
+    item_id = capture("夜班交接单需要写明负责人")["id"]
+    raw = b"fake-audio-bytes"
+    aid = U()
+    mid = U()
+    rid = U()
+
+    # 第一次转写失败时，排队中的回复直接标记失败，不向大模型发空提示
+    def fail_once(p, c=None, **k):
+        raise JobError("transcription_failed", "转写暂时失败", retryable=False)
+
+    monkeypatch.setattr(transcribe, "transcribe", fail_once)
+    sent = phone("POST", f"/v1/items/{item_id}/messages", {
+        "id": mid, "text": "", "reply_id": rid,
+        "attachments": [{"id": aid, "kind": "audio", "filename": f"{aid}.m4a", "mime_type": "audio/mp4",
+                         "byte_size": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "duration_ms": 3200}],
+    }, expect=202)
+    assert sent["message"]["attachments"][0]["extract_state"] == "pending"
+    phone("PATCH", f"/v1/attachments/{aid}/content", headers={"Upload-Offset": "0"}, content=raw)
+    drain()
+    msgs = phone("GET", f"/v1/items/{item_id}/messages")["messages"]
+    assert msgs[0]["text"] == "" and msgs[0]["attachments"][0]["extract_state"] == "failed"
+    assert msgs[1]["id"] == rid and msgs[1]["status"] == "failed"
+    assert stubs.Llm.calls == []
+
+    # 恢复转写后点击重试回复：重新转写语音、回填用户消息并触发智能体回复
+    monkeypatch.setattr(transcribe, "transcribe", lambda p, c=None, **k: {
+        "text": "交接单要不要加复查时间？", "language": "zh", "provider": "openai_compatible/qwen"})
+    phone("POST", f"/v1/messages/{rid}/retry", expect=202)
+    drain()
+    msgs = phone("GET", f"/v1/items/{item_id}/messages")["messages"]
+    assert msgs[0]["text"] == "交接单要不要加复查时间？"
+    assert msgs[0]["attachments"][0]["extract_state"] == "succeeded"
+    assert msgs[1]["status"] == "succeeded" and msgs[1]["text"]
+    assert "交接单要不要加复查时间？" in prompts()
+
+
 # ---------- 问答 ----------
 def ask(api, drain, text, **kw):
     q = api("POST", "/v1/questions", {"id": U(), "question": text} | kw, expect=202)

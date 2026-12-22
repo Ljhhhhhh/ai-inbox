@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
@@ -22,6 +23,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +34,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -39,21 +44,36 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZonedDateTime
 import java.time.ZoneId
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject, queue: List<Pending>, revision: Long,
                         show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit,
-                        badge: SyncBadge, archive: (String) -> Unit, scheduled: (String) -> Unit) {
+                        badge: SyncBadge, archive: (String) -> Unit, scheduled: (String) -> Unit,
+                        canMarkRead: Boolean, suppressMarkRead: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = ShiyePalette
     val id = record.str("id")
     val kind = Kind.from(record.str("type"))
+    val marks = remember(record) { record.assessmentMarks() }
+    val highlights = remember(record) { record.readingHighlights(3) }
+    val judgment = remember(id) { BringIntoViewRequester() }
+    var summaryVisible by remember(id) { mutableStateOf(false) }
+    var highlightsVisible by remember(id) { mutableStateOf(false) }
+    val autoRead = canMarkRead && record.unread() && (summaryVisible || (highlights.isNotEmpty() && highlightsVisible))
+    LaunchedEffect(id, autoRead) {
+        if (autoRead) {
+            delay(1000L)
+            if (store.record(id)?.unread() == true && store.setItemFlag(id, ItemFlag.Read, true)) sync()
+        }
+    }
     val pending = queue.filter { it.target == id }
     val conflict = remember(id, revision) { store.conflict(id) }
     val audio = record.str("audio_id")
@@ -63,7 +83,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
     var menuOpen by remember(id) { mutableStateOf(false) }
     var draftTitle by rememberSaveable(id) { mutableStateOf(record.str("title")) }
     var draftType by rememberSaveable(id) { mutableStateOf(kind.name) }
-    val transcript = record.str("transcript").ifBlank { record.str("local_transcript") }
+    val transcript = record.str("transcript")
     val recordText = if (record.has("body_text")) record.str("body_text") else record.str("original_text")
     var draftBody by rememberSaveable(id) { mutableStateOf(recordText) }
     var draftNote by rememberSaveable(id) { mutableStateOf(record.str("note")) }
@@ -148,8 +168,21 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                             )
                         item(if (edit) "取消编辑" else "编辑",
                             { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) }) { toggleEdit() }
+                        val bookmarked = record.optBoolean("bookmarked")
+                        item(if (bookmarked) "取消书签" else "加书签",
+                            { Icon(painterResource(if (bookmarked) R.drawable.shiye_bookmark_filled else R.drawable.shiye_bookmark),
+                                null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            if (store.setItemFlag(id, ItemFlag.Bookmark, !bookmarked)) sync()
+                        }
+                        if (record.canMarkReading()) {
+                            item("标为未读",
+                                { Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(colors.pine)) }) {
+                                suppressMarkRead()
+                                if (store.setItemFlag(id, ItemFlag.Read, false)) sync()
+                            }
+                        }
                         item("精选到知识库",
-                            { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            { Icon(Icons.Outlined.Star, null, Modifier.size(18.dp), tint = colors.ink) }) {
                             go("memory:$id")
                         }
                         item(if (record.optBoolean("archived")) "恢复到收件箱" else "归档",
@@ -187,6 +220,19 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 // 标题只是正文开头时，直接按正文排版，不重复显示。
                 val short = kind != Kind.article && repeats(record.str("title"), recordText)
                 if (!short) Title(record.str("title"), big = false)
+                if (highlights.isNotEmpty()) {
+                    FlowRow(Modifier.onGloballyPositioned { highlightsVisible = !it.boundsInWindow().isEmpty },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        highlights.forEach { mark ->
+                            ReadingChip(mark.str("level_label"), negative = mark.assessmentTone() < 0)
+                        }
+                        Text("全部 ${marks.size} 项",
+                            Modifier.clickable(role = Role.Button) { scope.launch { judgment.bringIntoView() } }
+                                .heightIn(min = 36.dp).wrapContentHeight().padding(horizontal = 8.dp),
+                            color = colors.quiet, fontSize = 13.sp)
+                    }
+                }
                 KindMeta(record)
                 if (short) Text(recordText.trim(), fontSize = 17.sp, lineHeight = 28.sp, color = colors.ink)
                 else if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
@@ -212,8 +258,9 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
             AttachmentsGallery(itemAttachments, store, network, show)
         }
         if (audio.isNotBlank()) {
+            val durationLabel = record.optLong("voice_duration").takeIf { it > 0L }?.let { " · ${formatVoiceDuration(it)}" }.orEmpty()
             Actions {
-                Secondary(if (playing) "停止回听" else "回听录音", !loadingAudio) {
+                Secondary(if (playing) "停止回听" else "回听录音$durationLabel", !loadingAudio) {
                     if (playing) { voice.closePlayback(); playing = false }
                     else scope.launch {
                         loadingAudio = true
@@ -234,10 +281,16 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 }
             }
             if (record.str("transcript_error").isNotBlank()) Meta(record.str("transcript_error"), true)
-            else if (transcript.isBlank()) Meta("核对录音后可补充文字。配对并完成上传后，服务器可转写。")
+            else if (transcript.isBlank()) Meta(
+                when {
+                    !network.paired -> "已存本机。可以先补充文字，连接后可转写。"
+                    record.str("transcript_state") in listOf("queued", "running") -> "正在云端转写，完成后会自动填入文字…"
+                    else -> "上传完成后由云端自动转写，也可以手动补充文字。"
+                }
+            )
             else {
                 Panel {
-                    Section(if (record.str("transcript").isNotBlank()) "转写结果" else "本机转写")
+                    Section("转写结果")
                     Text(transcript)
                     if (record.str("body_text") != transcript && record.str("body_text").isNotBlank()) {
                         Meta("记录文字和机器转写分别保留。")
@@ -256,7 +309,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         val failure = pending.firstOrNull { it.error.isNotBlank() }?.error
         val reminderPending = pending.any { it.kind == "reminder" }
         if (failure != null || rejectedCreate != null || (badge == SyncBadge.Offline && reminderPending)) Panel(true) {
-            Text("这次修改还没传上去", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.rust)
+            WarningText("这次修改还没传上去", style = MaterialTheme.typography.titleMedium)
             Meta(failure ?: "内容已存在本机，联网后会自动重试。")
             if (reminderPending) Meta("改期尚未跨端生效，旧安排仍可能在其他设备响起。", true)
             if (rejectedCreate != null) Secondary("修正同步稿") {
@@ -344,7 +397,8 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         }
         val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
-            Kind.article -> ReadingCard(record, show, go, network, sync)
+            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync,
+                retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
             Kind.task -> {
                 val now = rememberNow()
                 val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
@@ -365,7 +419,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                     if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
                     else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
                         .ifBlank { record.str("processing_error") }
-                        .ifBlank { "已保留原始想法，等待分析结果。" })
+                        .ifBlank { if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。" })
                 }
             }
         }
@@ -400,7 +454,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                     val updated = record.copy().put("title", draftTitle.trim()).put("body_text", draftBody).put("note", draftNote)
                     if (draftType != kind.name) {
                         val zone = runCatching { ZoneId.of(record.str("timezone")) }.getOrDefault(ZoneId.systemDefault())
-                        val captured = epoch(record.str("created_at"))?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
+                        val captured = epoch(record.captureTime())?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
                             ?: ZonedDateTime.now(zone)
                         val proposal = Capture.suggested(draftBody, captured).takeIf { draftType == Kind.task.name }
                         updated.put("type", draftType).put("type_source", "user")
@@ -493,7 +547,7 @@ private fun KindMeta(record: JSONObject) {
     val colors = ShiyePalette
     val kind = Kind.from(record.str("type"))
     val last = record.str("category").takeIf { kind == Kind.article && it.isNotBlank() }
-        ?: instantOf(record.str("created_at"))?.let { TodoTime.headline(it, rememberNow(), ZoneId.systemDefault()) }
+        ?: instantOf(record.captureTime())?.let { TodoTime.headline(it, rememberNow(), ZoneId.systemDefault()) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Icon(painterResource(kind.icon), null, Modifier.size(14.dp), tint = kind.tint(colors))
         Text(listOfNotNull(kind.label, Capture.sourceLabel(record.str("source_type")), last).joinToString(" · "),
@@ -514,13 +568,29 @@ private fun DetailBar(primary: Pair<String, () -> Unit>, extra: @Composable Colu
     }
 }
 
+internal fun readingRetryStage(record: JSONObject, legacyAnalysis: Boolean = false): String? {
+    val hasSnapshot = record.str("snapshot_id").isNotBlank()
+    val stopped = record.str("processing_state") in listOf("failed", "cancelled") ||
+        record.str("extraction_state") == "failed"
+    return when {
+        hasSnapshot && (stopped || legacyAnalysis) -> "analyze"
+        record.str("source_url").isNotBlank() &&
+            (stopped || (!hasSnapshot && record.objects("paragraphs").isEmpty())) -> "extract"
+        else -> null
+    }
+}
+
 @Composable
-private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit) {
+private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: BringIntoViewRequester,
+                        show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit,
+                        retryQueued: Boolean, summaryVisibility: (Boolean) -> Unit) {
     val context = LocalContext.current
     val id = record.str("id")
     val source = record.str("source_url")
     val coverage = record.str("coverage")
-    val failure = record.str("extraction_state") == "failed"
+    val extractionFailed = record.str("extraction_state") == "failed"
+    val failed = extractionFailed || record.str("processing_state") == "failed"
+    val cancelled = record.str("processing_state") == "cancelled"
     val ready = record.str("snapshot_id").isNotBlank() || record.objects("paragraphs").isNotEmpty()
     if (source.isNotBlank()) {
         val colors = ShiyePalette
@@ -538,29 +608,41 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         }
     }
     when {
-        failure -> Panel(true) {
-            Section("只收到了链接")
-            Text(record.str("extraction_error").ifBlank { "暂时读不到正文。链接已保留。" })
-            Meta("正文补全后才能生成阅读建议。")
+        failed -> Panel(true) {
+            val hasSnapshot = record.str("snapshot_id").isNotBlank()
+            WarningText(if (extractionFailed && !hasSnapshot) "正文提取失败" else "提炼失败",
+                style = MaterialTheme.typography.titleMedium)
+            val error = if (extractionFailed && !hasSnapshot) record.str("extraction_error") else record.str("processing_error")
+            Text(error.ifBlank { if (hasSnapshot) "暂时无法生成内容提炼。" else "暂时读不到正文。" })
+        }
+        cancelled -> Panel {
+            Section("提炼已取消")
+            Meta(record.str("processing_error").ifBlank { "可以重新提炼。" })
         }
         record.str("summary").isNotBlank() && coverage != "none" -> {
             if (coverage == "partial") Meta("仅读到部分正文，以下基于已取得的片段。", true)
         }
         ready -> Panel {
             Section(if (coverage == "partial") "仅读到部分正文" else "正文已取得")
-            Meta(record.str("processing_error").ifBlank { "正在提炼要点与内容判断。" })
+            // 重试期间服务端仍带着上一次的错误，不能说成已经失败。
+            val working = record.str("processing_state") in listOf("queued", "running", "retrying")
+            Meta(record.str("processing_error").takeIf { it.isNotBlank() && !working } ?: "正在提炼要点与内容判断。")
         }
         else -> Panel {
-            Section("链接已保留")
-            Meta(record.str("processing_error").ifBlank { "同步后，服务器会尝试取得正文并提炼。" })
+            Section(if (network.paired) "链接已保留" else "已存本机")
+            Meta(record.str("processing_error").ifBlank {
+                if (network.paired) "同步后，服务器会尝试取得正文并提炼。" else "连接后可提炼。也可以先补充正文。"
+            })
         }
     }
-    val summarized = record.str("summary").isNotBlank() && coverage != "none" && !failure
+    val summarized = record.str("summary").isNotBlank() && coverage != "none" && !extractionFailed
     if (summarized) {
         val verdict = record.str("verdict")
         if (verdict.isNotBlank()) ReadingChip(verdict)
         Section("内容提炼")
-        Text(record.str("summary"), style = MaterialTheme.typography.bodyLarge)
+        Text(record.str("summary"),
+            Modifier.onGloballyPositioned { summaryVisibility(!it.boundsInWindow().isEmpty) },
+            style = MaterialTheme.typography.bodyLarge)
     }
     val points = record.optJSONArray("key_points")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
     if (summarized && points.isNotEmpty()) {
@@ -568,33 +650,35 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             points.forEachIndexed { index, point ->
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("%02d".format(index + 1), color = ShiyePalette.orange, fontFamily = FontFamily.Serif, fontSize = 15.sp)
+                    Text("%02d".format(index + 1), color = ShiyePalette.pine, fontFamily = FontFamily.Serif, fontSize = 15.sp)
                     Text(point, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 24.sp, color = ShiyePalette.ink)
                 }
             }
         }
     }
-    val marks = record.objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }
     if (summarized && marks.isNotEmpty()) {
-        Section("内容判断")
-        CardGroup {
-            marks.forEachIndexed { index, mark ->
-                if (index > 0) Line()
-                AssessmentRow(mark)
+        Column(Modifier.bringIntoViewRequester(judgment), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Section("内容判断")
+            CardGroup {
+                marks.forEachIndexed { index, mark ->
+                    if (index > 0) Line()
+                    AssessmentRow(mark)
+                }
             }
         }
     }
-    if (summarized && points.isEmpty() && marks.isEmpty()) {
+    val legacyAnalysis = summarized && points.isEmpty() && marks.isEmpty()
+    if (legacyAnalysis) {
         Meta("这条是旧版提炼，重新提炼后可得到要点、分类与内容判断。")
     }
     Actions {
-        if (source.isNotBlank() && (!ready || failure)) Secondary("重试提取") {
-            network.queue("POST", "/items/$id/reprocess", json("stage" to "extract"), id, "processing")
-            sync(); show("已加入处理队列。")
-        }
-        if (summarized && points.isEmpty() && marks.isEmpty()) Secondary("重新提炼") {
-            network.queue("POST", "/items/$id/reprocess", json("stage" to "analyze"), id, "processing")
-            sync(); show("已加入处理队列。")
+        val retryStage = readingRetryStage(record, legacyAnalysis)
+        if (network.paired && retryStage != null) {
+            val label = if (failed || cancelled || retryStage == "analyze") "重新提炼" else "重试提取"
+            Secondary(label, enabled = !retryQueued) {
+                network.queue("POST", "/items/$id/reprocess", json("stage" to retryStage), id, "processing")
+                sync(); show("已加入处理队列。")
+            }
         }
         Secondary("补充正文") { go("manual:$id") }
     }
@@ -615,18 +699,19 @@ internal fun assessmentTone(dimension: String, level: String, higherIsBetter: Bo
 }
 
 @Composable
-private fun ReadingChip(text: String) {
+private fun ReadingChip(text: String, negative: Boolean = false) {
     val colors = ShiyePalette
-    Text(text, Modifier.clip(RoundedCornerShape(50)).background(colors.moss).padding(horizontal = 10.dp, vertical = 4.dp),
-        color = colors.pine, fontSize = 12.sp)
+    val tint = if (negative) colors.rust else colors.pine
+    val fill = if (negative) colors.composerSurface else colors.moss
+    Text(text, Modifier.clip(RoundedCornerShape(50)).background(fill).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = tint, fontSize = 12.sp)
 }
 
 /** 一行一个维度：名称在左，圆点和结论在右；点开看判断理由。 */
 @Composable
 private fun AssessmentRow(mark: JSONObject) {
     val colors = ShiyePalette
-    val tone = assessmentTone(mark.str("dimension"), mark.str("level"),
-        if (mark.has("higher_is_better") && !mark.isNull("higher_is_better")) mark.optBoolean("higher_is_better") else null)
+    val tone = mark.assessmentTone()
     val accent = when {
         tone == 1 -> colors.green
         tone == -1 -> colors.rust
@@ -875,7 +960,8 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (highlighted) {
-                            Meta("第 ${paragraph.optInt("section_index", block.index + 1)} 段", true)
+                            Text("第 ${paragraph.optInt("section_index", block.index + 1)} 段", color = ShiyePalette.pine,
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         Text(
                             text,
@@ -1016,7 +1102,7 @@ private fun TaskMasthead(record: JSONObject, recordText: String, showBody: Boole
     val colors = ShiyePalette
     val title = record.str("title")
     val zone = ZoneId.systemDefault()
-    val created = instantOf(record.str("created_at"))
+    val created = instantOf(record.captureTime())
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             if (record.done()) Box(contentAlignment = Alignment.Center) {

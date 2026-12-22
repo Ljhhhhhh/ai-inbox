@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -56,8 +57,7 @@ private val cardShape = RoundedCornerShape(18.dp)
 @Composable
 private fun toneColor(tone: Tone): Color = when (tone) {
     Tone.Green -> ShiyePalette.pine
-    Tone.Orange -> ShiyePalette.orange
-    Tone.Rust -> ShiyePalette.rust
+    Tone.Orange -> ShiyePalette.orangeText
     Tone.Muted -> ShiyePalette.quiet
 }
 
@@ -112,10 +112,10 @@ private fun TodoSurface(warm: Boolean, hills: Boolean, sun: Boolean = true, cont
 }
 
 @Composable
-private fun StatusLabel(text: String, color: Color, done: Boolean = false) {
+private fun StatusLabel(text: String, color: Color, done: Boolean = false, dot: Color = color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         if (done) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp), tint = color)
-        else Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+        else Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
         Text(text, color = color, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -129,16 +129,15 @@ internal fun ReminderCardView(card: ReminderCardModel, enableNotifications: () -
     val long = (card.headline?.length ?: 0) > 9
     TodoSurface(card.warm, hills = card.headline != null || card.title != null, sun = !long) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Box(Modifier.weight(1f)) { StatusLabel(card.status, tone, card.done) }
+            Box(Modifier.weight(1f)) { StatusLabel(card.status, tone, card.done, if (card.tone == Tone.Orange) colors.orange else tone) }
             card.relative?.let {
-                // 倒计时只在已经到期时变红。
-                Text(it, color = if (card.warm) colors.rust else colors.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(it, color = if (card.warm) colors.orangeText else colors.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
         if (card.headline != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(card.headline, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold,
                 fontSize = if (long) 28.sp else 36.sp, lineHeight = if (long) 38.sp else 46.sp,
-                color = if (card.done) colors.quiet else if (card.warm) colors.rust else colors.pine)
+                color = if (card.done) colors.quiet else if (card.warm) colors.orangeText else colors.pine)
             card.dateLine?.let { Text(it, fontSize = 13.sp, color = colors.quiet) }
         }
         if (card.title != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -146,8 +145,7 @@ internal fun ReminderCardView(card: ReminderCardModel, enableNotifications: () -
             card.hint?.let { Text(it, fontSize = 13.sp, color = colors.quiet) }
         }
         card.note?.let {
-            Text(it, fontSize = 13.sp, lineHeight = 19.sp,
-                color = if (card.tone == Tone.Green || card.tone == Tone.Muted) colors.quiet else colors.rust)
+            Text(it, fontSize = 13.sp, lineHeight = 19.sp, color = colors.quiet)
         }
         if (card.offerNotifications) OutlinedButton(enableNotifications, Modifier.heightIn(min = 48.dp)) { Text("开启系统通知") }
     }
@@ -222,7 +220,7 @@ internal fun ReminderConflictCard(local: String, server: String, message: String
                                   localLabel: String, localChoice: () -> Unit) {
     val colors = ShiyePalette
     TodoSurface(warm = true, hills = false) {
-        StatusLabel("两台设备改得不一样", colors.rust)
+        StatusLabel("两台设备改得不一样", colors.rust, dot = colors.orange)
         for ((label, value) in listOf("本机离线修改" to local, "服务器当前" to server)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(label, fontSize = 13.sp, color = colors.quiet)
@@ -256,9 +254,8 @@ private fun todoMeta(group: TodoGroup, record: JSONObject, now: Instant): String
     val at = instantOf(record.str("remind_at"))
     val proposed = instantOf(record.str("proposed_at"))
     return when (group) {
-        TodoGroup.Overdue -> at?.let { "${TodoTime.headline(it, now, zone)} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
+        TodoGroup.Overdue, TodoGroup.Tomorrow -> dueOf(record, now).text
         TodoGroup.Today -> at?.let { "${TodoTime.format(it, zone, "HH:mm")} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
-        TodoGroup.Tomorrow -> at?.let { TodoTime.format(it, zone, "HH:mm") }.orEmpty()
         TodoGroup.Later -> at?.let { TodoTime.headline(it, now, zone) }.orEmpty()
         TodoGroup.Proposed -> record.str("proposed_note").ifBlank {
             proposed?.let { "建议 ${TodoTime.short(it, now, zone)}，还没有确认" } ?: "时间待确认"
@@ -272,7 +269,8 @@ private fun todoMeta(group: TodoGroup, record: JSONObject, now: Instant): String
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now: Instant,
-                    complete: () -> Unit, confirm: () -> Unit, retime: () -> Unit, open: () -> Unit) {
+                    complete: () -> Unit, confirm: () -> Unit, retime: () -> Unit,
+                    more: (() -> Unit)?, open: () -> Unit) {
     val colors = ShiyePalette
     val warm = group == TodoGroup.Overdue
     val closed = group == TodoGroup.Done || group == TodoGroup.Cancelled
@@ -281,11 +279,12 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
             .border(1.dp, if (warm) colors.warmRule else colors.rule, shape)
-            .clickable(role = Role.Button, onClick = open)
+            .combinedClickable(role = Role.Button, onClick = open,
+                onLongClickLabel = "显示记录操作", onLongClick = more)
             .padding(end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = if (proposed) Alignment.Top else Alignment.CenterVertically
     ) {
-        val ring = if (warm) colors.rust else if (proposed) colors.orange else colors.quiet
+        val ring = if (warm || proposed) colors.orange else colors.quiet
         Box(
             Modifier.size(48.dp).clip(CircleShape)
                 .then(if (closed) Modifier else Modifier.clickable(role = Role.Checkbox, onClick = complete)
@@ -300,13 +299,14 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(record.str("title"), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, color = if (closed) colors.quiet else colors.ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(todoMeta(group, record, now), Modifier.weight(1f, fill = false), fontSize = 12.sp, lineHeight = 17.sp,
                     color = when (group) {
-                        TodoGroup.Overdue -> colors.rust
-                        TodoGroup.Proposed -> colors.orange
+                        TodoGroup.Overdue -> colors.orangeText
+                        TodoGroup.Proposed -> colors.orangeText
                         else -> colors.quiet
                     })
+                BookmarkMark(record)
                 SyncNotice(sync)
             }
             if (proposed) {
@@ -334,6 +334,7 @@ internal fun LazyListScope.todoList(
     toggle: (TodoGroup) -> Unit,
     sync: (JSONObject) -> RecordSync,
     complete: (JSONObject) -> Unit,
+    onRowAction: (JSONObject, RecordRowAction) -> Unit,
     confirm: (JSONObject) -> Unit,
     retime: (JSONObject) -> Unit,
     open: (JSONObject) -> Unit
@@ -343,8 +344,7 @@ internal fun LazyListScope.todoList(
         item(key = "group-${group.name}") {
             val colors = ShiyePalette
             val color = when (group) {
-                TodoGroup.Overdue -> colors.rust
-                TodoGroup.Proposed -> colors.orange
+                TodoGroup.Overdue, TodoGroup.Proposed -> colors.orangeText
                 TodoGroup.Today, TodoGroup.Tomorrow, TodoGroup.Later -> colors.pine
                 else -> colors.quiet
             }
@@ -368,7 +368,10 @@ internal fun LazyListScope.todoList(
         }
         if (shown) items(rows, key = { it.str("id") }) { record ->
             Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                TodoRow(group, record, sync(record), now, { complete(record) }, { confirm(record) }, { retime(record) }) { open(record) }
+                RecordRowMenu(record, { onRowAction(record, it) }) { more ->
+                    TodoRow(group, record, sync(record), now, { complete(record) }, { confirm(record) },
+                        { retime(record) }, more) { open(record) }
+                }
             }
         }
     }

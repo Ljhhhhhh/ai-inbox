@@ -38,14 +38,13 @@ import java.time.ZonedDateTime
 private fun ReviewHeading(kind: String) {
     val colors = ShiyePalette
     val (label, tint) = when (kind) {
-        "due" -> "提醒时间到了" to colors.rust
-        "unconfirmed_task" -> "时间待确认" to colors.orange
+        "unconfirmed_task" -> "时间待确认" to colors.orangeText
         "undated_task" -> "还没有日期" to colors.blue
         "relation" -> "关联发现" to colors.violet
         else -> "回看记录" to colors.pine
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (kind == "unconfirmed_task") colors.orange else tint))
         Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
@@ -56,8 +55,8 @@ private fun ReviewCard(warm: Boolean = false, content: @Composable ColumnScope.(
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
-            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         content = content
     )
 }
@@ -65,7 +64,8 @@ private fun ReviewCard(warm: Boolean = false, content: @Composable ColumnScope.(
 @Composable
 private fun CardTitle(text: String, open: () -> Unit) = Text(
     text, Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "打开记录", onClick = open),
-    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp, color = ShiyePalette.ink
+    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp, color = ShiyePalette.ink,
+    maxLines = 2, overflow = TextOverflow.Ellipsis
 )
 
 @Composable
@@ -73,8 +73,14 @@ private fun CardButtons(content: @Composable RowScope.() -> Unit) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 @Composable
-private fun RowScope.CardButton(label: String, action: () -> Unit) =
-    OutlinedButton(action, Modifier.weight(1f).heightIn(min = 44.dp), border = BorderStroke(1.dp, ShiyePalette.rule)) { Text(label) }
+private fun RowScope.CardButton(label: String, primary: Boolean = false, action: () -> Unit) {
+    val colors = ShiyePalette
+    val modifier = Modifier.weight(1f)
+    val padding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+    if (primary) Button(action, modifier, contentPadding = padding,
+        colors = ButtonDefaults.buttonColors(containerColor = colors.pine, contentColor = colors.onPine)) { Text(label) }
+    else OutlinedButton(action, modifier, contentPadding = padding, border = BorderStroke(1.dp, colors.rule)) { Text(label) }
+}
 
 /** 当天在回顾里做过什么，清空后用来收尾。 */
 private fun tallyKey(): String = "review_tally:" + LocalDate.now()
@@ -100,13 +106,13 @@ private fun Cleared(store: Store, records: List<JSONObject>, enabled: Boolean) {
     }.sortedBy { epoch(it.str("remind_at")) }
     val shape = RoundedCornerShape(20.dp)
     Box(Modifier.fillMaxWidth().clip(shape).background(colors.composerSurface).border(1.dp, colors.rule, shape)) {
-        if (LocalDensity.current.fontScale <= 1.15f) DistantHills(true, Modifier.matchParentSize().padding(1.dp))
+        if (enabled && LocalDensity.current.fontScale <= 1.15f) DistantHills(true, Modifier.matchParentSize().padding(1.dp))
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 36.dp, bottom = 96.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(64.dp).clip(CircleShape).background(colors.moss), contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.shiye_check), null, Modifier.size(28.dp), tint = colors.pine)
             }
-            Text(if (!enabled) "今日回顾已暂停" else if (worked) "今天清空了" else "今天没有新的线索",
+            Text(if (enabled) "今天都清了" else "今日回顾已暂停",
                 fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = colors.pine,
                 textAlign = TextAlign.Center)
             if (enabled && worked) Meta(listOfNotNull(
@@ -120,16 +126,19 @@ private fun Cleared(store: Store, records: List<JSONObject>, enabled: Boolean) {
     }
 }
 
-@Composable
-internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
-                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit) {
-    val context = LocalContext.current
-    val colors = ShiyePalette
+/** 今天要看的内容。首页入口和回顾页用同一份，数量才对得上。 */
+internal class ReviewPlan(val enabled: Boolean, val due: List<JSONObject>, val cards: List<JSONObject>, val local: List<JSONObject>) {
+    val count: Int get() = due.size + cards.size + local.size
+}
+
+internal fun reviewPlan(store: Store, records: List<JSONObject>, time: Long): ReviewPlan {
     val review = cached(store, "review")
-    val now = rememberNow()
-    val time = System.currentTimeMillis()
-    val due = records.filter { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time }
-    val enabled = store.get("review_enabled") != "false" && review.optBoolean("enabled", true)
+    val due = records.filter {
+        it.active() && !it.optBoolean("archived") && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time
+    }
+    if (store.get("review_enabled") == "false" || !review.optBoolean("enabled", true)) {
+        return ReviewPlan(false, due, emptyList(), emptyList())
+    }
     fun snoozed(id: String): Boolean = (epoch(store.get("review_snooze:$id")) ?: 0L) > time
     val availableCards = review.objects("cards").filter {
         val local = cached(store, "review_action:${it.str("id")}")
@@ -139,7 +148,7 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
                 val id = item.str("item_id")
                 val localRecord = store.record(id)
                 localRecord == null || (localRecord.str("deleted_at").isBlank() && (it.str("kind") == "relation"
-                    || (!snoozed(id) && localRecord.str("reminder_state") in listOf("unscheduled", "proposed"))))
+                    || (!localRecord.optBoolean("archived") && !snoozed(id) && localRecord.str("reminder_state") in listOf("unscheduled", "proposed"))))
             }
     }
     val taskKinds = setOf("undated_task", "unconfirmed_task")
@@ -148,8 +157,22 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
     val local = records.filter { it.str("id") !in covered && it.str("deleted_at").isBlank() && !it.optBoolean("archived") &&
         it.str("type") == "task" && it.str("reminder_state") in listOf("unscheduled", "proposed") &&
         (epoch(it.str("review_after")) ?: 0L) <= time && !snoozed(it.str("id")) }.take(3 - taskCards.size)
-    val activeCards = taskCards + availableCards.filter { it.str("kind") !in taskKinds }
-        .take(3 - taskCards.size - local.size)
+    val cards = taskCards + availableCards.filter { it.str("kind") !in taskKinds }.take(3 - taskCards.size - local.size)
+    return ReviewPlan(true, due, cards, local)
+}
+
+@Composable
+internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
+                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit,
+                        complete: (JSONObject) -> Unit, snooze: (JSONObject) -> Unit) {
+    val context = LocalContext.current
+    val colors = ShiyePalette
+    val now = rememberNow()
+    val plan = reviewPlan(store, records, now.toEpochMilli())
+    val enabled = plan.enabled
+    val due = plan.due
+    val activeCards = plan.cards
+    val local = plan.local
     fun open(item: JSONObject) {
         val id = item.str("item_id")
         if (item.str("paragraph_id").isNotBlank()) {
@@ -188,36 +211,43 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
         ReviewCard {
             ReviewHeading(kind)
             CardTitle(title, open)
-            val note = record?.str("proposed_note").orEmpty().ifBlank { reason }
-            if (note.isNotBlank()) Meta(note)
             val suggested = record?.takeIf { it.str("reminder_state") == "proposed" }
                 ?.let { instantOf(it.str("proposed_at")) }?.takeIf { it.isAfter(now) }
-            if (record != null && suggested != null) Button(
-                { confirm(record, record.str("proposed_at")) }, Modifier.fillMaxWidth().heightIn(min = 46.dp)
-            ) { Text("就按 ${TodoTime.short(suggested, now, recordZone(record))}") }
+            val note = if (record != null && suggested != null) dueOf(record, now).text
+                else record?.str("proposed_note").orEmpty().ifBlank { reason }
+            if (note.isNotBlank()) Text(note, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (suggested != null) colors.orangeText else colors.quiet)
             CardButtons {
-                if (record != null) CardButton(if (suggested != null) "换个时间" else "补时间") { timing = record.str("id") }
-                CardButton("明天再看", later)
+                if (record != null) {
+                    if (suggested != null) CardButton("确认时间", primary = true) { confirm(record, record.str("proposed_at")) }
+                    CardButton(if (suggested != null) "换个时间" else "补时间", primary = suggested == null) {
+                        timing = record.str("id")
+                    }
+                }
+                CardButton("明天再看", action = later)
             }
         }
     }
 
-    val count = due.size + if (enabled) activeCards.size + local.size else 0
+    val count = plan.count
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
                 .padding(top = 14.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Meta(displayTime(now(), pattern = "M 月 d 日 EEEE") + if (count > 0) " · $count 项" else "")
             due.forEach { item ->
                 ReviewCard(warm = true) {
-                    ReviewHeading("due")
                     CardTitle(item.str("title")) { go("detail:${item.str("id")}") }
-                    Meta(displayTime(item.str("remind_at"), item.str("timezone")))
+                    Text(dueOf(item, now).text, fontSize = 12.sp, color = colors.orangeText)
+                    CardButtons {
+                        CardButton("完成", primary = true) { complete(item) }
+                        CardButton("一小时后") { snooze(item) }
+                    }
                 }
             }
-            if (enabled) {
+            run {
                 activeCards.forEach { card ->
                     val first = card.objects("items").firstOrNull()
                     val record = first?.str("item_id")?.let(store::record)
@@ -254,7 +284,7 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
                     ) { go("detail:${item.str("id")}") }
                 }
             }
-            if (due.isEmpty() && (!enabled || (activeCards.isEmpty() && local.isEmpty()))) Cleared(store, records, enabled)
+            if (count == 0) Cleared(store, records, enabled)
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {

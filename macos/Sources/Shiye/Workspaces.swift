@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ReviewView: View {
     @ObservedObject var store: Store
+    @StateObject private var completion = ReviewCompletion()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,251 +45,280 @@ struct ReviewView: View {
             .background(Palette.paper)
             .overlay(alignment: .bottom) { Rectangle().fill(Palette.line.opacity(0.75)).frame(height: 1) }
 
-            GeometryReader { pane in
-            // 与下方 maxWidth 640、左右内边距 40 对应。
-            let cardWidth = min(640, pane.size.width - 80)
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    let due = store.reviewEntries.filter { $0.reminder?.status == .scheduled }
-                    let remote = store.remoteReview
-                    let association = store.association
-                    let limit = (association == nil ? 3 : 2) - remote.count
-                    let cards = Array(store.localReviewCards.prefix(max(0, limit)))
-                    let totalCount = due.count + remote.count + cards.count + (association == nil ? 0 : 1)
+                VStack(alignment: .leading, spacing: 16) {
+                    let sections = ReviewSection.build(entries: store.reviewEntries, local: store.localReviewCards,
+                                                       remote: store.remoteReview, association: store.association)
+                    let total = sections.reduce(0) { $0 + $1.items.count }
 
                     HStack(alignment: .firstTextBaseline) {
                         Text("今日回顾")
                             .font(Palette.title(26))
                             .foregroundStyle(Palette.green)
                         Spacer()
-                        if totalCount > 0 {
-                            Text("\(totalCount) 项待理")
+                        if total > 0 {
+                            Text("\(total) 项待理")
                                 .font(Palette.sans(12.5))
                                 .foregroundStyle(Palette.muted)
                         }
                     }
-                    .padding(.bottom, 4)
 
-                    ForEach(Array(due.enumerated()), id: \.element.id) { index, entry in
-                        let decor = ReviewDecor.plan(.leadingActions, cardWidth: cardWidth)
-                        reviewCard(accent: Palette.orange, index: index + 1, label: "已到期", decor: decor) {
-                            Text(entry.title)
-                                .font(Palette.title(20))
-                                .foregroundStyle(Palette.ink)
-                                .padding(.trailing, decor.textInset)
-                            if !entry.originalText.isEmpty {
-                                Text(entry.originalText)
-                                    .font(Palette.sans(13))
-                                    .foregroundStyle(Palette.muted)
-                                    .lineLimit(2)
-                                    .textSelection(.enabled)
-                                    .padding(.trailing, decor.textInset)
-                            }
-                            HStack(spacing: 8) {
-                                ActionButton(title: "打开处理", icon: "arrow.up.right", face: .solid) {
-                                    store.open(entry.id, returnTo: .review)
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
+                    ForEach(sections) { section in
+                        sectionView(section)
                     }
-
-                    ForEach(Array(remote.enumerated()), id: \.element.id) { index, card in
-                        let isTask = card.kind.hasSuffix("_task")
-                        reviewCard(
-                            accent: isTask ? Palette.orange : Palette.green,
-                            index: due.count + index + 1,
-                            label: reviewTitle(card.kind),
-                            decor: ReviewDecor.plan(.fullContent, cardWidth: cardWidth)
-                        ) {
-                            if let insight = card.insight {
-                                Text(insight)
-                                    .font(Palette.title(20))
-                                    .foregroundStyle(Palette.ink)
-                                    .lineSpacing(5)
-                            }
-                            Text(card.reason)
-                                .font(Palette.sans(13))
-                                .foregroundStyle(Palette.muted)
-                                .lineSpacing(4)
-                            ForEach(card.items) { citation in
-                                HStack(spacing: 10) {
-                                    Text(citation.title)
-                                        .font(Palette.sans(13.5).weight(.semibold))
-                                        .foregroundStyle(Palette.ink)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    BorderedActionPill(
-                                        title: isTask ? "补时间" : citation.paragraphId == nil ? "打开记录" : "查看原文",
-                                        icon: "arrow.up.right",
-                                        primary: isTask
-                                    ) {
-                                        store.open(
-                                            citation.entryId,
-                                            tab: citation.paragraphId == nil ? .reading : .snapshot,
-                                            anchor: citation.paragraphId,
-                                            returnTo: .review
-                                        )
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line.opacity(0.75), lineWidth: 1))
-                            }
-                            HStack(spacing: 10) {
-                                BorderedActionPill(title: "明天再看", icon: nil, primary: false) {
-                                    store.actOnReview(card, action: "snooze")
-                                }
-                                Button("略过") { store.actOnReview(card, action: "dismiss") }
-                                    .buttonStyle(.plain)
-                                    .font(Palette.sans(12))
-                                    .foregroundStyle(Palette.muted)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                                    .pointer()
-                            }
-                            .padding(.top, 2)
-                        }
-                    }
-
-                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, entry in
-                        let decor = ReviewDecor.plan(.leadingActions, cardWidth: cardWidth)
-                        reviewCard(
-                            accent: Palette.orange,
-                            index: due.count + remote.count + index + 1,
-                            label: entry.reminder?.status == .proposed ? "时间待确认" : "还没有日期",
-                            decor: decor
-                        ) {
-                            Text(entry.title)
-                                .font(Palette.title(20))
-                                .foregroundStyle(Palette.ink)
-                                .padding(.trailing, decor.textInset)
-                            Text(entry.originalText)
-                                .font(Palette.sans(13))
-                                .foregroundStyle(Palette.muted)
-                                .lineSpacing(4)
-                                .textSelection(.enabled)
-                                .padding(.trailing, decor.textInset)
-                            HStack(spacing: 10) {
-                                BorderedActionPill(title: "补时间", icon: nil, primary: true) {
-                                    store.open(entry.id, returnTo: .review)
-                                }
-                                BorderedActionPill(title: "明天再看", icon: nil, primary: false) {
-                                    store.snoozeReview(entry)
-                                }
-                            }
-                            .padding(.top, 2)
-                        }
-                    }
-
-                    if let (idea, article, evidence) = association {
-                        reviewCard(
-                            accent: Palette.green,
-                            index: due.count + remote.count + cards.count + 1,
-                            label: "关联发现",
-                            decor: ReviewDecor.plan(.noRoom, cardWidth: cardWidth)
-                        ) {
-                            Text(idea.title)
-                                .font(Palette.title(20))
-                                .foregroundStyle(Palette.ink)
-                            Text("这条想法与《\(article.title)》的原文共享线索。")
-                                .font(Palette.sans(13))
-                                .foregroundStyle(Palette.muted)
-                            Text(evidence.quote)
-                                .font(Palette.sans(13.5))
-                                .foregroundStyle(Palette.ink)
-                                .lineSpacing(5)
-                                .padding(12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .textSelection(.enabled)
-                            HStack(spacing: 10) {
-                                BorderedActionPill(title: "打开想法", icon: "arrow.up.right", primary: false) {
-                                    store.open(idea.id, returnTo: .review)
-                                }
-                                BorderedActionPill(title: "查看原文段落", icon: "arrow.up.right", primary: false) {
-                                    store.open(article.id, tab: .snapshot, anchor: evidence.paragraphId, returnTo: .review)
-                                }
-                                Spacer()
-                                Button("略过这条关联") { store.skipAssociation() }
-                                    .buttonStyle(.plain)
-                                    .font(Palette.sans(12))
-                                    .foregroundStyle(Palette.muted)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 4)
-                                    .contentShape(Rectangle())
-                                    .pointer()
-                            }
-                            .padding(.top, 2)
-                        }
-                    } else if due.isEmpty && remote.isEmpty && cards.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "checkmark.circle")
-                                .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(Palette.green.opacity(0.75))
-                            Text(store.library.settings.showReview ? "今日案头已清，安心阅读吧。" : "每日回顾已关闭")
-                                .font(Palette.title(22))
-                                .foregroundStyle(Palette.green)
-                            Text("到期事项、无日期任务与跨条关联发现会在这里出现。")
-                                .font(Palette.sans(13))
-                                .foregroundStyle(Palette.muted)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 64)
-                        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line.opacity(0.75), lineWidth: 1))
-                    }
+                    if sections.isEmpty { clearedCard }
                 }
                 .frame(maxWidth: 640, alignment: .leading)
                 .padding(.horizontal, 40)
-                .padding(.vertical, 28)
+                .padding(.vertical, 24)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .paperScrollbars()
             }
-            }
+            // 同详情页：不裁剪的话，卡片会画到顶栏上。
+            .clipped()
         }
         .background(Palette.paper)
         .task { await store.loadReview() }
-    }
-
-    private func reviewTitle(_ kind: String) -> String {
-        switch kind {
-        case "relation": "关联发现"
-        case "unconfirmed_task": "时间待确认"
-        case "undated_task": "还没有日期"
-        default: "值得重读"
+        .onDisappear { completion.flush(in: store) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            completion.flush(in: store)
         }
     }
 
-    private func reviewCard<Content: View>(
-        accent: Color,
-        index: Int,
-        label: String,
-        decor: ReviewDecor,
-        @ViewBuilder _ content: () -> Content
-    ) -> some View {
+    private func accent(_ group: ReviewSection.Group) -> (dot: Color, text: Color) {
+        switch group {
+        case .due, .proposed: (Palette.orange, Palette.badgeOrange)
+        case .undated: (Palette.kind(.task), Palette.kind(.task))
+        case .reread, .relation: (Palette.green, Palette.green)
+        }
+    }
+
+    private func sectionView(_ section: ReviewSection) -> some View {
+        let colors = accent(section.group)
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
-                Circle().fill(accent).frame(width: 6, height: 6)
-                Text(String(format: "%02d · %@", index, label))
-                    .font(Palette.sans(11.5).weight(.semibold))
-                    .foregroundStyle(accent == Palette.orange ? Palette.rust : Palette.green)
+                Circle().fill(colors.dot).frame(width: 6, height: 6)
+                Text(section.group.title)
+                    .font(Palette.sans(12).weight(.semibold))
+                    .foregroundStyle(colors.text)
             }
-            content()
+            .padding(.horizontal, 2)
+            .accessibilityAddTraits(.isHeader)
+
+            VStack(spacing: 0) {
+                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Rectangle().fill(Palette.line.opacity(0.7)).frame(height: 1).padding(.horizontal, 14) }
+                    itemView(item, group: section.group)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                }
+            }
+            .background(Palette.elevated, in: shape)
+            .overlay(shape.strokeBorder(Palette.line.opacity(0.85), lineWidth: 1))
         }
-        .padding(18)
+    }
+
+    @ViewBuilder
+    private func itemView(_ item: ReviewSection.Item, group: ReviewSection.Group) -> some View {
+        switch item {
+        case .due(let entry):
+            dueRow(entry)
+        case .task(let entry):
+            compactRow(title: entry.displayTitle,
+                       detail: TitleEcho.distinct(entry.originalText, from: entry.displayTitle),
+                       open: { store.open(entry.id, returnTo: .review) }) {
+                BorderedActionPill(title: "补时间", icon: nil, primary: true) { store.open(entry.id, returnTo: .review) }
+                BorderedActionPill(title: "明天再看", icon: nil, primary: false) { store.snoozeReview(entry) }
+            }
+        case .remote(let card):
+            if group == .undated || group == .proposed {
+                remoteTaskRow(card)
+            } else {
+                remoteCard(card)
+            }
+        case .association(let idea, let article, let evidence):
+            associationCard(idea: idea, article: article, evidence: evidence)
+        }
+    }
+
+    /// 一到两行：左侧点开记录，右侧当场处理。
+    private func compactRow<Actions: View>(
+        title: String, detail: String?, lead: String? = nil, done: Bool = false,
+        open: @escaping () -> Void, @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        HStack(spacing: 12) {
+            Button(action: open) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(Palette.sans(14).weight(.semibold))
+                        .foregroundStyle(done ? Palette.muted : Palette.ink)
+                        .strikethrough(done)
+                        .lineLimit(1)
+                    if lead != nil || detail != nil {
+                        HStack(spacing: 5) {
+                            if let lead {
+                                Text(lead).foregroundStyle(done ? Palette.green : Palette.badgeOrange).fixedSize()
+                            }
+                            if let detail {
+                                Text((lead == nil ? "" : "· ") + detail).foregroundStyle(Palette.muted)
+                            }
+                        }
+                        .font(Palette.sans(12))
+                        .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointer()
+            HStack(spacing: 8, content: actions)
+                .fixedSize()
+        }
+        .frame(minHeight: 36)
+    }
+
+    private func dueRow(_ entry: Entry) -> some View {
+        let done = completion.pending.contains(entry.id)
+        let timezone = entry.reminder?.timezone ?? entry.timezone
+        let late = entry.reminder?.date.map {
+            TodoTime.relative($0, now: Date(), calendar: TodoTime.calendar(timezone))
+        }
+        return compactRow(title: entry.displayTitle,
+                          detail: done ? nil : TitleEcho.distinct(entry.originalText, from: entry.displayTitle),
+                          lead: done ? "已完成" : late, done: done,
+                          open: { store.open(entry.id, returnTo: .review) }) {
+            if done {
+                BorderedActionPill(title: "撤销", icon: nil, primary: false) { completion.undo(entry.id) }
+            } else {
+                BorderedActionPill(title: "完成", icon: nil, primary: true) { completion.complete(entry.id, in: store) }
+                BorderedActionPill(title: "一小时后", icon: nil, primary: false) {
+                    store.setReminder(entry, status: .scheduled, date: Date().addingTimeInterval(3600))
+                    Task { await store.sync() }
+                }
+            }
+        }
+    }
+
+    private func openCitation(_ citation: Citation) {
+        store.open(citation.entryId, tab: citation.paragraphId == nil ? .reading : .snapshot,
+                   anchor: citation.paragraphId, returnTo: .review)
+    }
+
+    private func snoozeAndDismiss(_ card: ReviewCard) -> some View {
+        HStack(spacing: 8) {
+            BorderedActionPill(title: "明天再看", icon: nil, primary: false) {
+                store.actOnReview(card, action: "snooze")
+            }
+            quietButton("略过") { store.actOnReview(card, action: "dismiss") }
+        }
+    }
+
+    private func quietButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(.plain)
+            .font(Palette.sans(12))
+            .foregroundStyle(Palette.muted)
+            .padding(4)
+            .contentShape(Rectangle())
+            .pointer()
+    }
+
+    private func remoteTaskRow(_ card: ReviewCard) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(card.items) { citation in
+                compactRow(title: citation.title,
+                           detail: TitleEcho.distinct(card.insight ?? card.reason, from: citation.title),
+                           open: { openCitation(citation) }) {
+                    BorderedActionPill(title: "补时间", icon: nil, primary: true) { openCitation(citation) }
+                    snoozeAndDismiss(card)
+                }
+            }
+        }
+    }
+
+    private func remoteCard(_ card: ReviewCard) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let insight = card.insight {
+                Text(insight)
+                    .font(Palette.title(16))
+                    .foregroundStyle(Palette.ink)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+            }
+            Text(card.reason)
+                .font(Palette.sans(12.5))
+                .foregroundStyle(Palette.muted)
+                .lineSpacing(3)
+            ForEach(card.items) { citation in
+                HStack(spacing: 10) {
+                    Text(citation.title)
+                        .font(Palette.sans(13).weight(.semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                    Spacer()
+                    BorderedActionPill(title: citation.paragraphId == nil ? "打开记录" : "查看原文",
+                                       icon: "arrow.up.right", primary: false) { openCitation(citation) }
+                }
+            }
+            snoozeAndDismiss(card)
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func associationCard(idea: Entry, article: Entry, evidence: Citation) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(idea.displayTitle)
+                .font(Palette.sans(14).weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+            Text("这条想法与《\(article.displayTitle)》的原文共享线索。")
+                .font(Palette.sans(12))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(1)
+            Text(evidence.quote)
+                .font(Palette.sans(13))
+                .foregroundStyle(Palette.ink)
+                .lineSpacing(4)
+                .lineLimit(2)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .textSelection(.enabled)
+            HStack(spacing: 8) {
+                BorderedActionPill(title: "打开想法", icon: "arrow.up.right", primary: false) {
+                    store.open(idea.id, returnTo: .review)
+                }
+                BorderedActionPill(title: "查看原文段落", icon: "arrow.up.right", primary: false) {
+                    store.open(article.id, tab: .snapshot, anchor: evidence.paragraphId, returnTo: .review)
+                }
+                Spacer()
+                quietButton("略过这条关联") { store.skipAssociation() }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 只在全部清空时出现远山；文字下方留白给山影。
+    private var clearedCard: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let on = store.library.settings.showReview
+        return VStack(spacing: 10) {
+            Text(on ? "今天都清了" : "每日回顾已关闭")
+                .font(Palette.title(22))
+                .foregroundStyle(Palette.green)
+            Text("到期事项、无日期任务与跨条关联发现会在这里出现。")
+                .font(Palette.sans(13))
+                .foregroundStyle(Palette.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 48)
+        .padding(.bottom, 92)
         .background {
             ZStack {
-                if decor.gradient {
-                    LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom)
-                } else {
-                    Palette.elevated
-                }
-                if let hills = decor.hills { DistantHills(size: hills, sun: decor.sun) }
+                LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom)
+                DistantHills(size: CGSize(width: 260, height: 58), sunOffset: CGSize(width: 74, height: 62), sunSize: 13)
             }
             .clipShape(shape)
         }
@@ -320,7 +350,8 @@ struct SeekOverlayView: View {
     }
 
     private var liveHits: [Citation] {
-        if !store.searchHits.isEmpty {
+        // 改了输入就不再沿用上次提交的结果。
+        if current && !store.searchHits.isEmpty {
             return store.searchHits.filter { cite in
                 store.library.entries.first { $0.id == cite.entryId }.map { !$0.deleted } ?? (store.api != nil)
             }
@@ -332,7 +363,14 @@ struct SeekOverlayView: View {
         return []
     }
 
-    private var blank: Bool { query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var blank: Bool { trimmedQuery.isEmpty }
+    /// 输入框里的内容就是上次提交的那一次。
+    private var current: Bool { trimmedQuery == store.searchQuery }
+    private var notFound: Bool {
+        !blank && liveHits.isEmpty && !store.asking
+            && !(current && (store.searchAnswer != nil || store.searchedKnowledge))
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -361,27 +399,19 @@ struct SeekOverlayView: View {
                                 .padding(.vertical, 6)
                             }
 
+                            // 放在最前面，免得被上一次的回答挤到屏外。
+                            if notFound { notFoundNotice }
+
                             if let answer = store.searchAnswer {
                                 answerCard(answer)
                             }
 
-                            if store.searchedKnowledge && !store.asking {
+                            if current && store.searchedKnowledge && !store.asking {
                                 knowledgeResultsSection
                             }
 
                             if !liveHits.isEmpty {
                                 relatedPagesSection(liveHits)
-                            } else if !store.searchQuery.isEmpty && store.searchAnswer == nil && !store.searchedKnowledge && !store.asking {
-                                VStack(spacing: 6) {
-                                    Text("没有找到匹配的旧页")
-                                        .font(Palette.title(18))
-                                        .foregroundStyle(Palette.green)
-                                    Text("可按 ⌘↵ 向资料库提问，或换个关键词再试。")
-                                        .font(Palette.sans(12.5))
-                                        .foregroundStyle(Palette.muted)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 26)
                             } else if blank && store.searchAnswer == nil {
                                 emptySuggestions
                             }
@@ -429,6 +459,20 @@ struct SeekOverlayView: View {
         .onChange(of: query) { _, _ in
             selectedHitIndex = 0
         }
+    }
+
+    private var notFoundNotice: some View {
+        VStack(spacing: 6) {
+            Text("没有找到「\(trimmedQuery)」")
+                .font(Palette.title(18))
+                .foregroundStyle(Palette.green)
+                .lineLimit(2)
+            Text(store.api == nil ? "换个关键词试试，或清空后看看近期收录。" : "换个关键词试试，或按 ⌘↵ 向资料库提问。")
+                .font(Palette.sans(12.5))
+                .foregroundStyle(Palette.muted)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
     }
 
     private var inputHeader: some View {
@@ -526,7 +570,7 @@ struct SeekOverlayView: View {
                     Spacer()
                     if !evidence.isEmpty {
                         Button {
-                            let text = answer.questionId == nil ? evidence.map(\.quote).joined(separator: "\n\n") : answer.text
+                            let text = answer.questionId == nil ? evidence.map { $0.quote.isEmpty ? $0.title : $0.quote }.joined(separator: "\n\n") : answer.text
                             store.stageExcerpt(text: text, citations: evidence, questionId: answer.questionId)
                         } label: {
                             HStack(spacing: 5) {
@@ -563,11 +607,11 @@ struct SeekOverlayView: View {
 
                 if store.api == nil {
                     HStack {
-                        Text("配对个人服务器后可进行跨记录 AI 深度问答。")
+                        Text("连接服务器后可以跨记录提问。")
                             .font(Palette.sans(12))
                             .foregroundStyle(Palette.muted)
                         Spacer()
-                        BorderedActionPill(title: "去配对", icon: "arrow.up.right", primary: false) {
+                        BorderedActionPill(title: "连接服务器", icon: "arrow.up.right", primary: false) {
                             store.openSettingsOverlay(tab: .sync)
                         }
                     }
@@ -635,6 +679,7 @@ struct SeekOverlayView: View {
             ForEach(Array(hits.enumerated()), id: \.element.id) { idx, citation in
                 SeekResultRow(
                     citation: citation,
+                    entry: store.entries.first { $0.id == citation.entryId },
                     focused: idx == selectedHitIndex
                 ) {
                     selectedHitIndex = idx
@@ -675,22 +720,23 @@ struct SeekOverlayView: View {
 
     private var emptySuggestions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("快捷操作")
-                .font(Palette.sans(11.5).weight(.semibold))
-                .foregroundStyle(Palette.muted)
-            HStack(spacing: 10) {
-                BorderedActionPill(title: "搜索历史旧页", icon: "magnifyingglass", primary: false) {
-                    mode = .find
-                    focused = true
+            if store.entries.isEmpty {
+                seekHint("还没有可搜的内容", "先收几条，之后在这里搜索或提问。", action: "记一条") { store.compose() }
+            } else if store.api == nil {
+                seekHint("现在可以搜本机记录", "输入关键词就能找到。连接服务器后，还可以直接提问。", action: "连接服务器") {
+                    store.openSettingsOverlay(tab: .sync)
                 }
-                BorderedActionPill(title: "向资料库发问", icon: "sparkles", primary: false) {
-                    mode = .ask
-                    focused = true
-                }
-                if store.api != nil {
-                    BorderedActionPill(title: "查找外部知识库", icon: "books.vertical", primary: false) {
-                        includeKnowledge = true
-                        focused = true
+            } else {
+                Text("可以这样问")
+                    .font(Palette.sans(11.5).weight(.semibold))
+                    .foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(SeekPrompts.questions(for: store.entries), id: \.self) { question in
+                        // 只填入输入框，由用户决定是否提问。
+                        BorderedActionPill(title: question, icon: "text.bubble", primary: false) {
+                            query = question
+                            focused = true
+                        }
                     }
                 }
             }
@@ -707,15 +753,36 @@ struct SeekOverlayView: View {
                             paragraphId: nil,
                             title: entry.displayTitle,
                             source: entry.source.label,
-                            quote: entry.listPreview ?? entry.subtitle
+                            quote: TitleEcho.distinct(entry.listPreview ?? entry.subtitle, from: entry.displayTitle) ?? ""
                         )
-                        SeekResultRow(citation: citation, focused: idx == 0) {
+                        SeekResultRow(citation: citation, entry: entry, focused: idx == 0) {
                             store.open(entry.id, returnTo: .seek)
                         }
                     }
                 }
             }
         }
+    }
+
+    private func seekHint(_ title: String, _ detail: String, action: String, perform: @escaping () -> Void) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(title)
+                    .font(Palette.title(17).weight(.bold))
+                    .foregroundStyle(Palette.green)
+                Text(detail)
+                    .font(Palette.sans(12.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            ActionButton(title: action, face: .line, action: perform)
+                .fixedSize()
+        }
+        .padding(16)
+        .background(LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
     }
 
     private var recentQueriesStrip: some View {
@@ -854,10 +921,10 @@ private struct SeekCitationStrip: View {
             HStack(spacing: 8) {
                 Text("[\(index)]")
                     .font(Palette.sans(11).weight(.semibold))
-                    .foregroundStyle(Palette.rust)
+                    .foregroundStyle(Palette.green)
                     .padding(.horizontal, 6)
                     .frame(height: 19)
-                    .background(Palette.warm, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
 
                 Text(citation.title)
                     .font(Palette.sans(12).weight(.medium))
@@ -895,6 +962,8 @@ private struct SeekCitationStrip: View {
 
 private struct SeekResultRow: View {
     let citation: Citation
+    /// 本机还没有这条记录时为空，按笔记样式显示。
+    let entry: Entry?
     let focused: Bool
     let action: () -> Void
     @State private var hovered = false
@@ -905,12 +974,10 @@ private struct SeekResultRow: View {
         Button(action: action) {
             HStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    Image(systemName: citation.paragraphId == nil ? "lightbulb" : "book")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(Palette.green)
-                        .frame(width: 26, height: 26)
-                        .background(highlighted ? Palette.elevated : Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                    KindTile(kind: entry?.kind ?? .note,
+                             glyph: entry.map { $0.source == .voice ? .voice : $0.glyph }, size: 26)
+                        .accessibilityElement()
+                        .accessibilityLabel(entry?.kind.label ?? "记录")
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 7) {
@@ -923,10 +990,12 @@ private struct SeekResultRow: View {
                                 .foregroundStyle(Palette.muted)
                                 .lineLimit(1)
                         }
-                        Text(citation.quote)
-                            .font(Palette.sans(12))
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(1)
+                        if let quote = TitleEcho.distinct(citation.quote, from: citation.title) {
+                            Text(quote)
+                                .font(Palette.sans(12))
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                        }
                     }
 
                     Spacer(minLength: 8)
@@ -1026,17 +1095,17 @@ struct ExcerptView: View {
             Text("精选知识").font(Palette.title(29)).foregroundStyle(Palette.green)
             if store.api == nil {
                 HStack(spacing: 10) {
-                    Text("当前仅本机模式：配对服务器后才可预览目标差异并写入外部知识库。")
+                    Text("连接服务器后，才能预览差异并写入外部知识库。")
                         .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.orange)
+                        .foregroundStyle(Palette.ink)
                     Spacer()
-                    ActionButton(title: "去配对", face: .line) {
+                    ActionButton(title: "连接服务器", face: .line) {
                         dismiss()
                         store.openSettingsOverlay(tab: .sync)
                     }
                 }
                 .padding(10)
-                .background(Palette.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8))
             }
             Text("拟写入的摘录").fontWeight(.semibold)
             TextEditor(text: $item.text).font(Palette.sans()).frame(height: 108).accessibilityLabel("拟写入的摘录")
@@ -1047,7 +1116,7 @@ struct ExcerptView: View {
             }.pickerStyle(.menu).pointer()
             if let capability = store.capabilities?.knowledge.first(where: { $0.target == item.target }) {
                 if let location = capability.location { Text(location).foregroundStyle(Palette.muted) }
-                if !capability.available { Text(capability.reason ?? "该目标当前不可写入。").foregroundStyle(Palette.orange) }
+                if !capability.available { FailureLabel(capability.reason ?? "该目标当前不可写入。") }
             }
             if ready, let diff = item.preview {
                 Text(item.destination ?? item.target.label).fontWeight(.semibold).textSelection(.enabled)
@@ -1058,7 +1127,7 @@ struct ExcerptView: View {
                 }
                 .frame(height: 122).background(Palette.parchment)
             }
-            if let error = item.error { Text(error).foregroundStyle(Palette.orange).font(Palette.sans(12)) }
+            if let error = item.error { FailureLabel(error, size: 12) }
             Text("只写入摘录与来源。预览和取消不会写入目标库。").font(Palette.sans(12)).foregroundStyle(Palette.muted)
             HStack {
                 Spacer()

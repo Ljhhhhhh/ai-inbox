@@ -33,18 +33,21 @@ internal object TodoTime {
         return "$day ${format(at, zone, "HH:mm")}"
     }
 
-    /** 按钮和列表里的短写法：今天 15:00、明天 09:00、25 日 09:00、1 月 3 日 09:00。 */
+    /** 同月的其他日期只显示日，不重复月份。 */
     fun short(at: Instant, now: Instant, zone: ZoneId): String {
         val then = at.atZone(zone).toLocalDate()
         val today = now.atZone(zone).toLocalDate()
-        val pattern = when {
-            dayDistance(at, now, zone) == 0L -> "今天 HH:mm"
-            dayDistance(at, now, zone) == 1L -> "明天 HH:mm"
-            then.year != today.year -> "yyyy 年 M 月 d 日 HH:mm"
-            then.month != today.month -> "M 月 d 日 HH:mm"
-            else -> "d 日 HH:mm"
+        val pattern = when (dayDistance(at, now, zone)) {
+            -1L -> "'昨天' HH:mm"
+            0L -> "'今天' HH:mm"
+            1L -> "'明天' HH:mm"
+            else -> when {
+                then.year != today.year -> "yyyy 年 M 月 d 日 HH:mm"
+                then.month != today.month -> "M 月 d 日 HH:mm"
+                else -> "d 日 HH:mm"
+            }
         }
-        return format(at, zone, pattern.replace("今天", "'今天'").replace("明天", "'明天'"))
+        return format(at, zone, pattern)
     }
 
     fun zoneName(zone: ZoneId): String =
@@ -65,6 +68,7 @@ internal object TodoTime {
         }
         val minutes = -millis / 60_000
         return when {
+            dayDistance(at, now, zone) == -1L -> "已过 1 天"
             minutes < 1 -> "刚刚到期"
             minutes < 60 -> "已过 $minutes 分钟"
             minutes < 24 * 60 -> "已过 ${minutes / 60} 小时"
@@ -149,7 +153,7 @@ internal fun todoSections(records: List<JSONObject>, now: Instant): List<Pair<To
 internal fun JSONObject.openTask(): Boolean = str("type") == "task" && str("deleted_at").isEmpty() &&
     str("reminder_state") !in listOf("completed", "cancelled")
 
-internal enum class Tone { Green, Orange, Rust, Muted }
+internal enum class Tone { Green, Orange, Muted }
 
 /**
  * 提醒记录里一条的文字。服务端会写 confirmed、rescheduled、due、completed、cancelled；
@@ -215,7 +219,7 @@ internal fun reminderCardModel(record: JSONObject, now: Instant, canNotify: Bool
     if (at != null && !at.isAfter(now)) {
         val arrived = delivered || setup == "delivered"
         return timed(record.str("remind_at"), ReminderCardModel(
-            "提醒时间到了", Tone.Rust, relative = relative, warm = true,
+            "提醒时间到了", Tone.Orange, relative = relative, warm = true,
             note = when {
                 arrived -> "已送达"
                 !canNotify -> "系统通知关闭，仅在应用内显示。"
@@ -224,13 +228,13 @@ internal fun reminderCardModel(record: JSONObject, now: Instant, canNotify: Bool
             offerNotifications = !canNotify))
     }
     val card = when {
-        !canNotify -> ReminderCardModel("目前只在应用内提醒", Tone.Rust, note = "系统通知已关闭，手机不会弹出提醒。",
+        !canNotify -> ReminderCardModel("目前只在应用内提醒", Tone.Muted, note = "系统通知已关闭，手机不会弹出提醒。",
             offerNotifications = true)
         alarm.endsWith(":registered") -> ReminderCardModel("本机已设提醒", Tone.Green)
-        alarm.endsWith(":inexact") -> ReminderCardModel("本机已设近似提醒", Tone.Orange)
+        alarm.endsWith(":inexact") -> ReminderCardModel("本机已设近似提醒", Tone.Green)
         setup == "registered" -> ReminderCardModel("主提醒设备已登记", Tone.Green)
         setup == "delivered" -> ReminderCardModel("已送达", Tone.Green)
-        else -> ReminderCardModel("已保存时间，等待登记", Tone.Orange)
+        else -> ReminderCardModel("已保存时间，等待登记", Tone.Muted)
     }
     return timed(record.str("remind_at"), card.copy(relative = relative))
 }

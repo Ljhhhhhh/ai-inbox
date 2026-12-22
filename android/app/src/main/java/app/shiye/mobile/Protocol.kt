@@ -38,7 +38,32 @@ import javax.crypto.spec.GCMParameterSpec
 
 private const val KEY_ALIAS = "app.shiye.mobile.device"
 private val DEFAULT_BASE_URL: String get() = if (BuildConfig.DEBUG) "http://10.0.2.2:18741" else ""
-private val LAST_WRITE_WINS_FIELDS = setOf("bookmarked", "read_paragraph_id")
+private val LAST_WRITE_WINS_FIELDS = setOf("bookmarked", "read_paragraph_id", "read")
+
+internal enum class ItemFlag(val field: String) {
+    Bookmark("bookmarked"), Read("read");
+
+    fun supported(item: JSONObject?): Boolean = item != null && (this == Bookmark || item.opt(field) is Boolean)
+}
+
+internal fun itemFlagPatch(change: JSONObject, current: JSONObject?): JSONObject? {
+    val patch = json("base_version" to (current?.optLong("version") ?: 0L))
+    for (flag in ItemFlag.entries) {
+        val value = change.opt(flag.field)
+        if (value is Boolean && flag.supported(current)) patch.put(flag.field, value)
+    }
+    return patch.takeIf { it.length() > 1 }
+}
+
+internal fun applyPendingItemFlags(remote: JSONObject, pending: List<Pending>): JSONObject = remote.apply {
+    for (op in pending.filter { it.kind == "item_flag" }) {
+        val change = op.payload.optJSONObject("body") ?: op.payload
+        val patch = itemFlagPatch(change, this) ?: continue
+        for (flag in ItemFlag.entries) {
+            if (patch.has(flag.field)) put(flag.field, patch.getBoolean(flag.field))
+        }
+    }
+}
 private val jsonType = "application/json; charset=utf-8".toMediaType()
 
 internal fun canRebaseRecordPatch(
@@ -129,6 +154,7 @@ object Protocol {
             put("source_type", src.str("kind"))
             put("audio_id", audio?.str("id").orEmpty())
             put("audio_state", audio?.str("state").orEmpty())
+            audio?.optLong("duration_ms")?.takeIf { it > 0L }?.let { put("voice_duration", it) }
             put("transcript", transcript.str("text"))
             put("transcript_state", transcript.str("state"))
             put("transcript_error", transcript.optJSONObject("error")?.str("message").orEmpty())
@@ -194,7 +220,7 @@ object Protocol {
         "title" to record.str("title").takeIf { it.isNotBlank() && record.str("title_source") != "auto" },
         "note" to record.str("note"),
         "capture_mode" to if (record.str("processing_mode") == "think") "think" else "save_only",
-        "captured_at" to record.str("created_at"),
+        "captured_at" to record.captureTime(),
         "timezone" to record.str("timezone"),
         "attachments" to JSONArray().apply { attachments.forEach(::put) }
     )
@@ -205,6 +231,8 @@ class Network(private val context: Context) {
     private val token = DeviceToken(context)
     val base: String get() = configuredBase().ifBlank { DEFAULT_BASE_URL }
     val paired: Boolean get() = token.read().isNotEmpty()
+    /** 配过对就算，登录失效后仍为 true；只有从未连接过服务器时才是 false。 */
+    val everPaired: Boolean get() = paired || configuredServerId().isNotBlank()
     val needsServerRecovery: Boolean
         get() = paired && (configuredBase().isBlank() || configuredServerId().isBlank() || configuredDeviceId().isBlank())
 
@@ -487,7 +515,15 @@ class Network(private val context: Context) {
 
     private fun targetPath(op: Pending): String = "/items/${op.target}"
 
-    private fun wire(op: Pending): JSONObject {
+    private fun wire(op: Pending): JSONObject? {
+        if (op.kind == "item_flag") {
+            val current = store.record(op.target)
+            val frozen = op.payload.optJSONObject("body")
+            val patch = itemFlagPatch(frozen ?: op.payload, current) ?: return null
+            // 重试沿用第一次发送的版本和请求内容。
+            if (frozen != null) return op.payload.takeIf { frozen.length() == patch.length() }
+            return json("method" to "PATCH", "path" to targetPath(op), "body" to patch).also { store.freeze(op, it) }
+        }
         if (op.payload.has("method")) return op.payload
         val item = targetPath(op)
         val local = store.record(op.target)
@@ -525,6 +561,10 @@ class Network(private val context: Context) {
 
     private fun push(op: Pending) {
         val wire = wire(op)
+        if (wire == null) {
+            store.acknowledge(op)
+            return
+        }
         if (op.kind == "reminder" && wire.str("method") == "DELETE" &&
             wire.str("path").endsWith("base_version=0")) {
             store.acknowledge(op)
@@ -615,7 +655,7 @@ class Network(private val context: Context) {
                     val op = store.pending().firstOrNull { it.id == operationId } ?: return@forEach
                     val terminal = op.kind in listOf("task", "delete")
                     val existingConflict = store.conflict(op.target)
-                    val blockedByConflict = existingConflict != null &&
+                    val blockedByConflict = existingConflict != null && op.kind != "item_flag" &&
                         !(existingConflict.str("conflict_kind") == "reminder" && op.kind == "delivery")
                     if (!terminal && (op.target in blocked || blockedByConflict)) return@forEach
                     val failureMode = store.get("pending_error:${op.id}")

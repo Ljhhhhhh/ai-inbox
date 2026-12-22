@@ -91,10 +91,7 @@ struct AddPhoneCard: View {
             }
 
             if let problem {
-                Text(problem)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.rust)
-                    .textSelection(.enabled)
+                FailureLabel(problem, size: 12)
             }
 
             if let invite {
@@ -110,10 +107,7 @@ struct AddPhoneCard: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         if case .unreachable(let reason) = invite {
-                            Text(reason)
-                                .font(Palette.sans(12))
-                                .foregroundStyle(Palette.rust)
-                                .fixedSize(horizontal: false, vertical: true)
+                            FailureLabel(reason, size: 12)
                         } else {
                             Text("在手机上打开拾页，点「扫码连接服务器」，对准这个二维码。")
                                 .font(Palette.sans(12))
