@@ -42,7 +42,7 @@ class ProtocolTest {
         assertEquals("save_only", wire.getString("capture_mode"))
         assertTrue(wire.isNull("type"))
         assertTrue(captured.str("source_url").endsWith("/sample"))
-        assertEquals("仅保存", recordState(Capture.record("一个想法", "", "", false, null)))
+        assertEquals("", recordState(Capture.record("一个想法", "", "", false, null)))
         assertEquals("think", Protocol.create(Capture.record("一个想法", "", "", true, null), null).str("capture_mode"))
     }
 

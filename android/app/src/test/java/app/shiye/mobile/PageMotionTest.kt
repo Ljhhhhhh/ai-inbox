@@ -5,8 +5,8 @@ import org.junit.Test
 
 class PageMotionTest {
     @Test fun sectionsShareOneLayerWhileDetailsKeepTheirOwn() {
-        for (from in listOf("inbox", "review", "archive")) {
-            for (to in listOf("inbox", "review", "archive") - from) {
+        for (from in listOf("inbox", "review", "archive", "bookmarks")) {
+            for (to in listOf("inbox", "review", "archive", "bookmarks") - from) {
                 assertEquals(pageLayer(from), pageLayer(to))
             }
         }

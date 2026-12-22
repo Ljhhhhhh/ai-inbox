@@ -62,7 +62,8 @@ private data class Choice<T>(
 private val sections = listOf(
     Choice("inbox", "收件箱", R.drawable.shiye_inbox),
     Choice("review", "今日回顾", R.drawable.shiye_review),
-    Choice("archive", "归档", R.drawable.shiye_archive)
+    Choice("archive", "归档", R.drawable.shiye_archive),
+    Choice("bookmarks", "书签", R.drawable.shiye_bookmark)
 )
 
 // 默认「想法」排在第一位，移除自动识别

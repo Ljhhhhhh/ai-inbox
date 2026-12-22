@@ -93,7 +93,7 @@ class QuickDraftTest {
         assertEquals(SyncBadge.None, badge(paired = true, ever = true, waiting = false))
         val reading = QuickDraft("https://example.org").record()
         assertEquals("连接后可提炼", recordState(reading, paired = false))
-        assertEquals("", recordState(reading, paired = true))
+        assertEquals("待提炼", recordState(reading, paired = true))
     }
 
     @Test(expected = IllegalArgumentException::class)

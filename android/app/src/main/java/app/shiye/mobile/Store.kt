@@ -13,7 +13,7 @@ import java.io.File
 data class Pending(val id: String, val target: String, val kind: String, val payload: JSONObject, val error: String)
 
 class Store private constructor(private val context: Context) :
-    SQLiteOpenHelper(context, "shiye.db", null, 1) {
+    SQLiteOpenHelper(context, "shiye.db", null, 2) {
     val changes = MutableStateFlow(0L)
 
     init {
@@ -40,7 +40,10 @@ class Store private constructor(private val context: Context) :
         db.execSQL("CREATE TABLE delivered(id TEXT PRIMARY KEY, revision TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // 重新拉取收录时间，同时保留离线副本和待传队列。
+        if (oldVersion < 2) db.meta("cursor", "")
+    }
 
     @Synchronized
     private fun update(block: (SQLiteDatabase) -> Unit) {
@@ -78,7 +81,7 @@ class Store private constructor(private val context: Context) :
         buildList {
             while (cursor.moveToNext()) add(JSONObject(cursor.getString(0)))
         }
-    }.sortedByDescending { it.str("created_at") }
+    }.sortedByDescending { epoch(it.captureTime()) }
 
     fun record(id: String): JSONObject? = readableDatabase.rawQuery(
         "SELECT payload FROM records WHERE id=?", arrayOf(id)
@@ -97,7 +100,7 @@ class Store private constructor(private val context: Context) :
             val note = record.str("original_text").replace(url, "").trim()
             if (note.isNotBlank()) {
                 val notes = previous.optJSONArray("capture_notes") ?: JSONArray()
-                notes.put(json("text" to note, "captured_at" to now()))
+                notes.put(json("text" to note, "captured_at" to record.captureTime()))
                 save(previous.put("capture_notes", notes))
             }
             return previous.str("id") to true
@@ -127,6 +130,7 @@ class Store private constructor(private val context: Context) :
                     ), uuid())
                 }
             } else {
+                edited.retainItemFlags(previous)
                 val patch = json("base_version" to previous.optLong("version"))
                 for ((local, wire) in listOf("title" to "title", "body_text" to "body_text", "note" to "note",
                     "type" to "type", "archived" to "archived", "read_paragraph_id" to "read_paragraph_id")) {
@@ -179,17 +183,37 @@ class Store private constructor(private val context: Context) :
                 val notes = edited.objects("capture_notes")
                 if (notes.size > previous.objects("capture_notes").size) {
                     db.enqueue("duplicate", id, edited.copy().put("id", uuid())
-                        .put("original_text", notes.last().str("text")), uuid())
+                        .put("original_text", notes.last().str("text"))
+                        .put("captured_at", notes.last().str("captured_at").ifBlank { now() }), uuid())
                 }
             }
         }
     }
 
     @Synchronized
+    internal fun setItemFlag(id: String, flag: ItemFlag, value: Boolean): Boolean {
+        val current = record(id) ?: return false
+        if (!flag.supported(current) || current.str("deleted_at").isNotBlank() ||
+            current.optBoolean(flag.field) == value) return false
+        update { db ->
+            db.store(current.put(flag.field, value))
+            db.enqueue("item_flag", id, json(flag.field to value), uuid())
+        }
+        return true
+    }
+
+    private fun JSONObject.retainItemFlags(current: JSONObject) = apply {
+        for (flag in ItemFlag.entries) put(flag.field, current.opt(flag.field))
+    }
+
+    @Synchronized
     fun action(kind: String, target: String, payload: JSONObject, local: JSONObject? = null): String {
         val id = uuid()
         update { db ->
-            if (local != null) db.store(local)
+            if (local != null) {
+                val current = record(target)
+                db.store(if (current == null) local else local.copy().retainItemFlags(current))
+            }
             if (kind == "task" && payload.str("status") in listOf("done", "dropped")) {
                 db.delete("outbox", "target=? AND kind IN ('reminder','delivery')", arrayOf(target))
                 db.delete("conflicts", "id=?", arrayOf(target))
@@ -219,6 +243,15 @@ class Store private constructor(private val context: Context) :
                     sentVersion: Long = 0L, patchedFields: Set<String> = emptySet()) = update { db ->
         db.delete("outbox", "id=?", arrayOf(op.id))
         if (mergedFrom.isNotEmpty() && mergedFrom == op.target && op.kind == "create") {
+            if (remote != null) {
+                pending().filter { it.target == mergedFrom && it.kind == "item_flag" }.forEach { change ->
+                    val patch = itemFlagPatch(change.payload, remote)
+                    if (patch != null) {
+                        patch.remove("base_version")
+                        db.enqueue("item_flag", remote.str("id"), patch, uuid())
+                    }
+                }
+            }
             db.delete("records", "id=?", arrayOf(mergedFrom))
             db.delete("outbox", "target=?", arrayOf(mergedFrom))
             db.meta("redirect:$mergedFrom", remote?.str("id").orEmpty())
@@ -280,6 +313,7 @@ class Store private constructor(private val context: Context) :
             val repaired = current.copy().put("local_capture_notes", notes)
             val wireInput = current.copy().put("id", previousBody?.str("id") ?: previous.payload.str("id"))
                 .put("original_text", text).put("title", title).put("note", note)
+                .put("captured_at", previousBody?.str("captured_at").orEmpty().ifBlank { previous.payload.captureTime() })
             update { db ->
                 db.store(repaired)
                 db.replaceRequest(previous, wireInput)
@@ -381,7 +415,7 @@ class Store private constructor(private val context: Context) :
                 }
             }
         }
-        return merged
+        return applyPendingItemFlags(merged, dirty)
     }
 
     @Synchronized
@@ -540,7 +574,8 @@ class Store private constructor(private val context: Context) :
             blocked.forEach { db.delete("outbox", "id=?", arrayOf(it.id)) }
             val keep = keepLocal && remote.str("deleted_at").isEmpty() &&
                 !(remote.str("reminder_state") == "completed" && local.active())
-            val selected = if (keep) local.put("version", remote.optLong("version")) else mergeRemote(remote, local)
+            val selected = if (keep) local.put("version", remote.optLong("version"))
+                else mergeRemote(remote, local, activePending().filter { it.target == id && it.kind == "item_flag" })
             db.store(selected)
             if (keep) blocked.forEach { old ->
                 val request = (old.payload.optJSONObject("body") ?: old.payload).copy()

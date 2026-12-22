@@ -64,6 +64,12 @@ fun startSkill(store: Store, network: Network, record: JSONObject, skill: String
         .put("skill_id", skill).put("status", "queued").toString())
 }
 
+internal fun Store.conversationMessages(id: String): List<JSONObject> {
+    val remote = readPrefix("message:$id:")
+    val seen = remote.mapTo(hashSetOf()) { it.str("id") }
+    return remote + readPrefix("local_message:$id:").filter { it.str("id") !in seen }
+}
+
 @Composable
 internal fun ConversationPage(
     store: Store,
@@ -95,9 +101,7 @@ internal fun ConversationPage(
     var loadingAudioId by remember(id) { mutableStateOf("") }
     val selection = record.str("read_paragraph_id")
     val rows = remember(id, revision) {
-        val remote = store.readPrefix("message:$id:")
-        val seen = remote.mapTo(hashSetOf()) { it.str("id") }
-        (remote + store.readPrefix("local_message:$id:").filter { it.str("id") !in seen })
+        store.conversationMessages(id)
             .sortedWith(compareBy<JSONObject> { it.optLong("seq", Long.MAX_VALUE) }.thenBy { it.str("created_at") })
     }
     val pending = queue.filter { it.target == id && it.kind in listOf("message", "skill", "message_retry") }

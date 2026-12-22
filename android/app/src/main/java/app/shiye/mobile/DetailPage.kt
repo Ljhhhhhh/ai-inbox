@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -39,21 +43,36 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZonedDateTime
 import java.time.ZoneId
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject, queue: List<Pending>, revision: Long,
                         show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit,
-                        badge: SyncBadge, archive: (String) -> Unit, scheduled: (String) -> Unit) {
+                        badge: SyncBadge, archive: (String) -> Unit, scheduled: (String) -> Unit,
+                        canMarkRead: Boolean, suppressMarkRead: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = ShiyePalette
     val id = record.str("id")
     val kind = Kind.from(record.str("type"))
+    val marks = remember(record) { record.assessmentMarks() }
+    val highlights = remember(record) { record.readingHighlights(3) }
+    val judgment = remember(id) { BringIntoViewRequester() }
+    var summaryVisible by remember(id) { mutableStateOf(false) }
+    var highlightsVisible by remember(id) { mutableStateOf(false) }
+    val autoRead = canMarkRead && record.unread() && (summaryVisible || (highlights.isNotEmpty() && highlightsVisible))
+    LaunchedEffect(id, autoRead) {
+        if (autoRead) {
+            delay(1000L)
+            if (store.record(id)?.unread() == true && store.setItemFlag(id, ItemFlag.Read, true)) sync()
+        }
+    }
     val pending = queue.filter { it.target == id }
     val conflict = remember(id, revision) { store.conflict(id) }
     val audio = record.str("audio_id")
@@ -148,6 +167,20 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                             )
                         item(if (edit) "取消编辑" else "编辑",
                             { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) }) { toggleEdit() }
+                        val bookmarked = record.optBoolean("bookmarked")
+                        item(if (bookmarked) "取消书签" else "加书签",
+                            { Icon(painterResource(if (bookmarked) R.drawable.shiye_bookmark_filled else R.drawable.shiye_bookmark),
+                                null, Modifier.size(18.dp), tint = colors.ink) }) {
+                            if (store.setItemFlag(id, ItemFlag.Bookmark, !bookmarked)) sync()
+                        }
+                        if (record.hasReadingAnalysis() && ItemFlag.Read.supported(record) &&
+                            !record.optBoolean("archived")) {
+                            item("标为未读",
+                                { Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(colors.pine)) }) {
+                                suppressMarkRead()
+                                if (store.setItemFlag(id, ItemFlag.Read, false)) sync()
+                            }
+                        }
                         item("精选到知识库",
                             { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) }) {
                             go("memory:$id")
@@ -187,6 +220,19 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                 // 标题只是正文开头时，直接按正文排版，不重复显示。
                 val short = kind != Kind.article && repeats(record.str("title"), recordText)
                 if (!short) Title(record.str("title"), big = false)
+                if (highlights.isNotEmpty()) {
+                    FlowRow(Modifier.onGloballyPositioned { highlightsVisible = !it.boundsInWindow().isEmpty },
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        highlights.forEach { mark ->
+                            ReadingChip(mark.str("level_label"), negative = mark.assessmentTone() < 0)
+                        }
+                        Text("全部 ${marks.size} 项",
+                            Modifier.clickable(role = Role.Button) { scope.launch { judgment.bringIntoView() } }
+                                .heightIn(min = 36.dp).wrapContentHeight().padding(horizontal = 8.dp),
+                            color = colors.quiet, fontSize = 13.sp)
+                    }
+                }
                 KindMeta(record)
                 if (short) Text(recordText.trim(), fontSize = 17.sp, lineHeight = 28.sp, color = colors.ink)
                 else if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
@@ -351,7 +397,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         }
         val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
-            Kind.article -> ReadingCard(record, show, go, network, sync)
+            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync) { summaryVisible = it }
             Kind.task -> {
                 val now = rememberNow()
                 val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
@@ -407,7 +453,7 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                     val updated = record.copy().put("title", draftTitle.trim()).put("body_text", draftBody).put("note", draftNote)
                     if (draftType != kind.name) {
                         val zone = runCatching { ZoneId.of(record.str("timezone")) }.getOrDefault(ZoneId.systemDefault())
-                        val captured = epoch(record.str("created_at"))?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
+                        val captured = epoch(record.captureTime())?.let { java.time.Instant.ofEpochMilli(it).atZone(zone) }
                             ?: ZonedDateTime.now(zone)
                         val proposal = Capture.suggested(draftBody, captured).takeIf { draftType == Kind.task.name }
                         updated.put("type", draftType).put("type_source", "user")
@@ -500,7 +546,7 @@ private fun KindMeta(record: JSONObject) {
     val colors = ShiyePalette
     val kind = Kind.from(record.str("type"))
     val last = record.str("category").takeIf { kind == Kind.article && it.isNotBlank() }
-        ?: instantOf(record.str("created_at"))?.let { TodoTime.headline(it, rememberNow(), ZoneId.systemDefault()) }
+        ?: instantOf(record.captureTime())?.let { TodoTime.headline(it, rememberNow(), ZoneId.systemDefault()) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Icon(painterResource(kind.icon), null, Modifier.size(14.dp), tint = kind.tint(colors))
         Text(listOfNotNull(kind.label, Capture.sourceLabel(record.str("source_type")), last).joinToString(" · "),
@@ -522,7 +568,9 @@ private fun DetailBar(primary: Pair<String, () -> Unit>, extra: @Composable Colu
 }
 
 @Composable
-private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit) {
+private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: BringIntoViewRequester,
+                        show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit,
+                        summaryVisibility: (Boolean) -> Unit) {
     val context = LocalContext.current
     val id = record.str("id")
     val source = record.str("source_url")
@@ -569,7 +617,9 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
         val verdict = record.str("verdict")
         if (verdict.isNotBlank()) ReadingChip(verdict)
         Section("内容提炼")
-        Text(record.str("summary"), style = MaterialTheme.typography.bodyLarge)
+        Text(record.str("summary"),
+            Modifier.onGloballyPositioned { summaryVisibility(!it.boundsInWindow().isEmpty) },
+            style = MaterialTheme.typography.bodyLarge)
     }
     val points = record.optJSONArray("key_points")?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
     if (summarized && points.isNotEmpty()) {
@@ -583,13 +633,14 @@ private fun ReadingCard(record: JSONObject, show: (String) -> Unit, go: (String)
             }
         }
     }
-    val marks = record.objects("assessments").filter { it.str("label").isNotBlank() && it.str("level_label").isNotBlank() }
     if (summarized && marks.isNotEmpty()) {
-        Section("内容判断")
-        CardGroup {
-            marks.forEachIndexed { index, mark ->
-                if (index > 0) Line()
-                AssessmentRow(mark)
+        Column(Modifier.bringIntoViewRequester(judgment), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Section("内容判断")
+            CardGroup {
+                marks.forEachIndexed { index, mark ->
+                    if (index > 0) Line()
+                    AssessmentRow(mark)
+                }
             }
         }
     }
@@ -624,18 +675,19 @@ internal fun assessmentTone(dimension: String, level: String, higherIsBetter: Bo
 }
 
 @Composable
-private fun ReadingChip(text: String) {
+private fun ReadingChip(text: String, negative: Boolean = false) {
     val colors = ShiyePalette
-    Text(text, Modifier.clip(RoundedCornerShape(50)).background(colors.moss).padding(horizontal = 10.dp, vertical = 4.dp),
-        color = colors.pine, fontSize = 12.sp)
+    val tint = if (negative) colors.rust else colors.pine
+    val fill = if (negative) colors.composerSurface else colors.moss
+    Text(text, Modifier.clip(RoundedCornerShape(50)).background(fill).padding(horizontal = 10.dp, vertical = 4.dp),
+        color = tint, fontSize = 12.sp)
 }
 
 /** 一行一个维度：名称在左，圆点和结论在右；点开看判断理由。 */
 @Composable
 private fun AssessmentRow(mark: JSONObject) {
     val colors = ShiyePalette
-    val tone = assessmentTone(mark.str("dimension"), mark.str("level"),
-        if (mark.has("higher_is_better") && !mark.isNull("higher_is_better")) mark.optBoolean("higher_is_better") else null)
+    val tone = mark.assessmentTone()
     val accent = when {
         tone == 1 -> colors.green
         tone == -1 -> colors.rust
@@ -1026,7 +1078,7 @@ private fun TaskMasthead(record: JSONObject, recordText: String, showBody: Boole
     val colors = ShiyePalette
     val title = record.str("title")
     val zone = ZoneId.systemDefault()
-    val created = instantOf(record.str("created_at"))
+    val created = instantOf(record.captureTime())
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             if (record.done()) Box(contentAlignment = Alignment.Center) {
