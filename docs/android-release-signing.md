@@ -12,7 +12,7 @@ Android 系统通过 `applicationId`（`app.shiye.mobile`）+ **APK 签名证书
 
 1. **隔离工具目录调试密钥**：`android/.tooling/user/debug.keystore`（证书 SHA-256 `e5517e98...`）——早期按 `android/README.md` 设置 `ANDROID_USER_HOME="$PWD/.tooling/user"` 打出的 `android/dist/shiye-*-debug.apk` 使用该证书。
 2. **本机默认用户调试密钥**：`~/.android/debug.keystore`（证书 SHA-256 `42cb3577...`）——未显式传 `ANDROID_USER_HOME` 直接执行 `./gradlew :app:assembleDebug` 时，Gradle 静默回退到该证书。
-3. **持久化发布密钥**：`~/.config/shiye/android-release.jks`（证书 SHA-256 `5d6e88d9...`）——搭建 RackNerd OTA 时新建的正式 Release 密钥。
+3. **持久化发布密钥**：`~/.config/shiye/android-release.jks`（证书 SHA-256 `5d6e88d9...`）——搭建 OTA 更新时新建的正式 Release 密钥。
 
 由于 `debug` 与 `release` 未统一签名、且未对发布包做证书指纹强校验，导致在不同命令或不同构建类型间切换安装时反复触发「签名冲突」。
 
@@ -29,12 +29,18 @@ Android 系统通过 `applicationId`（`app.shiye.mobile`）+ **APK 签名证书
      ```text
      5d6e88d9e3aede91c11f41bdbe5222df6d1eaf2d41239610d505afa416eeaaad
      ```
-   - [android/scripts/publish_update.sh](../android/scripts/publish_update.sh) 每次上传前必须运行 `apksigner verify --verbose --print-certs` 并比对 `EXPECTED_CERT_SHA256`；只要指纹不一致或校验失败，立即中止发布，绝不允许把冲突包推上 RackNerd。
+   - [android/scripts/publish_update.sh](../android/scripts/publish_update.sh) 每次上传前必须运行 `apksigner verify --verbose --print-certs` 并比对 `EXPECTED_CERT_SHA256`；只要指纹不一致或校验失败，立即中止发布，绝不允许把冲突包推上更新服务器。
+   - 部署目标写在本机 `~/.config/shiye/publish.env`（不入库），发布脚本与 Gradle 都会读取。值不要加引号：
+     ```text
+     SHIYE_SSH_HOST=my-server
+     SHIYE_UPDATE_BASE_URL=https://inbox.example.com/android
+     ```
+     未配置时构建出的 App 不带默认更新地址。
 3. **禁止随意重生成 Keystore**：
    - 除非明确决定要求所有设备卸载重装，否则严禁重新运行 `keytool -genkeypair` 覆盖 `~/.config/shiye/android-release.jks`。
    - 换机或重装系统前必须备份 `~/.config/shiye/android-release.jks` 与 `~/.config/shiye/android-signing.properties`。
 4. **遗留调试包的一次性切换**：
-   - 如果手机上当前安装的是历史遗留的调试签名包（`e5517e98...` 或 `42cb3577...`），**必须先卸载旧包一次**，再从 `https://inbox.plusdoit.com/android/` 安装统一正式签名包（数据均在服务端，重新配对即可恢复）。完成这一次切换后，后续无论本地装包还是应用内 OTA 均可直接原地覆盖升级。
+   - 如果手机上当前安装的是历史遗留的调试签名包（`e5517e98...` 或 `42cb3577...`），**必须先卸载旧包一次**，再从 自己部署的更新页（`SHIYE_UPDATE_BASE_URL`） 安装统一正式签名包（数据均在服务端，重新配对即可恢复）。完成这一次切换后，后续无论本地装包还是应用内 OTA 均可直接原地覆盖升级。
 
 ---
 

@@ -11,7 +11,14 @@ if (versionPropsFile.exists()) {
 }
 def resolvedVersionCode = (project.findProperty('versionCode') ?: versionProps.getProperty('VERSION_CODE', '2')).toString().toInteger()
 def resolvedVersionName = (project.findProperty('versionName') ?: versionProps.getProperty('VERSION_NAME', '1.1.0')).toString()
-def resolvedUpdateManifestUrl = (project.findProperty('updateManifestUrl') ?: 'https://inbox.plusdoit.com/android/latest.json').toString()
+// 更新地址属于部署方私有配置：-PupdateManifestUrl 优先，其次读取本机 publish.env，都没有则留空
+def publishProps = new Properties()
+def publishPropsFile = new File(System.getProperty('user.home'), '.config/shiye/publish.env')
+if (publishPropsFile.exists()) {
+    publishPropsFile.withInputStream { publishProps.load(it) }
+}
+def publishBaseUrl = publishProps.getProperty('SHIYE_UPDATE_BASE_URL', '').replaceAll('/+$', '')
+def resolvedUpdateManifestUrl = (project.findProperty('updateManifestUrl') ?: (publishBaseUrl ? "${publishBaseUrl}/latest.json" : '')).toString()
 
 def signingProps = new Properties()
 def signingCandidates = [
