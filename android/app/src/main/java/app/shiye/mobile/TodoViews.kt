@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
@@ -253,9 +254,8 @@ private fun todoMeta(group: TodoGroup, record: JSONObject, now: Instant): String
     val at = instantOf(record.str("remind_at"))
     val proposed = instantOf(record.str("proposed_at"))
     return when (group) {
-        TodoGroup.Overdue -> at?.let { "${TodoTime.headline(it, now, zone)} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
+        TodoGroup.Overdue, TodoGroup.Tomorrow -> dueOf(record, now).text
         TodoGroup.Today -> at?.let { "${TodoTime.format(it, zone, "HH:mm")} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
-        TodoGroup.Tomorrow -> at?.let { TodoTime.format(it, zone, "HH:mm") }.orEmpty()
         TodoGroup.Later -> at?.let { TodoTime.headline(it, now, zone) }.orEmpty()
         TodoGroup.Proposed -> record.str("proposed_note").ifBlank {
             proposed?.let { "建议 ${TodoTime.short(it, now, zone)}，还没有确认" } ?: "时间待确认"
@@ -270,7 +270,7 @@ private fun todoMeta(group: TodoGroup, record: JSONObject, now: Instant): String
 @Composable
 private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now: Instant,
                     complete: () -> Unit, confirm: () -> Unit, retime: () -> Unit,
-                    bookmark: () -> Unit, open: () -> Unit) {
+                    more: (() -> Unit)?, open: () -> Unit) {
     val colors = ShiyePalette
     val warm = group == TodoGroup.Overdue
     val closed = group == TodoGroup.Done || group == TodoGroup.Cancelled
@@ -279,7 +279,8 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
             .border(1.dp, if (warm) colors.warmRule else colors.rule, shape)
-            .clickable(role = Role.Button, onClick = open)
+            .combinedClickable(role = Role.Button, onClick = open,
+                onLongClickLabel = "显示记录操作", onLongClick = more)
             .padding(end = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = if (proposed) Alignment.Top else Alignment.CenterVertically
     ) {
@@ -298,13 +299,14 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(record.str("title"), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, color = if (closed) colors.quiet else colors.ink)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(todoMeta(group, record, now), Modifier.weight(1f, fill = false), fontSize = 12.sp, lineHeight = 17.sp,
                     color = when (group) {
                         TodoGroup.Overdue -> colors.orangeText
                         TodoGroup.Proposed -> colors.orangeText
                         else -> colors.quiet
                     })
+                BookmarkMark(record)
                 SyncNotice(sync)
             }
             if (proposed) {
@@ -321,7 +323,6 @@ private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now:
                 }
             }
         }
-        BookmarkButton(record.optBoolean("bookmarked"), bookmark)
     }
 }
 
@@ -333,7 +334,7 @@ internal fun LazyListScope.todoList(
     toggle: (TodoGroup) -> Unit,
     sync: (JSONObject) -> RecordSync,
     complete: (JSONObject) -> Unit,
-    bookmark: (JSONObject) -> Unit,
+    onRowAction: (JSONObject, RecordRowAction) -> Unit,
     confirm: (JSONObject) -> Unit,
     retime: (JSONObject) -> Unit,
     open: (JSONObject) -> Unit
@@ -367,8 +368,10 @@ internal fun LazyListScope.todoList(
         }
         if (shown) items(rows, key = { it.str("id") }) { record ->
             Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
-                TodoRow(group, record, sync(record), now, { complete(record) }, { confirm(record) },
-                    { retime(record) }, { bookmark(record) }) { open(record) }
+                RecordRowMenu(record, { onRowAction(record, it) }) { more ->
+                    TodoRow(group, record, sync(record), now, { complete(record) }, { confirm(record) },
+                        { retime(record) }, more) { open(record) }
+                }
             }
         }
     }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -439,8 +440,16 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         return true
     }
     val archive: (String) -> Unit = { id -> if (setArchived(id, true)) archived = id }
-    val bookmark: (JSONObject) -> Unit = { item ->
-        if (store.setItemFlag(item.str("id"), ItemFlag.Bookmark, !item.optBoolean("bookmarked"))) sync()
+    val onRowAction: (JSONObject, RecordRowAction) -> Unit = { item, action ->
+        val id = item.str("id")
+        when (action) {
+            RecordRowAction.AddBookmark, RecordRowAction.RemoveBookmark ->
+                if (store.setItemFlag(id, ItemFlag.Bookmark, action == RecordRowAction.AddBookmark)) sync()
+            RecordRowAction.MarkRead, RecordRowAction.MarkUnread ->
+                if (store.setItemFlag(id, ItemFlag.Read, action == RecordRowAction.MarkRead)) sync()
+            RecordRowAction.Archive -> archive(id)
+            RecordRowAction.Restore -> if (setArchived(id, false)) show("已移回收件箱。")
+        }
     }
     fun schedule(id: String, time: String, action: String) {
         val current = store.record(id)?.takeIf { it.openTask() } ?: return
@@ -632,6 +641,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                 if (all) inboxAttention(filtered, clock, completing)
                                 else InboxAttention(emptyList(), 0, filtered)
                             }
+                            val attentionIds = remember(attention) { attention.rows.mapTo(hashSetOf()) { it.str("id") } }
                             val status: (JSONObject) -> RecordSync = {
                                 recordSync(it, pendingById[it.str("id")].orEmpty(), it.str("id") in conflicts)
                             }
@@ -653,7 +663,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                     ) {
                                         Box(side) {
                                             ItemRow(shown, status(item), recentId == itemId, clock, paired, discussion,
-                                                bookmark = { bookmark(item) }) { go("detail:$itemId") }
+                                                attention = itemId in attentionIds,
+                                                onRowAction = { onRowAction(item, it) }) { go("detail:$itemId") }
                                         }
                                     }
                                     Box(side) { Line() }
@@ -681,8 +692,13 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                     }
                                     if (attention.rows.isNotEmpty()) {
                                         item(key = "attention-heading") {
-                                            Text("需要处理", Modifier.padding(start = 24.dp, top = 14.dp, bottom = 2.dp),
-                                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ShiyePalette.orangeText)
+                                            Row(Modifier.padding(start = 24.dp, top = 14.dp, bottom = 2.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                                Box(Modifier.size(6.dp).clip(CircleShape).background(ShiyePalette.orange))
+                                                Text("需要处理", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                                                    color = ShiyePalette.orangeText)
+                                            }
                                         }
                                         items(attention.rows, key = { it.str("id") }, itemContent = renderRow)
                                         if (attention.overflow > 0) item(key = "attention-more") {
@@ -726,7 +742,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                     toggle = { openedGroups = if (it.name in openedGroups) openedGroups - it.name else openedGroups + it.name },
                                     sync = status,
                                     complete = complete,
-                                    bookmark = bookmark,
+                                    onRowAction = onRowAction,
                                     confirm = { schedule(it.str("id"), it.str("proposed_at"), "confirmed") },
                                     retime = { retiming = it.str("id") },
                                     open = { go("detail:${it.str("id")}") }

@@ -30,10 +30,23 @@ class ListLogicTest {
         val late = dueOf(task("scheduled", at(12, 22, 9).toString()), now)
         assertEquals("已过 5 小时 · 今天 09:00", late.text)
         assertEquals("已过 2 天 · 20 日 10:00", dueOf(task("scheduled", at(12, 20, 10).toString()), now).text)
+        val yesterday = LocalDate.of(2026, 12, 21).atTime(20, 57).atZone(zone).toInstant()
+        assertEquals("已过 1 天 · 昨天 20:57", dueOf(task("scheduled", yesterday.toString()), now).text)
+        assertEquals("明天 10:00", dueOf(task("scheduled", at(12, 23, 10).toString()), now).text)
         assertTrue(late.warn)
         assertEquals("按 25 日 09:00 提醒？", dueOf(task("proposed", proposed = at(12, 25, 9).toString()), now).text)
         assertFalse(dueOf(task("completed"), now).warn)
         assertEquals("无日期", dueOf(task("unscheduled"), now).text)
+    }
+
+    @Test
+    fun yesterdayAndTomorrowFollowReminderTimezoneAcrossYearBoundary() {
+        val start = LocalDate.of(2027, 1, 1).atTime(0, 30).atZone(zone).toInstant()
+        val yesterday = LocalDate.of(2026, 12, 31).atTime(23, 55).atZone(zone).toInstant()
+        val tomorrow = LocalDate.of(2027, 1, 2).atTime(10, 0).atZone(zone).toInstant()
+        assertEquals("昨天 23:55", TodoTime.short(yesterday, start, zone))
+        assertEquals("已过 1 天", TodoTime.relative(yesterday, start, zone))
+        assertEquals("明天 10:00", TodoTime.short(tomorrow, start, zone))
     }
 
     @Test

@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -102,10 +103,12 @@ internal fun Modifier.pressFeedback(source: MutableInteractionSource, enabled: B
 }
 
 @Composable
-internal fun PressScale(modifier: Modifier = Modifier, action: () -> Unit, content: @Composable () -> Unit) {
+internal fun PressScale(modifier: Modifier = Modifier, action: () -> Unit,
+                        more: (() -> Unit)? = null, content: @Composable () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(modifier.pressFeedback(source, true)
-        .clickable(source, LocalIndication.current, role = Role.Button, onClick = action)) { content() }
+        .combinedClickable(source, LocalIndication.current, role = Role.Button, onClick = action,
+            onLongClickLabel = if (more != null) "显示记录操作" else null, onLongClick = more)) { content() }
 }
 
 @Composable
