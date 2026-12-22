@@ -34,6 +34,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem?
     var syncTimer: Timer?
     var captureWasExternal = false
+    private weak var hiddenTitlebar: NSWindow?
+    private var suppressTitlebar = false
 
     override init() {
         let env = ProcessInfo.processInfo.environment
@@ -100,15 +102,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.title = "拾页"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
+            // 空的 unified 工具栏让系统把红绿灯在 52pt 头部内垂直居中。
+            window.titlebarSeparatorStyle = .none
+            window.toolbarStyle = .unified
+            window.toolbar = NSToolbar()
             window.isReleasedWhenClosed = false
             window.minSize = NSSize(width: 960, height: 560)
             window.backgroundColor = Palette.nsPaper
             window.delegate = self
-            window.contentViewController = NSHostingController(rootView: MainView(store: store, capture: { [weak self] in
+            let main = NSHostingController(rootView: MainView(store: store, capture: { [weak self] in
                 self?.toggleCapture()
             }, saveShortcut: { [weak self] code, modifiers, enabled in
                 self?.applyShortcut(code, modifiers, enabled)
             }))
+            // 尺寸由窗口决定：避免工具栏安全区被叠加进最小高度。
+            main.sizingOptions = []
+            window.contentViewController = main
             window.setContentSize(NSSize(width: 1280, height: 780))
             window.center()
             mainWindow = window
@@ -170,6 +179,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
         panel?.makeKeyAndOrderFront(nil)
+    }
+
+    // 全屏时让系统自动隐藏标题栏与工具栏（连同红绿灯），否则用户设置为常显菜单栏时会盖住头部。
+    func window(_ window: NSWindow, willUseFullScreenPresentationOptions proposed: NSApplication.PresentationOptions)
+        -> NSApplication.PresentationOptions {
+        window === mainWindow ? [.fullScreen, .autoHideDock, .autoHideMenuBar, .autoHideToolbar] : proposed
+    }
+
+    // 菜单栏在全屏里常显时，系统会忽略自动隐藏，标题栏子窗口常驻并盖住头部，只能自行隐藏。
+    // 此时退出全屏仍可用菜单栏「窗口」里的全屏项；菜单栏自动隐藏时交给系统处理。
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        // 过渡动画刚结束时 AppKit 还会改写透明度，稍后再开始。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, mainWindow?.styleMask.contains(.fullScreen) == true else { return }
+            suppressTitlebar = true
+            hideFullScreenTitlebar()
+        }
+    }
+
+    // 切走再切回等时机系统会重新显示标题栏，随窗口更新校正。
+    func windowDidUpdate(_ notification: Notification) {
+        if suppressTitlebar && notification.object as? NSWindow === mainWindow { hideFullScreenTitlebar() }
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        suppressTitlebar = false
+        hiddenTitlebar?.alphaValue = 1
+        hiddenTitlebar?.ignoresMouseEvents = false
+        hiddenTitlebar = nil
+    }
+
+    private func hideFullScreenTitlebar() {
+        guard !NSApp.currentSystemPresentationOptions.contains(.autoHideMenuBar),
+              let window = mainWindow, let bar = window.standardWindowButton(.closeButton)?.window, bar !== window,
+              bar.alphaValue != 0 || !bar.ignoresMouseEvents else { return }
+        bar.alphaValue = 0
+        bar.ignoresMouseEvents = true
+        hiddenTitlebar = bar
     }
 
     func windowDidMove(_ notification: Notification) {

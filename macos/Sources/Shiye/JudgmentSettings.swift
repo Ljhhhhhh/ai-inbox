@@ -807,7 +807,6 @@ struct JudgmentSettingsSection: View {
     private var stickyUnsavedBar: some View {
         let problem = draft?.problem
         return HStack(spacing: 0) {
-            Rectangle().fill(Palette.orange).frame(width: 3.5)
             HStack(spacing: 10) {
                 Circle().fill(Palette.orange).frame(width: 7, height: 7)
                 if let problem {
@@ -872,7 +871,9 @@ struct JudgmentSettingsSection: View {
             .padding(.horizontal, 14)
         }
         .frame(height: 52)
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .background(
+            LinearGradient(colors: [Palette.elevated, Palette.unsavedFade], startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Palette.orange.opacity(0.42), lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .shadow(color: Color.black.opacity(0.14), radius: 18, y: 8)
