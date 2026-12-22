@@ -34,7 +34,8 @@ enum Palette {
     static let onGreen = Color(nsColor: dynamic((252, 251, 246), (14, 36, 30)))
     static let paper = Color(nsColor: nsPaper)
     /// 橙：品牌（折角、光标）和「需要你处理」的图形，不用于小字。
-    static let orange = Color(nsColor: dynamic((218, 83, 43), (235, 111, 73)))
+    static let nsDue = dynamic((218, 83, 43), (235, 111, 73))
+    static let orange = Color(nsColor: nsDue)
     static let ink = Color(nsColor: dynamic((28, 48, 42), (230, 236, 232)))
     static let muted = Color(nsColor: dynamic((96, 113, 106), (148, 168, 160)))
     static let selected = Color(nsColor: dynamic((227, 238, 230), (27, 40, 36)))

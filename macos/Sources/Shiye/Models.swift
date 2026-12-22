@@ -173,6 +173,8 @@ struct Entry: Codable, Identifiable, Equatable {
     var captureMode: String?
     var supplementalText: String?
     var bookmarked: Bool?
+    /// 只有服务端返回过这个字段才有值；没有时当作已读，也绝不发送。
+    var read: Bool?
     var messages: [Message] = []
     var skill: Skill = .general
     var reminder: Reminder?

@@ -161,6 +161,7 @@ private struct SkillPickerPopover: View {
 private struct RecordActionsPopover: View {
     let entry: Entry
     let onArchive: () -> Void
+    let onToggleRead: () -> Void
     let onCorrectKind: (Kind) -> Void
     let onDelete: () -> Void
     @State private var open = false
@@ -189,10 +190,19 @@ private struct RecordActionsPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 DetailPopoverRow(
                     icon: entry.archived ? "tray.and.arrow.up" : "archivebox",
-                    title: entry.archived ? "恢复到收件箱" : "归档"
+                    title: entry.archived ? "移回收件箱" : "归档"
                 ) {
                     open = false
                     onArchive()
+                }
+                if entry.canToggleRead {
+                    DetailPopoverRow(
+                        icon: entry.read == false ? "envelope.open" : "envelope.badge",
+                        title: entry.read == false ? "标为已读" : "标为未读"
+                    ) {
+                        open = false
+                        onToggleRead()
+                    }
                 }
                 Rectangle()
                     .fill(Palette.line.opacity(0.55))
@@ -609,6 +619,7 @@ struct DetailView: View {
                 RecordActionsPopover(
                     entry: entry,
                     onArchive: { store.archive(entry); Task { await store.sync() } },
+                    onToggleRead: { store.setRead(entry, entry.read == false); Task { await store.sync() } },
                     onCorrectKind: { kind in store.correctKind(entry, kind); Task { await store.sync() } },
                     onDelete: { showDelete = true }
                 )

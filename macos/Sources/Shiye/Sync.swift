@@ -260,6 +260,8 @@ extension Store {
             if value.title != old.title { remote.title = value.title }
             if value.archived != old.archived { remote.archived = value.archived }
             if value.bookmarked != old.bookmarked { remote.bookmarked = value.bookmarked }
+            if value.read != old.read, remote.read != nil { remote.read = value.read }
+            if value.taskStatus != old.taskStatus { remote.taskStatus = value.taskStatus }
             if value.bodyText != old.bodyText { remote.bodyText = value.bodyText }
             if value.supplementalText != old.supplementalText {
                 remote.paragraphs = value.paragraphs
@@ -291,6 +293,12 @@ extension Store {
         db.intents.removeAll { $0.entryId == id }
         db.failedIntents.removeAll { $0.entryId == id }
         db.conflicts.removeValue(forKey: id.wire)
+    }
+
+    static func onlyReadDiffers(_ entry: Entry?, _ previous: Entry) -> Bool {
+        guard var edited = entry, edited.read != previous.read else { return false }
+        edited.read = previous.read
+        return edited == previous
     }
 
     static func reminderChange(_ intent: Intent) -> Bool {
@@ -330,6 +338,8 @@ extension Store {
                 local.reminderConflict = error.message
                 local.reminder?.version = server.reminder?.version
             }
+            // 已读标记后写生效，没有需要用户处理的冲突
+            if let previous = intent.previous, Self.onlyReadDiffers(intent.entry, previous) { return }
             db.conflicts[intent.entryId.wire] = local
         }
         if saved { notice = error.message }
@@ -525,6 +535,8 @@ extension Store {
             if let body = entry.bodyText, body != previous.bodyText { changes["body_text"] = body }
             if previous.archived != entry.archived { changes["archived"] = entry.archived }
             if previous.bookmarked != entry.bookmarked { changes["bookmarked"] = entry.bookmarked ?? false }
+            // 两边都有值，说明服务端认识这个字段；旧服务端会拒收未知字段
+            if let read = entry.read, previous.read != nil, read != previous.read { changes["read"] = read }
             guard !changes.isEmpty else { return nil }
             changes["base_version"] = previous.version
             return try API.wire("PATCH", item, changes)

@@ -165,8 +165,9 @@ extension Store {
         } catch { notice = error.localizedDescription }
     }
 
-    func loadReview() async {
+    func loadReview(quiet: Bool = false) async {
         guard library.settings.showReview, let api else { return }
+        lastReviewAttempt = Date()
         let timezone = TimeZone.current.identifier
         let requestedAt = Date()
         do {
@@ -178,7 +179,7 @@ extension Store {
             let held = Set((library.intents + library.failedIntents).filter { $0.action == .reviewAction }.map(\.entryId))
             let cards = data.objects("cards").compactMap(ReviewCard.init).filter { !held.contains($0.id) }
             transaction { $0.dailyReview = DailyReview(date: Date(), timezone: timezone, cards: Array(cards.prefix(3))) }
-        } catch { notice = "服务端回顾暂不可用。\(error.localizedDescription)" }
+        } catch { if !quiet { notice = "服务端回顾暂不可用。\(error.localizedDescription)" } }
     }
 
     func actOnReview(_ card: ReviewCard, action: String) {
