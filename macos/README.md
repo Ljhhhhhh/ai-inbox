@@ -1,10 +1,10 @@
 # 拾页 Mac V1
 
-SwiftUI 界面由 AppKit 承载。发行包的最低系统版本为 macOS 14。本次在 Apple Silicon、macOS 27.0.1、Xcode 27.2 / Swift 6.4.2 构建和运行。当前 ZIP 是 arm64 本地运行包，使用临时签名。
+SwiftUI 界面由 AppKit 承载，最低 macOS 14。安装包见 [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest)。
 
 ## 启动
 
-从项目根目录执行。应用在工作区内启动。
+先按下文构建，再从项目根目录执行。
 
 ```sh
 open 'macos/dist/拾页.app'
@@ -47,4 +47,4 @@ macos/scripts/verify-local.sh
 
 脚本只使用 `dist/拾页验收.app`、临时测试目录和本机 `say` 生成的中文合成音频。测试宿主先占用一个独立 Carbon 组合，再通过受限的 Quartz 事件源触发新组合。事件发送前检查测试宿主仍是前台并拥有文本编辑焦点，未向其他用户应用发按键。日志写入 `dist/native-cross-app.log` 和 `dist/native-permissions.log`。
 
-当前系统的 Speech 授权状态为未授权，脚本会报告 `On-device speech: skipped without a prompt` 并继续验证音频解码和回放。得到人工授权后，可以在同一隔离资料库再次运行 `SHIYE_LOCAL_ACCEPTANCE=permissions SHIYE_DATA_DIR=<目录> dist/拾页验收.app/Contents/MacOS/Shiye`，它会在授权存在时转写合成音频并核对“夜班”和“复查”，不会自动申请授权。系统通知拒绝状态下不会投递测试通知，隔离替身测试覆盖了计划登记、改期替换、取消和拒绝回退。
+Speech 未授权时，脚本跳过端上转写并继续验证音频解码和回放，不会自动申请授权。

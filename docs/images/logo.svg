@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" viewBox="0 0 240 240" role="img" aria-labelledby="title desc">
+  <title id="title">拾页品牌标记</title>
+  <desc id="desc">一笔流畅的留白书页轮廓与轻柔卷起的折角，表达随手拾起与收集。</desc>
+  <path fill="#DA532B" d="M118 28 C158 28 202 72 202 112 C180 113 148 114 132 98 C116 82 117 50 118 28 Z"/>
+  <path fill="none" stroke="#143E35" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" d="M38 158 V68 C38 44 54 28 78 28 H118 C158 28 202 72 202 112 V172 C202 196 186 212 162 212 H92"/>
+</svg>
