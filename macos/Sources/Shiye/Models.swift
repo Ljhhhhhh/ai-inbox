@@ -11,14 +11,6 @@ enum Kind: String, Codable, CaseIterable {
         case .note: "笔记"
         }
     }
-    var icon: String {
-        switch self {
-        case .article: "book"
-        case .idea: "lightbulb"
-        case .task: "checkmark.square"
-        case .note: "doc.text"
-        }
-    }
 }
 
 enum Source: String, Codable {

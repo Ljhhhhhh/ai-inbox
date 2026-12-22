@@ -63,7 +63,7 @@ private fun toneColor(tone: Tone): Color = when (tone) {
 
 /** 淡彩远山：只画在卡片右下角，内容之下、描边之内。 */
 @Composable
-private fun DistantHills(sun: Boolean, modifier: Modifier) {
+internal fun DistantHills(sun: Boolean, modifier: Modifier) {
     val dark = ShiyePalette.paper == DarkShiyeColors.paper
     val tones = if (dark) listOf(Color(0xFF1F2F29), Color(0xFF24362F), Color(0xFF2B4038), Color(0xFF4D352B))
     else listOf(Color(0xFFEDF4EE), Color(0xFFE1EDE4), Color(0xFFD3E4D8), Color(0xFFFAE3D6))
@@ -131,7 +131,8 @@ internal fun ReminderCardView(card: ReminderCardModel, enableNotifications: () -
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Box(Modifier.weight(1f)) { StatusLabel(card.status, tone, card.done) }
             card.relative?.let {
-                Text(it, color = if (card.tone == Tone.Rust) colors.rust else colors.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                // 倒计时只在已经到期时变红。
+                Text(it, color = if (card.warm) colors.rust else colors.quiet, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
         }
         if (card.headline != null) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -257,48 +258,69 @@ private fun todoMeta(group: TodoGroup, record: JSONObject, now: Instant): String
     return when (group) {
         TodoGroup.Overdue -> at?.let { "${TodoTime.headline(it, now, zone)} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
         TodoGroup.Today -> at?.let { "${TodoTime.format(it, zone, "HH:mm")} · ${TodoTime.relative(it, now, zone)}" }.orEmpty()
+        TodoGroup.Tomorrow -> at?.let { TodoTime.format(it, zone, "HH:mm") }.orEmpty()
         TodoGroup.Later -> at?.let { TodoTime.headline(it, now, zone) }.orEmpty()
-        TodoGroup.Proposed -> proposed?.let { "建议${TodoTime.headline(it, now, zone)}" } ?: "时间待确认"
+        TodoGroup.Proposed -> record.str("proposed_note").ifBlank {
+            proposed?.let { "建议 ${TodoTime.short(it, now, zone)}，还没有确认" } ?: "时间待确认"
+        }
         TodoGroup.Undated -> "点开可补时间"
         TodoGroup.Done -> "已完成"
         TodoGroup.Cancelled -> "已取消"
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TodoRow(group: TodoGroup, record: JSONObject, sync: RecordSync, now: Instant,
-                    complete: () -> Unit, open: () -> Unit) {
+                    complete: () -> Unit, confirm: () -> Unit, retime: () -> Unit, open: () -> Unit) {
     val colors = ShiyePalette
     val warm = group == TodoGroup.Overdue
     val closed = group == TodoGroup.Done || group == TodoGroup.Cancelled
+    val proposed = group == TodoGroup.Proposed
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
             .border(1.dp, if (warm) colors.warmRule else colors.rule, shape)
             .clickable(role = Role.Button, onClick = open)
             .padding(end = 14.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = if (proposed) Alignment.Top else Alignment.CenterVertically
     ) {
-        val ring = if (warm) colors.rust else colors.quiet
+        val ring = if (warm) colors.rust else if (proposed) colors.orange else colors.quiet
         Box(
             Modifier.size(48.dp).clip(CircleShape)
                 .then(if (closed) Modifier else Modifier.clickable(role = Role.Checkbox, onClick = complete)
                     .semantics { contentDescription = "标为完成：" + record.str("title") }),
             contentAlignment = Alignment.Center
         ) {
-            if (closed) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp), tint = colors.quiet)
-            else Box(Modifier.size(22.dp).border(1.6.dp, ring, CircleShape))
+            if (group == TodoGroup.Done) {
+                Icon(painterResource(R.drawable.shiye_task_done), "已完成", Modifier.size(24.dp), tint = colors.quiet)
+                Icon(painterResource(R.drawable.shiye_task_check), null, Modifier.size(24.dp), tint = colors.paper)
+            } else Box(Modifier.size(22.dp).border(1.6.dp, ring, CircleShape))
         }
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(record.str("title"), fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, color = if (closed) colors.quiet else colors.ink)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(todoMeta(group, record, now), fontSize = 12.sp, color = when (group) {
-                    TodoGroup.Overdue -> colors.rust
-                    TodoGroup.Proposed -> colors.orange
-                    else -> colors.quiet
-                })
+                Text(todoMeta(group, record, now), Modifier.weight(1f, fill = false), fontSize = 12.sp, lineHeight = 17.sp,
+                    color = when (group) {
+                        TodoGroup.Overdue -> colors.rust
+                        TodoGroup.Proposed -> colors.orange
+                        else -> colors.quiet
+                    })
                 SyncNotice(sync)
+            }
+            if (proposed) {
+                // 建议时间还没过去时，列表里就能直接拍板。
+                val suggested = instantOf(record.str("proposed_at"))?.takeIf { it.isAfter(now) }
+                FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (suggested != null) Button(confirm, Modifier.heightIn(min = 40.dp)) {
+                        Text("就按 ${TodoTime.short(suggested, now, recordZone(record))}", fontSize = 13.sp)
+                    }
+                    OutlinedButton(retime, Modifier.heightIn(min = 40.dp), border = BorderStroke(1.dp, colors.rule)) {
+                        Text(if (suggested != null) "换个时间" else "补时间", fontSize = 13.sp)
+                    }
+                }
             }
         }
     }
@@ -312,6 +334,8 @@ internal fun LazyListScope.todoList(
     toggle: (TodoGroup) -> Unit,
     sync: (JSONObject) -> RecordSync,
     complete: (JSONObject) -> Unit,
+    confirm: (JSONObject) -> Unit,
+    retime: (JSONObject) -> Unit,
     open: (JSONObject) -> Unit
 ) {
     for ((group, rows) in sections) {
@@ -321,13 +345,13 @@ internal fun LazyListScope.todoList(
             val color = when (group) {
                 TodoGroup.Overdue -> colors.rust
                 TodoGroup.Proposed -> colors.orange
-                TodoGroup.Today, TodoGroup.Later -> colors.pine
+                TodoGroup.Today, TodoGroup.Tomorrow, TodoGroup.Later -> colors.pine
                 else -> colors.quiet
             }
             Row(
-                Modifier.fillMaxWidth()
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                     .then(if (group.collapsed) Modifier.clickable(role = Role.Button) { toggle(group) }.heightIn(min = 48.dp)
-                    else Modifier.padding(top = 6.dp))
+                    else Modifier.padding(top = 14.dp, bottom = 8.dp))
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -343,7 +367,9 @@ internal fun LazyListScope.todoList(
             }
         }
         if (shown) items(rows, key = { it.str("id") }) { record ->
-            TodoRow(group, record, sync(record), now, { complete(record) }) { open(record) }
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+                TodoRow(group, record, sync(record), now, { complete(record) }, { confirm(record) }, { retime(record) }) { open(record) }
+            }
         }
     }
 }

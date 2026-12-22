@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 
 class TodoLogicTest {
@@ -38,16 +37,13 @@ class TodoLogicTest {
     }
 
     @Test
-    fun presetsAndMonthGrid() {
+    fun presetsAndInitialTime() {
         val presets = TimePick.presets(now.atZone(zone))
         assertEquals(listOf("一小时后", "今晚", "明早", "下周一"), presets.map { it.title })
         assertEquals(at(28, 9), presets.last().at.toInstant())
-        assertEquals(listOf("一小时后", "明早", "下周一"), TimePick.presets(at(22, 21).atZone(zone)).map { it.title })
-
-        val weeks = TimePick.weeks(YearMonth.of(2026, 12))
-        assertTrue(weeks.all { it.size == 7 })
-        assertEquals(LocalDate.of(2026, 11, 30), weeks.first().first())
-        assertEquals(LocalDate.of(2027, 1, 3), weeks.last().last())
+        val late = TimePick.presets(at(22, 21).atZone(zone))
+        assertEquals(listOf("一小时后", "明早", "后天上午", "下周一"), late.map { it.title })
+        assertEquals(at(24, 9), late[2].at.toInstant())
 
         assertEquals(at(23, 15), TimePick.initial(at(23, 15), now.atZone(zone)).toInstant())
         assertEquals(at(22, 15, 13), TimePick.initial(at(22, 9), now.atZone(zone)).toInstant())
@@ -58,6 +54,7 @@ class TodoLogicTest {
         val records = listOf(
             task("done", "completed"),
             task("later", "scheduled", at(28, 14, 30)),
+            task("next", "scheduled", at(23, 15)),
             task("tonight", "scheduled", at(22, 20, 50)),
             task("soon", "scheduled", at(22, 15)),
             task("late", "scheduled", at(22, 11)),
@@ -67,11 +64,21 @@ class TodoLogicTest {
         )
         val sections = todoSections(records, now)
         assertEquals(
-            listOf(TodoGroup.Overdue, TodoGroup.Today, TodoGroup.Later, TodoGroup.Proposed, TodoGroup.Undated, TodoGroup.Done),
+            listOf(TodoGroup.Overdue, TodoGroup.Proposed, TodoGroup.Today, TodoGroup.Tomorrow, TodoGroup.Later,
+                TodoGroup.Undated, TodoGroup.Done),
             sections.map { it.first }
         )
-        assertEquals(listOf("soon", "tonight"), sections[1].second.map { it.str("id") })
+        assertEquals(listOf("soon", "tonight"), sections[2].second.map { it.str("id") })
         assertTrue(TodoGroup.Done.collapsed)
+    }
+
+    @Test
+    fun shortTimeForButtonsAndRows() {
+        assertEquals("今天 20:50", TodoTime.short(at(22, 20, 50), now, zone))
+        assertEquals("明天 15:00", TodoTime.short(at(23, 15), now, zone))
+        assertEquals("25 日 09:00", TodoTime.short(at(25, 9), now, zone))
+        val january = LocalDate.of(2027, 1, 3).atTime(9, 0).atZone(zone).toInstant()
+        assertEquals("2027 年 1 月 3 日 09:00", TodoTime.short(january, now, zone))
     }
 
     @Test

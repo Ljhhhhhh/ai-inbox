@@ -25,6 +25,8 @@ final class Store: ObservableObject {
     @Published var knowledgeUnavailable: [String] = []
     @Published var searchedKnowledge = false
     @Published var remoteQuestionIds: [UUID] = []
+    /// 右栏是否为随手记书写页。
+    @Published private(set) var composing = false
     @Published var showSeekOverlay = false
     @Published var showSettingsOverlay = false
     @Published var settingsTab: SettingsTab = .sync
@@ -201,6 +203,7 @@ final class Store: ObservableObject {
         guard let entry = entries.first(where: { $0.id == id }) else { return }
         showSeekOverlay = false
         showSettingsOverlay = false
+        composing = false
         route = entry.archived ? .archive : .inbox
         filter = nil
         selection = id
@@ -219,12 +222,14 @@ final class Store: ObservableObject {
         case .settings:
             openSettingsOverlay()
         case .review:
+            composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
             route = .review
             anchor = nil
             returnContext = nil
         case .inbox, .archive:
+            composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
             route = destination
@@ -253,8 +258,19 @@ final class Store: ObservableObject {
         if recentSeekQueries.count > 4 { recentSeekQueries = Array(recentSeekQueries.prefix(4)) }
     }
 
+    /// 打开书写页；路由与选中项不变，离开时原样回到之前的位置。
+    func compose() {
+        preserveReadingPosition()
+        showSeekOverlay = false
+        showSettingsOverlay = false
+        composing = true
+    }
+
+    func endComposing() { composing = false }
+
     func select(_ id: UUID) {
         preserveReadingPosition()
+        composing = false
         if route == .review { route = .inbox }
         returnContext = nil
         selection = id
@@ -376,12 +392,12 @@ final class Store: ObservableObject {
                 db.intents.append(Intent(action: .upsert, entryId: record.id, entry: patched, previous: prior, wire: patch))
             }) else { return false }
             notice = "已存本机，等待同步。"
-            open(record.id)
+            open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
             return true
         }
         guard put(record) else { return false }
         notice = "已存本机，等待同步。"
-        open(record.id)
+        open(record.id, tab: record.captureMode == "think" ? .discussion : .reading)
         return true
     }
 

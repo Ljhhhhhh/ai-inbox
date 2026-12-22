@@ -38,7 +38,7 @@ docker compose up -d --build --wait
 docker compose exec api shiye pair-code
 ```
 
-The API listens on `127.0.0.1:18741`. Put a TLS reverse proxy in front of it for access from other devices. Then install a client from [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest) (Android 8+, or macOS 14+ on Apple Silicon) and pair it with the code. The macOS build is not notarized: run `xattr -dr com.apple.quarantine /Applications/拾页.app` after installing.
+The API listens on `127.0.0.1:18741`. Put a TLS reverse proxy in front of it for access from other devices. Then install a client from [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest) (Android 8+, or macOS 14+ on Apple Silicon) and pair it with the code. Phones can also pair by scanning the QR code printed by `pair-code` or shown under “添加手机” (Add phone) in the macOS settings; scanning requires an HTTPS server address. The macOS build is not notarized: run `xattr -dr com.apple.quarantine /Applications/拾页.app` after installing.
 
 See the [development guide](docs/development.md), [server documentation](server/README.md) and [API contract](contracts/v1.md).
 

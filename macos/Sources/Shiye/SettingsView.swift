@@ -243,6 +243,7 @@ struct SettingsOverlayView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     if isPaired {
                         pairedServerCard
+                        AddPhoneCard(store: store)
                     } else {
                         unpairedServerCard
                     }

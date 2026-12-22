@@ -1,0 +1,92 @@
+package app.shiye.mobile
+
+import org.json.JSONObject
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+/** 列表、回顾与扫码用到的纯函数。 */
+
+/** 收录日期的分组标题：今天、昨天、12 月 19 日、2025 年 3 月 2 日。 */
+internal fun dayLabel(created: String, now: Instant, zone: ZoneId): String {
+    val at = instantOf(created) ?: return "更早"
+    val day = at.atZone(zone).toLocalDate()
+    val today = now.atZone(zone).toLocalDate()
+    return when (ChronoUnit.DAYS.between(day, today)) {
+        0L -> "今天"
+        1L -> "昨天"
+        else -> TodoTime.format(at, zone, if (day.year == today.year) "M 月 d 日" else "yyyy 年 M 月 d 日")
+    }
+}
+
+/** 保持传入顺序（最新收录在前），按收录日期切段。 */
+internal fun groupByDay(records: List<JSONObject>, now: Instant, zone: ZoneId): List<Pair<String, List<JSONObject>>> {
+    val groups = LinkedHashMap<String, MutableList<JSONObject>>()
+    records.forEach { groups.getOrPut(dayLabel(it.str("created_at"), now, zone)) { mutableListOf() }.add(it) }
+    return groups.map { it.key to it.value }
+}
+
+internal fun JSONObject.done(): Boolean = str("type") == "task" && str("reminder_state") == "completed"
+
+/** 列表行里待办的时间说明。[warn] 表示需要用户处理。 */
+internal data class Due(val text: String, val warn: Boolean = false, val bell: Boolean = false)
+
+internal fun dueOf(record: JSONObject, now: Instant): Due {
+    val zone = recordZone(record)
+    return when (record.str("reminder_state")) {
+        "completed" -> Due("已完成")
+        "cancelled" -> Due("已取消")
+        "proposed" -> instantOf(record.str("proposed_at"))
+            ?.let { Due("建议 ${TodoTime.short(it, now, zone)} · 待确认", warn = true, bell = true) }
+            ?: Due("时间待确认", warn = true)
+        "scheduled" -> instantOf(record.str("remind_at"))?.let {
+            if (it.isAfter(now)) Due(TodoTime.short(it, now, zone), bell = true)
+            else Due("已到期 · ${TodoTime.short(it, now, zone)}", warn = true, bell = true)
+        } ?: Due("无日期")
+        else -> Due("无日期")
+    }
+}
+
+private fun plain(value: String): String = value.trim().trimEnd('…', '。', '.', '！', '!', '？', '?').trim()
+
+/** 标题只是正文开头（或相反）时，两处不必都显示。 */
+internal fun repeats(title: String, body: String): Boolean {
+    val head = plain(title)
+    val text = plain(body)
+    if (head.isEmpty() || text.isEmpty()) return false
+    return text.startsWith(head) || head.startsWith(text)
+}
+
+/** 配对二维码的内容：shiye://pair?base_url=…&code=…。不是这种内容时返回 null。 */
+internal data class PairingLink(val baseUrl: String, val code: String)
+
+internal fun parsePairingLink(value: String): PairingLink? = runCatching {
+    val uri = URI(value.trim())
+    require(uri.scheme == "shiye" && uri.host == "pair")
+    val query = uri.rawQuery.orEmpty().split('&').associate {
+        it.substringBefore('=') to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8")
+    }
+    val base = query["base_url"].orEmpty().trim().trimEnd('/')
+    val code = query["code"].orEmpty().trim()
+    val target = URI(base)
+    require(code.isNotEmpty() && target.scheme in listOf("http", "https") && target.host != null && target.userInfo == null)
+    PairingLink(base, code)
+}.getOrNull()
+
+private fun loopback(address: String): Boolean =
+    runCatching { URI(address).host }.getOrNull().orEmpty().let { it == "localhost" || it == "127.0.0.1" || it == "::1" || it == "[::1]" }
+
+/**
+ * 「添加设备」要展示的二维码内容。服务端给的地址只在服务器本机可用时，换成本机正在用的地址；
+ * 两者都是本机地址时返回 null，别的设备连不上。
+ */
+internal fun pairingPayload(serverUri: String, code: String, ownBase: String): String? {
+    val link = parsePairingLink(serverUri)
+    if (link != null && !loopback(link.baseUrl)) return serverUri
+    val own = ownBase.trim().trimEnd('/')
+    if (own.isEmpty() || loopback(own)) return null
+    return "shiye://pair?base_url=${URLEncoder.encode(own, "UTF-8")}&code=${URLEncoder.encode(link?.code ?: code, "UTF-8")}"
+}

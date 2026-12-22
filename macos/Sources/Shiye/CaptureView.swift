@@ -48,10 +48,15 @@ final class CaptureDraft: ObservableObject {
 private struct CaptureEditorBridge: NSViewRepresentable {
     var onSubmit: () -> Void
     var onPasteImage: (NSImage) -> Bool
+    /// 仅书写页提供：Esc 离开。同时表示本视图与列表、浮层同处一个窗口。
+    var onCancel: (() -> Void)?
+    var enabled = true
 
     func makeCoordinator() -> Coordinator { Coordinator(onSubmit: onSubmit, onPasteImage: onPasteImage) }
 
     func makeNSView(context: Context) -> BridgeView {
+        context.coordinator.onCancel = onCancel
+        context.coordinator.enabled = enabled
         let view = BridgeView()
         view.coordinator = context.coordinator
         return view
@@ -60,6 +65,8 @@ private struct CaptureEditorBridge: NSViewRepresentable {
     func updateNSView(_ nsView: BridgeView, context: Context) {
         context.coordinator.onSubmit = onSubmit
         context.coordinator.onPasteImage = onPasteImage
+        context.coordinator.onCancel = onCancel
+        context.coordinator.enabled = enabled
         nsView.coordinator = context.coordinator
         nsView.configureScrollViews()
     }
@@ -67,6 +74,8 @@ private struct CaptureEditorBridge: NSViewRepresentable {
     final class Coordinator {
         var onSubmit: () -> Void
         var onPasteImage: (NSImage) -> Bool
+        var onCancel: (() -> Void)?
+        var enabled = true
         init(onSubmit: @escaping () -> Void, onPasteImage: @escaping (NSImage) -> Bool) {
             self.onSubmit = onSubmit
             self.onPasteImage = onPasteImage
@@ -83,8 +92,21 @@ private struct CaptureEditorBridge: NSViewRepresentable {
             guard window != nil else { return }
             configureScrollViews()
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let win = self.window, event.window === win else { return event }
+                guard let self, let win = self.window, event.window === win,
+                      self.coordinator?.enabled == true else { return event }
                 let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                let textView = win.firstResponder as? NSTextView
+                if let cancel = self.coordinator?.onCancel {
+                    // Esc：输入法组字中、或焦点在别处的单行输入框时不抢。
+                    if event.keyCode == 53 {
+                        // 类型菜单等弹出层开着时，Esc 先关它们。
+                        let popover = win.childWindows?.contains { $0.isVisible && $0.className.contains("Popover") }
+                        if popover == true || textView?.hasMarkedText() == true || textView?.isFieldEditor == true { return event }
+                        cancel()
+                        return nil
+                    }
+                    guard let textView, self.isOwnEditor(textView) else { return event }
+                }
                 // Cmd+V: paste screenshot/image if pasteboard holds image without plain text
                 if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
                     let pb = NSPasteboard.general
@@ -99,7 +121,7 @@ private struct CaptureEditorBridge: NSViewRepresentable {
                     return event
                 }
                 // Let IME commit marked text instead of sending
-                if let textView = win.firstResponder as? NSTextView, textView.hasMarkedText() {
+                if textView?.hasMarkedText() == true {
                     return event
                 }
                 self.coordinator?.onSubmit()
@@ -107,11 +129,18 @@ private struct CaptureEditorBridge: NSViewRepresentable {
             }
         }
 
+        private func isOwnEditor(_ textView: NSTextView) -> Bool {
+            guard !textView.isFieldEditor, let scroll = textView.enclosingScrollView else { return false }
+            return scroll.convert(scroll.bounds, to: nil).intersects(convert(bounds, to: nil))
+        }
+
         func configureScrollViews() {
             DispatchQueue.main.async { [weak self] in
                 guard let root = self?.window?.contentView else { return }
                 func strip(_ view: NSView) {
-                    if let scroll = view as? NSScrollView {
+                    // 只处理输入框自己的滚动视图，不动同一窗口里的列表与正文。
+                    if let scroll = view as? NSScrollView, let text = scroll.documentView as? NSTextView,
+                       self?.isOwnEditor(text) == true {
                         scroll.drawsBackground = false
                         scroll.hasVerticalScroller = false
                         scroll.hasHorizontalScroller = false
@@ -149,7 +178,7 @@ private struct WindowDragRegion: NSViewRepresentable {
 }
 
 private struct KindOptionRow: View {
-    let icon: String
+    let kind: Kind
     let title: String
     let selected: Bool
     let action: () -> Void
@@ -158,9 +187,7 @@ private struct KindOptionRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(selected ? Palette.green : Palette.muted)
+                KindGlyph(glyph: kind.glyph, color: Palette.kind(kind), size: 15)
                     .frame(width: 16)
                 Text(title)
                     .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
@@ -188,6 +215,8 @@ private struct KindOptionRow: View {
 
 private struct KindPickerPopover: View {
     @Binding var selection: Kind
+    /// 书写页里常带底色。
+    var filled = false
     @State private var open = false
     @State private var hovering = false
 
@@ -198,8 +227,7 @@ private struct KindPickerPopover: View {
             withAnimation(.snappy(duration: 0.18)) { open.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: selection.icon)
-                    .font(.system(size: 11, weight: .medium))
+                KindGlyph(glyph: selection.glyph, color: Palette.kind(selection), size: 15)
                 Text(selection.label)
                     .font(Palette.sans(12).weight(isCustom ? .medium : .regular))
                 Image(systemName: "chevron.down")
@@ -212,7 +240,7 @@ private struct KindPickerPopover: View {
             .frame(height: 28)
             .background(
                 Capsule().fill(
-                    isCustom ? Palette.selected : (hovering || open ? Palette.parchment : .clear)
+                    isCustom || filled ? Palette.selected : (hovering || open ? Palette.parchment : .clear)
                 )
             )
             .overlay(
@@ -230,7 +258,7 @@ private struct KindPickerPopover: View {
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Kind.allCases, id: \.self) { kind in
-                    KindOptionRow(icon: kind.icon, title: kind.label, selected: selection == kind) {
+                    KindOptionRow(kind: kind, title: kind.label, selected: selection == kind) {
                         selection = kind
                         open = false
                     }
@@ -274,17 +302,42 @@ struct CaptureView: View {
     @ObservedObject var store: Store
     @ObservedObject var voice: VoiceCapture
     @ObservedObject var draft: CaptureDraft
+    /// true 时作为主窗口右栏书写页，否则是浮窗。
+    var page = false
     let close: () -> Void
     let showInbox: () -> Void
     @FocusState private var focused: Bool
     @State private var dropTargeted = false
+    /// 书写页里正文的排版高度：有录音或附件时让它们紧跟文字。
+    @State private var textHeight: CGFloat = 0
 
     private var canSend: Bool {
         !voice.recording && !voice.transcribing &&
         (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil || !draft.attachments.isEmpty)
     }
 
+    private var isEmpty: Bool {
+        draft.text.isEmpty && !voice.recording && voice.audioId == nil && draft.attachments.isEmpty
+    }
+
     var body: some View {
+        Group {
+            if page { pageBody } else { panelBody }
+        }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            MediaImport.handleDrop(providers: providers, into: store, maxRemaining: max(0, 20 - draft.attachments.count)) { added in
+                draft.attachments.append(contentsOf: added)
+            }
+        }
+        .tint(Palette.green)
+        .font(Palette.sans())
+        .onAppear { DispatchQueue.main.async { focused = true } }
+        .onDisappear { if page && voice.recording { voice.finishRecording() } }
+    }
+
+    // MARK: 浮窗
+
+    private var panelBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 16)
@@ -307,26 +360,9 @@ struct CaptureView: View {
                     .padding(.bottom, 10)
             }
 
-            if let message = voice.status {
-                Text(voice.transcribing ? "正在本机转写…" : message)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
-            if voice.audioId != nil, !voice.recording, !voice.transcribing, draft.keepBlankBody {
-                Text("已清空文字，发送后服务器转写不会自动填入正文。")
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
+            voiceMessages
             if let message = store.storageError {
-                Text(message)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.orange)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
+                footnote(message, color: Palette.orange)
             }
 
             Rectangle()
@@ -351,15 +387,195 @@ struct CaptureView: View {
                 .padding(4)
                 .allowsHitTesting(false)
         )
-        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
-            MediaImport.handleDrop(providers: providers, into: store, maxRemaining: max(0, 20 - draft.attachments.count)) { added in
-                draft.attachments.append(contentsOf: added)
+        .preferredColorScheme(store.library.settings.resolvedThemeMode.colorScheme)
+    }
+
+    @ViewBuilder
+    private var voiceMessages: some View {
+        if let message = voice.status {
+            footnote(voice.transcribing ? "正在本机转写…" : message)
+        }
+        if voice.audioId != nil, !voice.recording, !voice.transcribing, draft.keepBlankBody {
+            footnote("已清空文字，发送后服务器转写不会自动填入正文。")
+        }
+    }
+
+    private func footnote(_ text: String, color: Color = Palette.muted) -> some View {
+        Text(text)
+            .font(Palette.sans(12))
+            .foregroundStyle(color)
+            .padding(.horizontal, page ? 0 : 16)
+            .padding(.bottom, page ? 0 : 8)
+    }
+
+    // MARK: 书写页
+
+    private var pageBody: some View {
+        VStack(spacing: 0) {
+            pageBar
+            Rectangle().fill(Palette.line).frame(height: 1)
+            VStack(alignment: .leading, spacing: 14) {
+                sheet
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        inputTools
+                        Spacer(minLength: 12)
+                        sendGroup
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        inputTools
+                        sendGroup.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+                Text("回车记下 · Shift + 回车换行 · 可直接拖入或粘贴图片、文件")
+                    .font(Palette.sans(11.5))
+                    .foregroundStyle(Palette.muted)
+            }
+            .frame(maxWidth: 640)
+            .padding(.horizontal, 24)
+            .padding(.top, 40)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .foregroundStyle(Palette.ink)
+    }
+
+    private var pageBar: some View {
+        HStack(spacing: 12) {
+            Text("随手记")
+                .font(Palette.title(17).weight(.bold))
+                .foregroundStyle(Palette.green)
+                .accessibilityAddTraits(.isHeader)
+            if !isEmpty {
+                Text("草稿自动保留")
+                    .font(Palette.sans(11.5))
+                    .foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 8)
+            Button(action: close) {
+                HStack(spacing: 8) {
+                    Text("取消")
+                        .font(Palette.sans(12.5).weight(.medium))
+                    Text("Esc")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .padding(.horizontal, 6)
+                        .frame(height: 20)
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                }
+                .foregroundStyle(Palette.muted)
+                .padding(.horizontal, 8)
+                .frame(height: 30)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointer()
+            .accessibilityLabel("取消")
+        }
+        .padding(.leading, 28)
+        .padding(.trailing, 18)
+        .frame(height: HeaderMetrics.height)
+        .background(HeaderDragRegion())
+    }
+
+    private var sheet: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(alignment: .leading, spacing: 14) {
+            editor
+            if voice.recording || voice.audioId != nil { audioStrip }
+            if !draft.attachments.isEmpty {
+                DraftAttachmentsStrip(attachments: $draft.attachments, store: store)
+            }
+            voiceMessages
+        }
+        .padding(EdgeInsets(top: 22, leading: 21, bottom: 22, trailing: 26))
+        .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 452, alignment: .top)
+        .background {
+            ZStack {
+                shape.fill(Palette.card)
+                if isEmpty {
+                    DistantHills(size: CGSize(width: 240, height: 64), sunOffset: CGSize(width: 60, height: 76), sunSize: 13)
+                        .clipShape(shape)
+                }
             }
         }
-        .tint(Palette.green)
-        .font(Palette.sans())
-        .preferredColorScheme(store.library.settings.resolvedThemeMode.colorScheme)
-        .onAppear { DispatchQueue.main.async { focused = true } }
+        .overlay(shape.strokeBorder(Palette.line, lineWidth: 1))
+        .overlay {
+            if dropTargeted {
+                VStack(spacing: 8) {
+                    Image(systemName: "paperclip")
+                        .font(.system(size: 20, weight: .medium))
+                    Text("松手添加到这条记录")
+                        .font(Palette.sans(14).weight(.semibold))
+                    Text("最多 20 个附件")
+                        .font(Palette.sans(11.5))
+                        .foregroundStyle(Palette.muted)
+                }
+                .foregroundStyle(Palette.green)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Palette.selected, in: shape)
+                .overlay(shape.strokeBorder(Palette.green, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
+                .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private var inputTools: some View {
+        HStack(spacing: 8) {
+            if !voice.recording && voice.audioId == nil {
+                pageTool("语音", icon: "mic", action: startVoice)
+                    .accessibilityLabel("语音输入")
+            }
+            pageTool("图片或文件", icon: "paperclip", action: pickFiles)
+        }
+    }
+
+    private func pageTool(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                Text(title)
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.ink)
+            }
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+    }
+
+    private var sendGroup: some View {
+        HStack(spacing: 10) {
+            KindPickerPopover(selection: $draft.kind, filled: true)
+                .fixedSize()
+            modeSwitch
+                .fixedSize()
+            Button(action: send) {
+                HStack(spacing: 8) {
+                    Text("记下")
+                        .font(Palette.sans(13).weight(.semibold))
+                    Text("⏎")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .fixedSize()
+                .foregroundStyle(canSend ? Palette.onGreen : Palette.muted)
+                .padding(.horizontal, 17)
+                .frame(height: 34)
+                .background(Capsule().fill(canSend ? Palette.green : Palette.parchment))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .pointer()
+            .disabled(!canSend)
+            .help("记下（回车；Shift+回车换行）")
+            .accessibilityLabel("记下")
+            .accessibilityIdentifier("capture-send")
+        }
     }
 
     private var header: some View {
@@ -376,17 +592,22 @@ struct CaptureView: View {
         .overlay(WindowDragRegion())
     }
 
+    private var editorLimit: CGFloat {
+        voice.recording || voice.audioId != nil || !draft.attachments.isEmpty ? max(60, textHeight) : .infinity
+    }
+
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
                 Text("记下一件事，或粘贴链接…")
-                    .font(Palette.sans(15))
+                    .font(Palette.sans(page ? 17 : 15))
                     .foregroundStyle(Palette.muted.opacity(0.75))
                     .padding(.leading, 6)
                     .allowsHitTesting(false)
             }
             TextEditor(text: Binding(get: { draft.text }, set: { draft.updateText($0) }))
-                .font(Palette.sans(15))
+                .font(Palette.sans(page ? 16 : 15))
+                .lineSpacing(page ? 6 : 0)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.hidden)
                 .background(CaptureEditorBridge(onSubmit: { if canSend { send() } }, onPasteImage: { image in
@@ -396,9 +617,22 @@ struct CaptureView: View {
                         return true
                     }
                     return false
-                }))
+                }, onCancel: page ? close : nil,
+                   enabled: !page || (!store.showSeekOverlay && !store.showSettingsOverlay)))
                 .focused($focused)
-                .frame(height: 112)
+                .background(alignment: .topLeading) {
+                    if page {
+                        Text(draft.text + " ")
+                            .font(Palette.sans(16))
+                            .lineSpacing(6)
+                            .padding(.horizontal, 5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                            .hidden()
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: page ? 60 : 112, maxHeight: page ? editorLimit : 112)
                 .accessibilityLabel("原始记录")
                 .accessibilityIdentifier("capture-input")
         }
@@ -443,16 +677,10 @@ struct CaptureView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             if !voice.recording && voice.audioId == nil {
-                CaptureIconButton(title: "语音输入", icon: "mic") {
-                    draft.resetClearingIfBlank()
-                    Task { await voice.start() }
-                }
+                CaptureIconButton(title: "语音输入", icon: "mic", action: startVoice)
             }
 
-            CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty) {
-                let added = MediaImport.pickFiles(into: store, maxRemaining: max(0, 20 - draft.attachments.count))
-                draft.attachments.append(contentsOf: added)
-            }
+            CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty, action: pickFiles)
 
             modeSwitch
 
@@ -478,6 +706,16 @@ struct CaptureView: View {
             .accessibilityLabel("发送")
             .accessibilityIdentifier("capture-send")
         }
+    }
+
+    private func startVoice() {
+        draft.resetClearingIfBlank()
+        Task { await voice.start() }
+    }
+
+    private func pickFiles() {
+        let added = MediaImport.pickFiles(into: store, maxRemaining: max(0, 20 - draft.attachments.count))
+        draft.attachments.append(contentsOf: added)
     }
 
     private var modeSwitch: some View {

@@ -24,6 +24,11 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -159,8 +164,8 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
         sync()
     }
 
-    val headerTitle = when (skill) {
-        "grill_me" -> "Grill Me"
+    val mode = when (skill) {
+        "grill_me" -> "追问澄清"
         "value_feasibility" -> "价值与可行性"
         "conclusion" -> "阶段结论"
         else -> "本条对话"
@@ -168,7 +173,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
     val summaryText = record.str("body_text").ifBlank { record.str("title") }.ifBlank { record.str("original_text") }
 
     Column(Modifier.fillMaxSize().background(palette.paper)) {
-        // 21B: Clean top bar with skill subtitle + 结束 pill
+        // 顶栏：标题是这条记录，副标题说明当前聊法和可见范围。
         Column(Modifier.background(palette.paper).statusBarsPadding()) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp),
@@ -176,10 +181,9 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
             ) {
                 IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = palette.pine) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(headerTitle, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = palette.ink)
-                    if (skill.isNotBlank()) {
-                        Text("仅使用当前记录", fontSize = 11.sp, color = palette.quiet)
-                    }
+                    Text(record.str("title"), fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, color = palette.ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("$mode · 只读这条记录", fontSize = 11.sp, lineHeight = 15.sp, color = palette.quiet)
                 }
                 if (skill.isNotBlank()) {
                     Surface(
@@ -191,7 +195,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                             .clip(RoundedCornerShape(15.dp))
                             .clickable(role = Role.Button) {
                                 network.queue("DELETE", "/items/$id/skill", null, id, "skill_exit", record.copy().put("skill", ""))
-                                sync(); show("Skill 已退出，历史保留。")
+                                sync(); show("已结束，对话保留。")
                             }
                     ) {
                         Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
@@ -214,7 +218,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 21B: Collapsible single-line context card instead of 5-line giant title
-            if (summaryText.isNotBlank()) {
+            if (summaryText.isNotBlank() && rows.isNotEmpty()) {
                 Surface(
                     color = palette.composerBar,
                     shape = RoundedCornerShape(12.dp),
@@ -249,7 +253,6 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                 }
             }
 
-            if (rows.isEmpty()) Meta("原话和本条对话会保留在这条记录里。")
             if (problem.isNotBlank()) Meta(problem, true)
 
             rows.forEach { row ->
@@ -284,7 +287,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 when (row.str("skill_id")) {
-                                    "grill_me" -> "拾页 · Grill Me"
+                                    "grill_me" -> "拾页 · 追问澄清"
                                     "value_feasibility" -> "拾页 · 价值与可行性"
                                     "conclusion" -> "拾页 · 阶段结论"
                                     else -> "拾页"
@@ -364,7 +367,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
 
             pending.firstOrNull { it.error.isNotBlank() }?.let {
                 Meta(it.error, true)
-                Secondary("查看待传队列") { go("sync") }
+                Secondary("查看待传内容") { go("sync") }
             }
         }
 
@@ -396,6 +399,26 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                     modifier = Modifier.padding(horizontal = 2.dp)
                 )
             }
+            if (rows.isEmpty() && skill.isBlank() && draft.isBlank() && replyAttachments.isEmpty()) {
+                Text("可以这样问", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = palette.quiet,
+                    modifier = Modifier.padding(horizontal = 2.dp))
+                val suggestions = if (kind == Kind.article) listOf("它适合解决什么问题？", "有哪些限制需要先知道？", "帮我列一个试用步骤")
+                else listOf("这件事最关键的前提是什么？", "有哪些风险需要先知道？", "帮我列下一步")
+                suggestions.forEach { text ->
+                    val shape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(shape).background(palette.composerSurface).border(1.dp, palette.rule, shape)
+                            .clickable(role = Role.Button) { draft = text; store.set("reply_draft:$id", text) }
+                            .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(15.dp), tint = palette.pine)
+                        Text(text, fontSize = 13.sp, color = palette.ink)
+                    }
+                }
+            }
+
             DraftAttachmentsBar(
                 attachments = replyAttachments,
                 store = store,
@@ -467,6 +490,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                         val inputHint = when {
                             skill == "grill_me" && hasAssistantQuestion -> "回答这个问题…"
                             skill == "grill_me" -> "补充背景，或等待第一个问题…"
+                            rows.isEmpty() -> "问点什么…"
                             else -> "继续这条对话…"
                         }
                         BasicTextField(
@@ -581,7 +605,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
 
 @Composable
 fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revision: Long, show: (String) -> Unit,
-               go: (String) -> Unit, sync: () -> Unit, initialQuery: String = "", onConsumedInitialQuery: () -> Unit = {}) {
+               go: (String) -> Unit, back: () -> Unit, sync: () -> Unit, initialQuery: String = "", onConsumedInitialQuery: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(initialQuery) {
@@ -621,44 +645,115 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             show(hit.str("external_ref").ifBlank { "该引用尚未缓存到本机。" })
         }
     }
-    ScrollPage {
-        Field(query, { query = it; remoteHits = emptyList(); remoteError = "" }, "搜索记录，或问一个问题", 2)
-        if (query.isNotBlank() && knowledge.isNotEmpty()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                value = includeKnowledge && canReadKnowledge, enabled = canReadKnowledge,
-                role = Role.Checkbox, onValueChange = { includeKnowledge = it }
-            ), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = includeKnowledge && canReadKnowledge, onCheckedChange = null, enabled = canReadKnowledge)
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text("问答时同时查阅已连接的知识库")
-                    if (!canReadKnowledge) Meta("知识库暂不可读，仍可查询拾页历史。")
+    var recent by remember { mutableStateOf(recentSearches(store)) }
+    fun remember(text: String) {
+        recent = (listOf(text) + recent.filter { it != text }).take(5)
+        store.set("recent_searches", JSONArray(recent).toString())
+    }
+    fun search(value: String) {
+        val text = value.trim()
+        if (text.isEmpty() || working) return
+        remember(text)
+        if (!network.paired) {
+            remoteError = "当前未配对，仅显示本机搜索结果。"
+            return
+        }
+        scope.launch {
+            working = true
+            runCatching { network.get("/search?q=${Network.encode(text)}&mode=hybrid&archived=all&limit=20") }
+                .onSuccess { if (query.trim() == text) remoteHits = it.objects("hits") }
+                .onFailure { remoteError = "服务器搜索暂不可用，继续显示本机结果。" }
+            working = false
+        }
+    }
+    fun ask() {
+        remember(query.trim())
+        val id = uuid()
+        val body = json("id" to id, "question" to query.trim(), "item_ids" to null,
+            "include_knowledge" to (includeKnowledge && canReadKnowledge), "timezone" to ZoneId.systemDefault().id)
+        network.queue("POST", "/questions", body, id, "question")
+        store.set("question:$id", body.copy().put("status", "queued").put("created_at", now()).toString())
+        store.set("last_question", id)
+        questionId = id
+        includeKnowledge = false
+        sync()
+    }
+    fun update(value: String) {
+        query = value
+        remoteHits = emptyList()
+        remoteError = ""
+    }
+    val colors = ShiyePalette
+    val focus = remember { FocusRequester() }
+    val manager = LocalFocusManager.current
+    // 进来就能打字；带着问题进来时不抢焦点。
+    LaunchedEffect(Unit) { if (query.isBlank() && initialQuery.isBlank()) focus.requestFocus() }
+
+    Column(Modifier.fillMaxSize().background(colors.paper)) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回", tint = colors.pine) }
+            val shape = RoundedCornerShape(24.dp)
+            BasicTextField(
+                value = query,
+                onValueChange = ::update,
+                modifier = Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "搜索记录，或问一个问题" },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.ink),
+                cursorBrush = SolidColor(colors.orange),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { manager.clearFocus(); search(query) }),
+                decorationBox = { inner ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(shape).background(colors.composerChip).border(1.dp, colors.composerBorder, shape)
+                            .heightIn(min = 44.dp).padding(start = 14.dp, end = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Outlined.Search, null, Modifier.size(18.dp), tint = colors.quiet)
+                        Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                            if (query.isEmpty()) Text("搜记录，或问一个问题", color = colors.quiet,
+                                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            inner()
+                        }
+                        if (query.isNotEmpty()) IconButton({ update("") }, Modifier.size(32.dp)) {
+                            Icon(Icons.Outlined.Close, "清空", Modifier.size(16.dp), tint = colors.quiet)
+                        }
+                    }
+                }
+            )
+        }
+        Line()
+        ScrollPage {
+        if (query.isBlank() && recent.isNotEmpty()) {
+            Column {
+                Text("最近搜过", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
+                recent.forEach { text ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable(role = Role.Button) { update(text); manager.clearFocus(); search(text) }
+                            .heightIn(min = 46.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(painterResource(R.drawable.shiye_history), null, Modifier.size(16.dp), tint = colors.quiet)
+                        Text(text, fontSize = 14.sp, color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
-        Actions {
-            Secondary("搜记录", query.isNotBlank() && !working) {
-                if (!network.paired) {
-                    remoteError = "当前未配对，仅显示本机搜索结果。"
-                } else scope.launch {
-                    working = true
-                    val text = query.trim()
-                    runCatching { network.get("/search?q=${Network.encode(text)}&mode=hybrid&archived=all&limit=20") }
-                        .onSuccess { if (query.trim() == text) remoteHits = it.objects("hits") }
-                        .onFailure { remoteError = "服务器搜索暂不可用，继续显示本机结果。" }
-                    working = false
-                }
+        if (query.isBlank()) Panel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(16.dp), tint = colors.pine)
+                Text("输入问句后，可以直接「问资料库」", fontSize = 13.sp, color = colors.pine)
             }
-            Secondary("问资料库", query.isNotBlank()) {
-                val id = uuid()
-                val body = json("id" to id, "question" to query.trim(), "item_ids" to null,
-                    "include_knowledge" to (includeKnowledge && canReadKnowledge), "timezone" to ZoneId.systemDefault().id)
-                network.queue("POST", "/questions", body, id, "question")
-                store.set("question:$id", body.copy().put("status", "queued").put("created_at", now()).toString())
-                store.set("last_question", id)
-                questionId = id
-                includeKnowledge = false
-                sync()
-            }
+        } else {
+            Primary("问资料库") { manager.clearFocus(); ask() }
+            if (canReadKnowledge) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                value = includeKnowledge, role = Role.Checkbox, onValueChange = { includeKnowledge = it }
+            ), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = includeKnowledge, onCheckedChange = null)
+                Text("问答时同时查阅已连接的知识库", Modifier.padding(start = 12.dp), fontSize = 14.sp)
+            } else if (knowledge.isNotEmpty()) Meta("知识库暂不可读，仍可查询拾页历史。")
         }
         Reveal(working) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         Reveal(remoteError.isNotBlank()) { Meta(remoteError, true) }
@@ -680,7 +775,7 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
                 }
                 store.pending().firstOrNull { it.target == questionId && it.error.isNotBlank() }?.let {
                     Meta(it.error, true)
-                    Secondary("查看待传队列") { go("sync") }
+                    Secondary("查看待传内容") { go("sync") }
                 }
             }
             val citations = question.objects("citations")
@@ -714,4 +809,10 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             }
         }
     }
+    }
 }
+
+private fun recentSearches(store: Store): List<String> = runCatching {
+    val values = JSONArray(store.get("recent_searches"))
+    (0 until values.length()).map { values.getString(it) }
+}.getOrDefault(emptyList())

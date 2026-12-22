@@ -1,6 +1,25 @@
 package app.shiye.mobile
 
 import androidx.compose.foundation.layout.*
+import java.time.ZoneId
+import java.time.LocalDate
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,24 +37,96 @@ import java.time.ZonedDateTime
 @Composable
 private fun ReviewHeading(kind: String) {
     val colors = ShiyePalette
-    val (icon, label, tint) = when (kind) {
-        "due" -> Triple(R.drawable.shiye_alert, "提醒时间到了", colors.rust)
-        "unconfirmed_task" -> Triple(R.drawable.shiye_calendar, "时间待确认", colors.rust)
-        "undated_task" -> Triple(R.drawable.shiye_calendar, "还没有日期", colors.blue)
-        "relation" -> Triple(R.drawable.shiye_link, "关联发现", colors.violet)
-        else -> Triple(R.drawable.shiye_review, "回看记录", colors.pine)
+    val (label, tint) = when (kind) {
+        "due" -> "提醒时间到了" to colors.rust
+        "unconfirmed_task" -> "时间待确认" to colors.orange
+        "undated_task" -> "还没有日期" to colors.blue
+        "relation" -> "关联发现" to colors.violet
+        else -> "回看记录" to colors.pine
     }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(painterResource(icon), null, Modifier.size(19.dp), tint = tint)
-        Text(label, color = tint, style = MaterialTheme.typography.titleMedium)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(tint))
+        Text(label, color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
 @Composable
-fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
-               go: (String) -> Unit, sync: () -> Unit) {
+private fun ReviewCard(warm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val colors = ShiyePalette
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(if (warm) colors.warm else colors.composerSurface)
+            .border(1.dp, if (warm) colors.warmRule else colors.rule, shape).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun CardTitle(text: String, open: () -> Unit) = Text(
+    text, Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = "打开记录", onClick = open),
+    fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 23.sp, color = ShiyePalette.ink
+)
+
+@Composable
+private fun CardButtons(content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
+
+@Composable
+private fun RowScope.CardButton(label: String, action: () -> Unit) =
+    OutlinedButton(action, Modifier.weight(1f).heightIn(min = 44.dp), border = BorderStroke(1.dp, ShiyePalette.rule)) { Text(label) }
+
+/** 当天在回顾里做过什么，清空后用来收尾。 */
+private fun tallyKey(): String = "review_tally:" + LocalDate.now()
+
+private fun tally(store: Store, confirmed: Int = 0, seen: String = "") {
+    val value = cached(store, tallyKey())
+    val cards = value.optJSONArray("seen") ?: JSONArray()
+    if (seen.isNotBlank() && (0 until cards.length()).none { cards.optString(it) == seen }) cards.put(seen)
+    store.set(tallyKey(), json("confirmed" to value.optInt("confirmed") + confirmed, "seen" to cards).toString())
+}
+
+@Composable
+private fun Cleared(store: Store, records: List<JSONObject>, enabled: Boolean) {
+    val colors = ShiyePalette
+    val value = cached(store, tallyKey())
+    val confirmed = value.optInt("confirmed")
+    val seen = value.optJSONArray("seen")?.length() ?: 0
+    val worked = confirmed + seen > 0
+    val tomorrow = LocalDate.now().plusDays(1)
+    val next = records.filter {
+        it.openTask() && !it.optBoolean("archived") && it.str("reminder_state") == "scheduled" &&
+            instantOf(it.str("remind_at"))?.atZone(ZoneId.systemDefault())?.toLocalDate() == tomorrow
+    }.sortedBy { epoch(it.str("remind_at")) }
+    val shape = RoundedCornerShape(20.dp)
+    Box(Modifier.fillMaxWidth().clip(shape).background(colors.composerSurface).border(1.dp, colors.rule, shape)) {
+        if (LocalDensity.current.fontScale <= 1.15f) DistantHills(true, Modifier.matchParentSize().padding(1.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 36.dp, bottom = 96.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(64.dp).clip(CircleShape).background(colors.moss), contentAlignment = Alignment.Center) {
+                Icon(painterResource(R.drawable.shiye_check), null, Modifier.size(28.dp), tint = colors.pine)
+            }
+            Text(if (!enabled) "今日回顾已暂停" else if (worked) "今天清空了" else "今天没有新的线索",
+                fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp, color = colors.pine,
+                textAlign = TextAlign.Center)
+            if (enabled && worked) Meta(listOfNotNull(
+                "确认了 $confirmed 个时间".takeIf { confirmed > 0 }, "看过 $seen 条关联".takeIf { seen > 0 }
+            ).joinToString("，"))
+            next.firstOrNull()?.let {
+                Text("明天还有 ${next.size} 件事：${it.str("title")}", fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    color = colors.ink, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
+                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit) {
     val context = LocalContext.current
+    val colors = ShiyePalette
     val review = cached(store, "review")
+    val now = rememberNow()
     val time = System.currentTimeMillis()
     val due = records.filter { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time }
     val enabled = store.get("review_enabled") != "false" && review.optBoolean("enabled", true)
@@ -65,20 +156,24 @@ fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: 
             go("snapshot:$id/${item.str("snapshot_id")}|${item.str("paragraph_id")}")
         } else go("detail:$id")
     }
+    fun confirm(item: JSONObject, value: String) {
+        val latest = store.record(item.str("id")) ?: item
+        runCatching { Reminders.update(context, latest, "confirmed", value, recordZone(latest).id) }
+            .onSuccess { tally(store, confirmed = 1); sync(); scheduled(value) }
+            .onFailure { show(it.message ?: "保存提醒失败。") }
+    }
     var timing by rememberSaveable { mutableStateOf("") }
-    fun setTime(item: JSONObject) { timing = item.str("id") }
     records.firstOrNull { it.str("id") == timing }?.let { item ->
-        val zone = item.str("proposed_timezone").ifBlank { item.str("timezone") }
-        TimeSheet(zone, item.str("proposed_at"), confirm = { value ->
+        TimeSheet(recordZone(item).id, item.str("proposed_at"), confirm = { value ->
             timing = ""
-            runCatching { Reminders.update(context, item, "confirmed", value, zone) }
-                .onFailure { show(it.message ?: "保存提醒失败。") }
+            confirm(item, value)
         }, dismiss = { timing = "" })
     }
     fun postpone(card: JSONObject, dismiss: Boolean) {
         val id = card.str("id")
         val until = if (dismiss) "" else ZonedDateTime.now().plusDays(1).toInstant().toString()
         if (!dismiss) card.objects("items").forEach { store.set("review_snooze:${it.str("item_id")}", until) }
+        else tally(store, seen = id)
         store.set("review_action:$id", card.copy().put("snoozed_until", until)
             .put("status", if (dismiss) "dismissed" else "snoozed").toString())
         network.queue("POST", "/review/cards/$id/action", json(
@@ -86,46 +181,87 @@ fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: 
         ), id, "review")
         sync()
     }
-    ScrollPage {
-        Meta(displayTime(now(), pattern = "M 月 d 日 EEEE"))
-        due.forEach { item -> Panel(warning = true) {
-            ReviewHeading("due")
-            SkillChoice(item.str("title"), displayTime(item.str("remind_at"), item.str("timezone"))) { go("detail:${item.str("id")}") }
-        } }
-        if (enabled) {
-            activeCards.forEach { card ->
-                val related = card.str("kind") == "relation"
-                Panel {
-                    ReviewHeading(card.str("kind"))
-                    Text(card.str("insight").ifBlank { card.str("reason") })
-                    card.objects("items").forEach { item -> SkillChoice(item.str("title"), item.str("quote")) { open(item) } }
-                    Actions {
-                        val first = card.objects("items").firstOrNull()
-                        val record = first?.str("item_id")?.let(store::record)
-                        if (!related && record != null && record.str("type") == "task") Secondary("补时间") { setTime(record) }
-                        Secondary(if (related) "略过这条关联" else "明天再看") { postpone(card, related) }
-                    }
+
+    /** 待办的时间卡：有建议时间时一步拍板。 */
+    @Composable
+    fun TaskCard(kind: String, title: String, reason: String, record: JSONObject?, later: () -> Unit, open: () -> Unit) {
+        ReviewCard {
+            ReviewHeading(kind)
+            CardTitle(title, open)
+            val note = record?.str("proposed_note").orEmpty().ifBlank { reason }
+            if (note.isNotBlank()) Meta(note)
+            val suggested = record?.takeIf { it.str("reminder_state") == "proposed" }
+                ?.let { instantOf(it.str("proposed_at")) }?.takeIf { it.isAfter(now) }
+            if (record != null && suggested != null) Button(
+                { confirm(record, record.str("proposed_at")) }, Modifier.fillMaxWidth().heightIn(min = 46.dp)
+            ) { Text("就按 ${TodoTime.short(suggested, now, recordZone(record))}") }
+            CardButtons {
+                if (record != null) CardButton(if (suggested != null) "换个时间" else "补时间") { timing = record.str("id") }
+                CardButton("明天再看", later)
+            }
+        }
+    }
+
+    val count = due.size + if (enabled) activeCards.size + local.size else 0
+    Column(Modifier.fillMaxSize()) {
+        Column(
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
+                .padding(top = 14.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Meta(displayTime(now(), pattern = "M 月 d 日 EEEE") + if (count > 0) " · $count 项" else "")
+            due.forEach { item ->
+                ReviewCard(warm = true) {
+                    ReviewHeading("due")
+                    CardTitle(item.str("title")) { go("detail:${item.str("id")}") }
+                    Meta(displayTime(item.str("remind_at"), item.str("timezone")))
                 }
             }
-            local.forEach { item ->
-                Panel {
-                    ReviewHeading(if (item.str("reminder_state") == "proposed") "unconfirmed_task" else "undated_task")
-                    val title = item.str("title")
-                    SkillChoice(title, item.str("original_text").takeUnless { it.trim() == title }.orEmpty()) { go("detail:${item.str("id")}") }
-                    Actions {
-                        Secondary("补时间") { setTime(item) }
-                        Secondary("明天再看") {
-                            store.set("review_snooze:${item.str("id")}", ZonedDateTime.now().plusDays(1).toInstant().toString())
+            if (enabled) {
+                activeCards.forEach { card ->
+                    val first = card.objects("items").firstOrNull()
+                    val record = first?.str("item_id")?.let(store::record)
+                    if (card.str("kind") != "relation" && first != null) {
+                        TaskCard(card.str("kind"), first.str("title"), card.str("reason"),
+                            record?.takeIf { it.str("type") == "task" }, { postpone(card, false) }) { open(first) }
+                    } else ReviewCard {
+                        ReviewHeading(card.str("kind"))
+                        Text(card.str("insight").ifBlank { card.str("reason") }, fontSize = 16.sp, lineHeight = 24.sp,
+                            fontWeight = FontWeight.SemiBold, color = colors.ink)
+                        card.objects("items").forEach { item ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.moss)
+                                    .clickable(role = Role.Button) { tally(store, seen = card.str("id")); open(item) }
+                                    .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(item.str("title"), Modifier.weight(1f), fontSize = 13.sp, color = colors.ink,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.quiet)
+                            }
                         }
+                        Text("略过这条关联", Modifier.clickable(role = Role.Button) { postpone(card, true) }
+                            .heightIn(min = 36.dp).wrapContentHeight(), fontSize = 13.sp, color = colors.quiet)
                     }
                 }
+                local.forEach { item ->
+                    val title = item.str("title")
+                    TaskCard(
+                        if (item.str("reminder_state") == "proposed") "unconfirmed_task" else "undated_task", title,
+                        item.str("original_text").takeUnless { it.trim() == title }.orEmpty(), item,
+                        { store.set("review_snooze:${item.str("id")}", ZonedDateTime.now().plusDays(1).toInstant().toString()) }
+                    ) { go("detail:${item.str("id")}") }
+                }
             }
+            if (due.isEmpty() && (!enabled || (activeCards.isEmpty() && local.isEmpty()))) Cleared(store, records, enabled)
         }
-        if (due.isEmpty() && (!enabled || (activeCards.isEmpty() && local.isEmpty()))) {
-            Title(if (enabled) "今天没有新的线索" else "今日回顾已暂停")
-        }
-        Secondary(if (store.get("review_enabled") != "false") "暂停本机回顾" else "恢复本机回顾") {
-            store.set("review_enabled", if (store.get("review_enabled") == "false") "true" else "false")
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            if (count == 0) Button({ go("inbox") }, Modifier.fillMaxWidth().heightIn(min = 50.dp)) { Text("回到收件箱") }
+            TextButton({
+                store.set("review_enabled", if (store.get("review_enabled") == "false") "true" else "false")
+            }) { Text(if (store.get("review_enabled") != "false") "暂停本机回顾" else "恢复本机回顾", color = colors.quiet, fontSize = 13.sp) }
         }
     }
 }
@@ -165,12 +301,43 @@ fun MemoryPage(store: Store, network: Network, record: JSONObject?, reference: S
         store.set(savedKey, json("text" to excerpt, "target" to target, "id" to draftId,
             "submitted_text" to previewText, "submitted_target" to previewTarget).toString())
     }
+    var help by remember { mutableStateOf(false) }
+    val unconfigured = network.paired && capabilities.isNotEmpty() && capabilities.none { it.optBoolean("writable") } &&
+        status in listOf("", "draft", "cancelled")
+    if (help) AlertDialog(
+        onDismissRequest = { help = false },
+        title = { Text("连接知识库") },
+        text = {
+            Text("在服务器的 .env 里配置后重启服务，任选一种：\n\n" +
+                "Obsidian\nSHIYE_OBSIDIAN_VAULT\nSHIYE_OBSIDIAN_FOLDER\n\n" +
+                "Basic Memory\nSHIYE_BASIC_MEMORY_PROJECT\nSHIYE_BASIC_MEMORY_CONFIG_DIR\nSHIYE_BASIC_MEMORY_FOLDER",
+                Modifier.verticalScroll(rememberScrollState()))
+        },
+        confirmButton = { TextButton({ help = false }) { Text("知道了") } }
+    )
     ScrollPage {
         Title("拟写入的摘录")
         Field(excerpt, { excerpt = it; saveEditor() }, "摘录内容", 5)
         if (sourceName.isNotBlank()) Meta("来源 · $sourceName")
         if (question) questionData.objects("citations").forEach { Meta(it.str("title") + " · " + it.str("quote")) }
         if (!question && record?.str("source_url").orEmpty().isNotBlank()) Meta(record?.str("source_url").orEmpty())
+        if (unconfigured) {
+            CardGroup {
+                Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Section("还没有连接知识库")
+                    Meta("在服务器上配置 Obsidian 或 Basic Memory 后，才能把摘录写过去。")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({}, Modifier.weight(1f).heightIn(min = 44.dp), enabled = false,
+                            contentPadding = PaddingValues(horizontal = 8.dp)) { Text("生成同步预览") }
+                        OutlinedButton({ help = true }, Modifier.weight(1f).heightIn(min = 44.dp),
+                            border = BorderStroke(1.dp, ShiyePalette.rule), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                            Text("查看配置方法")
+                        }
+                    }
+                }
+            }
+            return@ScrollPage
+        }
         Line()
         Section("同步到哪里？")
         listOf("obsidian" to "Obsidian", "basic_memory" to "Basic Memory").forEach { (key, name) ->

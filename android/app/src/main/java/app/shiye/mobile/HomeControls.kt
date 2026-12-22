@@ -1,5 +1,7 @@
 package app.shiye.mobile
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -321,13 +323,14 @@ internal fun HomeComposer(
                     }
                 }
 
-                // Row 2: Borderless tonal toolbar ([+] + [主动思考] + [问资料库] / non-default kind | [↑])
+                // Row 2: [+] + 保存后思考开关 + [问资料库] / 非默认类型 | [↑]
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -368,40 +371,7 @@ internal fun HomeComposer(
                             }
                         }
 
-                        // Borderless tonal 主动思考 toggle
-                        val thinkBg by animateColorAsState(
-                            if (draft.think) palette.moss else palette.composerChip,
-                            tween(FeedbackMillis), label = "think-bg"
-                        )
-                        Surface(
-                            color = thinkBg,
-                            shape = RoundedCornerShape(17.dp),
-                            modifier = Modifier
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .clickable(enabled = !busy, role = Role.Switch) {
-                                    model.edit(model.draft.copy(think = !draft.think))
-                                }
-                                .semantics { selected = draft.think }
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.shiye_idea), null,
-                                    Modifier.size(14.dp),
-                                    tint = palette.pine
-                                )
-                                Text(
-                                    if (draft.think) "保存并思考" else "主动思考",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (draft.think) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (draft.think) palette.pine else palette.ink.copy(alpha = 0.86f)
-                                )
-                            }
-                        }
+                        ThinkChip(draft.think, enabled = !busy) { model.edit(model.draft.copy(think = it)) }
 
                         if (draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy) {
                             Surface(

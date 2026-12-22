@@ -4,7 +4,6 @@ import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -32,6 +31,20 @@ internal object TodoTime {
             else -> format(at, zone, if (at.atZone(zone).year == now.atZone(zone).year) "M 月 d 日" else "yyyy 年 M 月 d 日")
         }
         return "$day ${format(at, zone, "HH:mm")}"
+    }
+
+    /** 按钮和列表里的短写法：今天 15:00、明天 09:00、25 日 09:00、1 月 3 日 09:00。 */
+    fun short(at: Instant, now: Instant, zone: ZoneId): String {
+        val then = at.atZone(zone).toLocalDate()
+        val today = now.atZone(zone).toLocalDate()
+        val pattern = when {
+            dayDistance(at, now, zone) == 0L -> "今天 HH:mm"
+            dayDistance(at, now, zone) == 1L -> "明天 HH:mm"
+            then.year != today.year -> "yyyy 年 M 月 d 日 HH:mm"
+            then.month != today.month -> "M 月 d 日 HH:mm"
+            else -> "d 日 HH:mm"
+        }
+        return format(at, zone, pattern.replace("今天", "'今天'").replace("明天", "'明天'"))
     }
 
     fun zoneName(zone: ZoneId): String =
@@ -81,18 +94,13 @@ internal object TimePick {
         fun at(day: LocalDate, hour: Int) = day.atTime(hour, 0).atZone(now.zone)
         return buildList {
             add(Preset("一小时后", ceilMinute(now.plusHours(1))))
-            if (at(today, 20).isAfter(now)) add(Preset("今晚", at(today, 20)))
+            val tonight = at(today, 20).isAfter(now)
+            if (tonight) add(Preset("今晚", at(today, 20)))
             add(Preset("明早", at(today.plusDays(1), 9)))
+            // 今晚已经过去时补一个后天上午，保持四个常用时间。
+            if (!tonight) add(Preset("后天上午", at(today.plusDays(2), 9)))
             add(Preset("下周一", at(today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)), 9)))
         }
-    }
-
-    /** 周一开头、整周补齐的月历。 */
-    fun weeks(month: YearMonth): List<List<LocalDate>> {
-        val first = month.atDay(1)
-        val lead = first.dayOfWeek.value - 1
-        val total = (lead + month.lengthOfMonth() + 6) / 7 * 7
-        return (0 until total).map { first.plusDays((it - lead).toLong()) }.chunked(7)
     }
 }
 
@@ -103,7 +111,7 @@ internal fun recordZone(record: JSONObject): ZoneId = TodoTime.zone(
 )
 
 internal enum class TodoGroup(val label: String, val collapsed: Boolean = false) {
-    Overdue("已到期"), Today("今天"), Later("以后"), Proposed("待确认"), Undated("无日期"),
+    Overdue("已到期"), Proposed("待确认"), Today("今天"), Tomorrow("明天"), Later("以后"), Undated("无日期"),
     Done("已完成", true), Cancelled("已取消", true)
 }
 
@@ -118,6 +126,7 @@ internal fun todoGroup(record: JSONObject, now: Instant, zone: ZoneId): TodoGrou
                 at == null -> TodoGroup.Undated
                 !at.isAfter(now) -> TodoGroup.Overdue
                 at.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate() -> TodoGroup.Today
+                at.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate().plusDays(1) -> TodoGroup.Tomorrow
                 else -> TodoGroup.Later
             }
         }
@@ -130,7 +139,7 @@ internal fun todoSections(records: List<JSONObject>, now: Instant): List<Pair<To
     return TodoGroup.entries.mapNotNull { group ->
         val rows = groups[group] ?: return@mapNotNull null
         group to when (group) {
-            TodoGroup.Overdue, TodoGroup.Today, TodoGroup.Later -> rows.sortedBy { epoch(it.str("remind_at")) }
+            TodoGroup.Overdue, TodoGroup.Today, TodoGroup.Tomorrow, TodoGroup.Later -> rows.sortedBy { epoch(it.str("remind_at")) }
             TodoGroup.Proposed -> rows.sortedBy { epoch(it.str("proposed_at")) ?: Long.MAX_VALUE }
             else -> rows
         }
