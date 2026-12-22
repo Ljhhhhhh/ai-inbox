@@ -8,6 +8,7 @@
 
 链接、想法、语音和待办随手丢进来，服务端帮你提炼、提醒和找回。数据在你自己的服务器上。
 
+[![CI](https://github.com/Ljhhhhhh/ai-inbox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ljhhhhhh/ai-inbox/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Ljhhhhhh/ai-inbox)](https://github.com/Ljhhhhhh/ai-inbox/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Discussions](https://img.shields.io/github/discussions/Ljhhhhhh/ai-inbox)](https://github.com/Ljhhhhhh/ai-inbox/discussions)
