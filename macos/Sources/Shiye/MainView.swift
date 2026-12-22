@@ -254,29 +254,30 @@ struct MainView: View {
                 .paperScrollbars()
             }
             .onChange(of: store.selection) { _, selection in
-                if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
+                if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection.uuidString) } }
             }
         }
     }
 
-    /// 分组标题和行放在同一层，滚动定位和懒加载才按行生效。
+    /// 标题和行拍平在一个 `ForEach` 里：嵌套时记录换分组后，惰性列表会沿用旧的行内容。
     @ViewBuilder
     private var listRows: some View {
         let selected = store.composing || store.route == .review ? nil : store.current?.id
-        ForEach(store.listSections()) { section in
-            ListSectionHeader(section: section, expanded: isExpanded(section)) {
-                if case .todo(let group) = section.style { store.toggleTodoGroup(group) }
-            }
-            ForEach(section.entries) { entry in
-                EntryRow(store: store, entry: entry, isSelected: selected == entry.id) { deleting = entry }
-                    .id(entry.id)
-            }
-            if section.style == .attention && section.total > section.entries.count {
+        ForEach(ListRow.make(store.listSections())) { row in
+            switch row {
+            case .header(let section):
+                ListSectionHeader(section: section, expanded: isExpanded(section)) {
+                    if case .todo(let group) = section.style { store.toggleTodoGroup(group) }
+                }
+            case .entry(let entry, let showsTime):
+                EntryRow(store: store, entry: entry, isSelected: selected == entry.id,
+                         showsTime: showsTime) { deleting = entry }
+            case .more(let count):
                 Button {
                     store.filter = .task
                     store.selectIfMissing()
                 } label: {
-                    Text("还有 \(section.total - section.entries.count) 件")
+                    Text("还有 \(count) 件")
                         .font(Palette.sans(11.5).weight(.medium))
                         .foregroundStyle(Palette.green)
                         .padding(.horizontal, 10)
@@ -372,6 +373,7 @@ struct MainView: View {
             if store.reviewCount > 0 || store.route == .review {
                 DailyReviewBookmarkButton(
                     count: store.reviewCount,
+                    overdue: store.reviewDueCount > 0,
                     viewing: store.route == .review
                 ) {
                     if store.route == .review {
@@ -439,7 +441,7 @@ struct MainView: View {
                 title: "今日回顾",
                 trailing: store.reviewCount > 0 ? "\(store.reviewCount) · ⌘2" : "已清 · ⌘2",
                 selected: store.route == .review,
-                warm: store.reviewCount > 0
+                warm: store.reviewDueCount > 0
             ) {
                 showViewMenu = false
                 store.navigate(.review)
@@ -647,6 +649,8 @@ private struct SeekTriggerBar: View {
 
 private struct DailyReviewBookmarkButton: View {
     let count: Int
+    /// 有到期待办才用橙色；只剩无日期、待确认或关联发现时用松绿。
+    let overdue: Bool
     let viewing: Bool
     let action: () -> Void
     @State private var hovered = false
@@ -667,7 +671,7 @@ private struct DailyReviewBookmarkButton: View {
                         .foregroundStyle(Palette.onGreen)
                         .frame(minWidth: 18, minHeight: 18)
                         .padding(.horizontal, count >= 10 ? 4 : 0)
-                        .background(Palette.badgeOrange, in: Capsule())
+                        .background(overdue ? Palette.badgeOrange : Palette.green, in: Capsule())
                 }
             }
             .padding(.leading, 9)
@@ -692,26 +696,26 @@ private struct DailyReviewBookmarkButton: View {
 
     private var iconColor: Color {
         if viewing { return Palette.green }
-        if count > 0 { return Palette.rust }
-        return hovered ? Palette.green : Palette.muted
+        if overdue { return Palette.rust }
+        return hovered || count > 0 ? Palette.green : Palette.muted
     }
 
     private var textColor: Color {
         if viewing { return Palette.green }
-        if count > 0 { return Palette.rust }
-        return hovered ? Palette.ink : Palette.muted
+        if overdue { return Palette.rust }
+        return count > 0 ? Palette.green : hovered ? Palette.ink : Palette.muted
     }
 
     private var backgroundColor: Color {
         if viewing { return Palette.selected }
-        if count > 0 { return Palette.warm }
+        if overdue { return Palette.warm }
         return hovered ? Palette.sidebar.opacity(0.7) : .clear
     }
 
     private var borderColor: Color {
         if viewing { return Palette.line }
-        if count > 0 { return Palette.orange.opacity(0.28) }
-        return .clear
+        if overdue { return Palette.orange.opacity(0.28) }
+        return count > 0 ? Palette.line : .clear
     }
 }
 

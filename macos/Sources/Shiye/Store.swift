@@ -246,9 +246,10 @@ final class Store: ObservableObject {
         reviewEntries.filter { $0.reminder?.status != .scheduled && (library.settings.serverId == nil || $0.version == 0) }
     }
 
+    var reviewDueCount: Int { reviewEntries.count { $0.reminder?.status == .scheduled } }
+
     var reviewCount: Int {
-        let due = reviewEntries.count { $0.reminder?.status == .scheduled }
-        return due + min(3, localReviewCards.count + remoteReview.count + (association == nil ? 0 : 1))
+        return reviewDueCount + min(3, localReviewCards.count + remoteReview.count + (association == nil ? 0 : 1))
     }
 
     var association: (Entry, Entry, Citation)? {

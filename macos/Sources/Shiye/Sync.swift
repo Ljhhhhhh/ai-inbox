@@ -87,6 +87,7 @@ extension Store {
                     guard holdFailed(intent, error: error.localizedDescription) else { throw error }
                 }
             }
+            prepareReadBackfill()
             try await pull(api)
             updateSettings { $0.lastSync = Date() }
             syncStatus = nil
@@ -118,6 +119,15 @@ extension Store {
             $0.entryId == intent.entryId && $0.action == .upsert && $0.previous == nil
         }
         return !blocked
+    }
+
+    /// 服务端升级后下发的 `read` 可能已被旧版应用拉走并丢弃，升级后从头拉取一次补齐。本机记录和队列不动。
+    func prepareReadBackfill() {
+        guard library.settings.readBackfilled != true else { return }
+        updateSettings {
+            $0.cursor = nil
+            $0.readBackfilled = true
+        }
     }
 
     private func pull(_ api: API) async throws {

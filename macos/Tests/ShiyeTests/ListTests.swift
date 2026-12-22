@@ -60,6 +60,12 @@ final class ListTests: XCTestCase {
         let shown = sections.flatMap(\.entries).map(\.id)
         XCTAssertEqual(Set(shown).count, shown.count)
         XCTAssertFalse(shown.contains(fourth.id))
+        let rows = ListRow.make(sections)
+        XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
+        XCTAssertTrue(rows.contains(.more(1)))
+        for case .entry(let entry, let showsTime) in rows {
+            XCTAssertEqual(showsTime, !sections[0].entries.contains { $0.id == entry.id })
+        }
         // 归档页只按日期分
         XCTAssertEqual(ListSection.make([early], inbox: false, filter: nil, expanded: [], now: now, calendar: calendar)
             .map(\.style), [.day])
@@ -70,18 +76,19 @@ final class ListTests: XCTestCase {
         dropped.taskStatus = "dropped"
         let entries = [
             todo("无日期", .undated), todo("以后晚", .scheduled, at(2026, 12, 30)),
-            todo("以后早", .scheduled, at(2026, 12, 23, 9)), todo("今天", .scheduled, at(2026, 12, 22, 23)),
+            todo("以后早", .scheduled, at(2026, 12, 24, 9)), todo("明早", .scheduled, at(2026, 12, 23, 9)), todo("今天", .scheduled, at(2026, 12, 22, 23)),
             todo("到期", .scheduled, at(2026, 12, 20)), todo("待确认", .proposed, at(2026, 12, 24)),
             todo("完成", .completed), dropped, Entry(kind: .note, title: "不是待办", originalText: "")
         ]
         var sections = ListSection.make(entries, inbox: true, filter: .task, expanded: [], now: now, calendar: calendar)
-        XCTAssertEqual(sections.map(\.title), ["已到期", "待确认", "今天", "以后", "无日期", "已完成", "已取消"])
-        XCTAssertEqual(sections[3].entries.map(\.title), ["以后早", "以后晚"])
-        XCTAssertTrue(sections[5].entries.isEmpty)
-        XCTAssertEqual(sections[5].total, 1)
-        sections = ListSection.make(entries, inbox: true, filter: .task, expanded: [.done], now: now, calendar: calendar)
-        XCTAssertEqual(sections[5].entries.map(\.title), ["完成"])
+        XCTAssertEqual(sections.map(\.title), ["已到期", "待确认", "今天", "明天", "以后", "无日期", "已完成", "已取消"])
+        XCTAssertEqual(sections[3].entries.map(\.title), ["明早"])
+        XCTAssertEqual(sections[4].entries.map(\.title), ["以后早", "以后晚"])
         XCTAssertTrue(sections[6].entries.isEmpty)
+        XCTAssertEqual(sections[6].total, 1)
+        sections = ListSection.make(entries, inbox: true, filter: .task, expanded: [.done], now: now, calendar: calendar)
+        XCTAssertEqual(sections[6].entries.map(\.title), ["完成"])
+        XCTAssertTrue(sections[7].entries.isEmpty)
     }
 
     func testRowText() {
@@ -89,6 +96,8 @@ final class ListTests: XCTestCase {
             RowMeta.make(entry, connected: true, syncFailed: failed, now: now).parts.map(\.text).joined(separator: " · ")
         }
         XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 20, 10))), "已过 2 天 · 20 日 10:00")
+        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 15))), "已过 1 天 · 昨天 15:00")
+        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 23))), "已过 1 天 · 昨天 23:00")
         XCTAssertEqual(text(todo("", .proposed, at(2026, 12, 24, 15))), "按 24 日 15:00 提醒？")
         XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 22, 23))), "今天 23:00 提醒")
         XCTAssertEqual(text(todo("", .scheduled, at(2027, 1, 3, 9))), "2027 年 1 月 3 日 09:00 提醒")
@@ -176,6 +185,39 @@ final class ListTests: XCTestCase {
         // 服务端不再返回时回到「当作已读、不发送」
         Store.merge(item(nil), into: &db)
         XCTAssertNil(db.entries[0].read)
+    }
+
+    /// 服务端升级前已同步的条目：增量或从头拉取带回 read 后即可标为未读。
+    @MainActor
+    func testReadRecoversWhenServerSendsItLater() throws {
+        var synced = article(read: nil)
+        synced.version = 3
+        let store = try store([synced])
+        XCTAssertTrue(store.transaction { $0.remoteEntries = [synced]; $0.settings.cursor = "e.42" })
+        store.prepareReadBackfill()
+        XCTAssertNil(store.library.settings.cursor)
+        XCTAssertFalse(store.entries[0].canToggleRead)
+        XCTAssertTrue(store.transaction {
+            XCTAssertTrue(Store.apply(["entity_type": "item", "op": "upsert", "data": [
+                "id": synced.id.wire, "type": "article", "title": "文章", "version": 3, "read": true,
+                "analysis": ["summary": "摘要"]
+            ] as JSON], to: &$0))
+            $0.settings.cursor = "e.99"
+        })
+        XCTAssertTrue(store.entries[0].canToggleRead)
+        store.prepareReadBackfill()
+        XCTAssertEqual(store.library.settings.cursor, "e.99", "只从头拉一次")
+        store.setRead(store.entries[0], false)
+        XCTAssertTrue(store.entries[0].isUnread)
+    }
+
+    @MainActor
+    func testReviewIsOnlyUrgentWhenSomethingIsDue() throws {
+        let store = try store([todo("无日期", .undated)])
+        XCTAssertGreaterThan(store.reviewCount, 0)
+        XCTAssertEqual(store.reviewDueCount, 0)
+        XCTAssertTrue(store.transaction { $0.entries.append(self.todo("到期", .scheduled, Date().addingTimeInterval(-60))) })
+        XCTAssertEqual(store.reviewDueCount, 1)
     }
 
     func testOldLocalDataStillDecodes() throws {
