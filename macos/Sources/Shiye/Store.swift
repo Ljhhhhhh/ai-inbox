@@ -19,6 +19,10 @@ final class Store: ObservableObject {
     @Published var excerptDraft: Excerpt?
     @Published var notificationStatus = "站内提醒可用"
     @Published var hotKeyStatus = ""
+    /// 全局快捷键已开启并注册成功。
+    @Published var hotKeyReady = false
+    /// 本机每收下一条加一。
+    @Published private(set) var captureCount = 0
     @Published var capabilities: ServerCapabilities?
     @Published var searchAnswer: StandingAnswer?
     @Published var searchQuery = ""
@@ -122,6 +126,8 @@ final class Store: ObservableObject {
             } else if fixture {
                 library.entries = Fixtures.entries()
                 try persist(library)
+            } else {
+                library.settings.onboarding = Onboarding()
             }
             if let id = library.settings.deviceId {
                 credentials = try CredentialStorage.read(id: id, directory: isolated ? directory : nil)
@@ -144,6 +150,19 @@ final class Store: ObservableObject {
     /// 配对过服务器。断开或会话失效后仍为真。
     var everPaired: Bool { library.settings.serverId != nil }
     var connected: Bool { credentials != nil }
+
+    var hotKeyLabel: String? { hotKeyReady ? GlobalShortcut.display(library.settings) : nil }
+
+    var starterSteps: StarterSteps? {
+        .resolve(library.settings.onboarding, everPaired: everPaired, hasRecords: !entries.isEmpty)
+    }
+
+    func markWelcomeSeen() {
+        guard entries.isEmpty, library.settings.onboarding?.welcomeSeen == false else { return }
+        updateSettings { $0.onboarding?.welcomeSeen = true }
+    }
+
+    func dismissStarterSteps() { updateSettings { $0.onboarding?.dismissed = true } }
 
     static let savedLocally = "已存本机。"
     static let savedPendingSync = "已存本机，等待同步。"
@@ -355,8 +374,25 @@ final class Store: ObservableObject {
         }
     }
 
+    /// - Parameter fromPanel: 在浮窗里收下的。
     @discardableResult
-    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool, keepBlankBody: Bool = false) -> Bool {
+    func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool,
+                 keepBlankBody: Bool = false, fromPanel: Bool = false) -> Bool {
+        let first = entries.isEmpty
+        let count = library.entries.count
+        guard record(text, kind: kind, audioId: audioId, attachments: attachments, thoughtful: thoughtful,
+                     keepBlankBody: keepBlankBody) else { return false }
+        guard library.entries.count > count else { return true }
+        captureCount += 1
+        if var progress = library.settings.onboarding {
+            if first { progress.firstCaptured = true }
+            if fromPanel { progress.panelCaptured = true }
+            if progress != library.settings.onboarding { updateSettings { $0.onboarding = progress } }
+        }
+        return true
+    }
+
+    private func record(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment], thoughtful: Bool, keepBlankBody: Bool) -> Bool {
         let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submitted = blankBody ? "" : text
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil || !attachments.isEmpty else { return false }

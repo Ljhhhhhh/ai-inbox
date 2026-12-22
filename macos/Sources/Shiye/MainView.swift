@@ -7,6 +7,8 @@ struct MainView: View {
     @ObservedObject var voice: VoiceCapture
     /// 打开或收起右栏书写页。
     let capture: () -> Void
+    /// 打开浮窗，试一次在其他应用里的收录方式。
+    let tryPanel: () -> Void
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
     @State private var splitWidth: CGFloat = 352
     @State private var dragStart: CGFloat?
@@ -143,16 +145,33 @@ struct MainView: View {
         } else if let entry = store.current {
             DetailView(store: store, entry: entry).id(entry.id)
         } else {
-            VStack(spacing: 0) {
-                HeaderDragRegion().frame(height: HeaderMetrics.height)
-                EmptyPanel(
-                    title: store.route == .archive ? "归档为空" : "这里还没有记录",
-                    detail: store.route == .archive
-                        ? "归档后仍可以通过「索问」检索与继续对话。"
-                        : "点搜索框旁的「随手记」，收下一条链接、语音或文字。"
-                )
-            }
+            emptyPane
         }
+    }
+
+    @ViewBuilder
+    private var emptyPane: some View {
+        if store.route == .archive {
+            EmptyStateView(title: "归档里还没有内容", detail: "读完、做完的记录可以归档到这里，之后仍能搜到。",
+                           action: "返回收件箱", perform: { store.navigate(.inbox) })
+        } else if store.entries.isEmpty {
+            WelcomeView(store: store, start: startCapture)
+        } else if let kind = store.filter {
+            let copy = kind.emptyCopy
+            EmptyStateView(kind: kind, title: copy.title, detail: copy.example, action: copy.action,
+                           perform: { startCapture(kind) })
+                .id(kind)
+        } else {
+            EmptyStateView(title: "收件箱清空了", detail: "处理过的内容都在归档里，随时可以找回。",
+                           action: "再记一条", perform: { store.compose() },
+                           secondary: ("查看归档", { store.navigate(.archive) }))
+        }
+    }
+
+    private func startCapture(_ kind: Kind) {
+        let blank = draft.text.isEmpty && draft.attachments.isEmpty && voice.audioId == nil
+        draft.begin(kind, link: kind == .article && blank ? ClipboardLink.read() : nil, hasAudio: voice.audioId != nil)
+        store.compose()
     }
 
     // MARK: - Left Index Pane (Sidebar-Free)
@@ -164,28 +183,47 @@ struct MainView: View {
             seekTriggerRow
             if store.route == .archive {
                 archiveBannerRow
-            } else {
+            } else if !store.entries.isEmpty {
                 kindTabsRow
             }
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(store.visibleEntries) { entry in
-                            row(entry).id(entry.id)
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .paperScrollbars()
-                }
-                .onChange(of: store.selection) { _, selection in
-                    if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
-                }
-            }
+            entryList
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("条目")
+    }
+
+    /// 始终挂载：启动后才创建的滚动视图会被系统换回带灰底槽的滚动条。
+    private var entryList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if store.route != .archive && store.entries.isEmpty {
+                        KindPreviewList().padding(.horizontal, -10).padding(.vertical, -8)
+                    }
+                    if store.route != .archive, let steps = store.starterSteps {
+                        StarterStepsCard(
+                            steps: steps, combo: store.hotKeyLabel, tryPanel: tryPanel,
+                            setShortcut: { store.openSettingsOverlay(tab: .general) },
+                            connect: { store.openSettingsOverlay(tab: .sync) },
+                            dismiss: { withAnimation(.easeOut(duration: 0.16)) { store.dismissStarterSteps() } }
+                        )
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
+                        .padding(.bottom, 8)
+                    }
+                    ForEach(store.visibleEntries) { entry in
+                        row(entry).id(entry.id)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .paperScrollbars()
+            }
+            .onChange(of: store.selection) { _, selection in
+                if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
+            }
+        }
     }
 
     // Row 1: 窗口头部（52pt，与系统红绿灯同一中线）
@@ -261,14 +299,17 @@ struct MainView: View {
 
             Spacer(minLength: 8)
 
-            DailyReviewBookmarkButton(
-                count: store.reviewCount,
-                viewing: store.route == .review
-            ) {
-                if store.route == .review {
-                    store.navigate(.inbox)
-                } else {
-                    store.navigate(.review)
+            // 没有待看内容时不占位，仍可从左侧菜单进入。
+            if store.reviewCount > 0 || store.route == .review {
+                DailyReviewBookmarkButton(
+                    count: store.reviewCount,
+                    viewing: store.route == .review
+                ) {
+                    if store.route == .review {
+                        store.navigate(.inbox)
+                    } else {
+                        store.navigate(.review)
+                    }
                 }
             }
         }

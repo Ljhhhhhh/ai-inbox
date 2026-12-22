@@ -503,6 +503,7 @@ struct Settings: Codable, Equatable {
     var reviewOpenedAt: Date?
     var skippedAssociationUntil: Date?
     var themeMode: ThemeMode?
+    var onboarding: Onboarding?
 
     var resolvedThemeMode: ThemeMode { themeMode ?? .system }
 }

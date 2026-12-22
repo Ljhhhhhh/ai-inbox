@@ -672,16 +672,3 @@ struct PageTitle: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
     }
 }
-
-struct EmptyPanel: View {
-    let title: String
-    var detail: String?
-    var body: some View {
-        VStack(spacing: 9) {
-            Text(title).font(Palette.title(24)).foregroundStyle(Palette.green)
-            if let detail { Text(detail).font(Palette.sans(13)).foregroundStyle(Palette.muted).multilineTextAlignment(.center) }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-    }
-}

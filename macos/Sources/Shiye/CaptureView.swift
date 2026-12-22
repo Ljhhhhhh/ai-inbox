@@ -18,6 +18,20 @@ final class CaptureDraft: ObservableObject {
     /// 「阅读」会自动提炼，待办和笔记不思考，只有想法可以选「保存并思考」。
     var offersThinking: Bool { kind == .idea }
 
+    private var isBlank: Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && attachments.isEmpty
+    }
+
+    /// 从带类型的入口打开。已有草稿时原样保留，只在用户没选过类型时补上。
+    func begin(_ kind: Kind, link: String?, hasAudio: Bool) {
+        guard isBlank, !hasAudio else {
+            if chosenKind == nil, kind != .article { chosenKind = kind }
+            return
+        }
+        chosenKind = kind
+        if kind == .article, let link { updateText(link) }
+    }
+
     var keepBlankBody: Bool {
         clearedBlank && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -325,6 +339,9 @@ struct CaptureView: View {
         (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil || !draft.attachments.isEmpty)
     }
 
+    /// 从未配对时没有模型可用，不提供也不提交「保存并思考」。
+    private var offersThinking: Bool { store.everPaired && draft.offersThinking }
+
     private var isEmpty: Bool {
         draft.text.isEmpty && !voice.recording && voice.audioId == nil && draft.attachments.isEmpty
     }
@@ -341,7 +358,12 @@ struct CaptureView: View {
         .tint(Palette.green)
         .font(Palette.sans())
         .onAppear { DispatchQueue.main.async { focused = true } }
-        .onDisappear { if page && voice.recording { voice.finishRecording() } }
+        .onDisappear {
+            guard page else { return }
+            if voice.recording { voice.finishRecording() }
+            // 什么都没写就离开：下次打开不沿用这次选的类型。
+            if isEmpty { draft.reset() }
+        }
     }
 
     // MARK: 浮窗
@@ -562,7 +584,7 @@ struct CaptureView: View {
         HStack(spacing: 10) {
             kindPicker(filled: true)
                 .fixedSize()
-            if draft.offersThinking {
+            if offersThinking {
                 modeSwitch
                     .fixedSize()
             }
@@ -610,7 +632,7 @@ struct CaptureView: View {
     private var editor: some View {
         ZStack(alignment: .topLeading) {
             if draft.text.isEmpty {
-                Text("记下一件事，或粘贴链接…")
+                Text(draft.chosenKind?.placeholder ?? "记下一件事，或粘贴链接…")
                     .font(Palette.sans(page ? 17 : 15))
                     .foregroundStyle(Palette.muted.opacity(0.75))
                     .padding(.leading, 6)
@@ -693,7 +715,7 @@ struct CaptureView: View {
 
             CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty, action: pickFiles)
 
-            if draft.offersThinking { modeSwitch }
+            if offersThinking { modeSwitch }
 
             Spacer(minLength: 8)
 
@@ -778,8 +800,8 @@ struct CaptureView: View {
 
     private func send() {
         if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
-                         thoughtful: draft.thoughtful && draft.offersThinking,
-                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody) {
+                         thoughtful: draft.thoughtful && offersThinking,
+                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page) {
             draft.reset()
             voice.clear(removeRecording: false)
             close()

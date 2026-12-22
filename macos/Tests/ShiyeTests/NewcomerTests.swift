@@ -128,4 +128,120 @@ final class NewcomerTests: XCTestCase {
         settings.server = "https://inbox.example.com"
         XCTAssertEqual(ConnectServerCard.initialServer(settings), "https://inbox.example.com")
     }
+
+    // MARK: 欢迎页与三步卡片
+
+    @MainActor
+    func testStarterStepsForAFreshInstall() throws {
+        let directory = try profile()
+        let store = Store(directory: directory)
+        XCTAssertEqual(store.library.settings.onboarding, Onboarding())
+        XCTAssertNil(store.starterSteps)
+        store.markWelcomeSeen()
+        XCTAssertNil(store.starterSteps, "收下第一条之前不出现")
+
+        XCTAssertTrue(store.capture("https://example.com/a", kind: .article, audioId: nil, thoughtful: false))
+        XCTAssertEqual(store.starterSteps, StarterSteps(panelDone: false, connectDone: false))
+        XCTAssertEqual(Store(directory: directory).starterSteps, StarterSteps(panelDone: false, connectDone: false))
+
+        // 浮窗里重复的链接没有收下新内容，不算完成。
+        XCTAssertTrue(store.capture("https://example.com/a", kind: .article, audioId: nil, thoughtful: false, fromPanel: true))
+        XCTAssertEqual(store.starterSteps?.panelDone, false)
+        XCTAssertEqual(store.captureCount, 1)
+        XCTAssertTrue(store.capture("浮窗里的一句话", kind: .idea, audioId: nil, thoughtful: false, fromPanel: true))
+        XCTAssertEqual(store.starterSteps, StarterSteps(panelDone: true, connectDone: false))
+
+        store.updateSettings { $0.serverId = "synthetic" }
+        XCTAssertNil(store.starterSteps, "三步都完成后消失")
+        XCTAssertNil(Store(directory: directory).starterSteps)
+    }
+
+    @MainActor
+    func testDismissedStarterStepsNeverComeBack() throws {
+        let directory = try profile()
+        let store = Store(directory: directory)
+        store.markWelcomeSeen()
+        XCTAssertTrue(store.capture("第一条", kind: .idea, audioId: nil, thoughtful: false))
+        XCTAssertNotNil(store.starterSteps)
+        store.dismissStarterSteps()
+        XCTAssertNil(store.starterSteps)
+        let reopened = Store(directory: directory)
+        XCTAssertTrue(reopened.capture("第二条", kind: .idea, audioId: nil, thoughtful: false, fromPanel: true))
+        XCTAssertNil(reopened.starterSteps)
+        reopened.entries.forEach(reopened.delete)
+        reopened.markWelcomeSeen()
+        XCTAssertTrue(reopened.capture("清空后再记", kind: .idea, audioId: nil, thoughtful: false))
+        XCTAssertNil(reopened.starterSteps)
+    }
+
+    /// 旧版本写下的 library.json 没有 onboarding：能读取，且怎么用都不出现三步卡片。
+    @MainActor
+    func testUpgradedLibraryNeverShowsStarterSteps() throws {
+        for keepsRecords in [true, false] {
+            let directory = try profile()
+            var old = Library()
+            if keepsRecords { old.entries = Fixtures.entries() }
+            let file = directory.appendingPathComponent("library.json")
+            try JSONEncoder().encode(old).write(to: file)
+            let raw = try XCTUnwrap(String(data: Data(contentsOf: file), encoding: .utf8))
+            XCTAssertFalse(raw.contains("onboarding"), "与旧格式一致")
+
+            let store = Store(directory: directory)
+            XCTAssertNil(store.storageError)
+            XCTAssertEqual(store.library.entries, old.entries)
+            store.markWelcomeSeen()
+            XCTAssertTrue(store.capture("升级后的新记录", kind: .idea, audioId: nil, thoughtful: false, fromPanel: true))
+            XCTAssertNil(store.starterSteps)
+            XCTAssertNil(Store(directory: directory).library.settings.onboarding)
+        }
+    }
+
+    /// 新装但先连了已有服务器：记录是同步来的，不算新用户。
+    @MainActor
+    func testRecordsFromAnotherDeviceDoNotStartTheSteps() throws {
+        let store = Store(directory: try profile())
+        store.markWelcomeSeen()
+        XCTAssertTrue(store.transaction { $0.settings.serverId = "synthetic"; $0.entries = Fixtures.entries() })
+        XCTAssertTrue(store.capture("在这台 Mac 上记的", kind: .idea, audioId: nil, thoughtful: false))
+        XCTAssertNil(store.starterSteps)
+    }
+
+    @MainActor
+    func testTypedEntryPointsKeepAnExistingDraft() {
+        let draft = CaptureDraft()
+        draft.begin(.article, link: "https://example.com/a", hasAudio: false)
+        XCTAssertEqual(draft.text, "https://example.com/a")
+        XCTAssertEqual(draft.chosenKind, .article)
+        draft.begin(.article, link: "https://example.com/b", hasAudio: false)
+        XCTAssertEqual(draft.text, "https://example.com/a")
+        draft.reset()
+        draft.updateText("写到一半")
+        draft.begin(.article, link: "https://example.com/b", hasAudio: false)
+        XCTAssertEqual(draft.text, "写到一半")
+        XCTAssertEqual(draft.kind, .idea)
+        draft.begin(.task, link: nil, hasAudio: false)
+        XCTAssertEqual(draft.text, "写到一半")
+        XCTAssertEqual(draft.kind, .task)
+        draft.reset()
+        draft.begin(.article, link: nil, hasAudio: false)
+        XCTAssertEqual(draft.text, "")
+        XCTAssertEqual(draft.kind, .article)
+    }
+
+    @MainActor
+    func testShortcutHintFollowsTheRealShortcut() throws {
+        let store = Store(directory: try profile())
+        XCTAssertNil(store.hotKeyLabel)
+        store.hotKeyReady = true
+        XCTAssertEqual(store.hotKeyLabel, "⌥ 空格")
+        store.updateSettings { $0.hotKeyModifiers = 6144; $0.hotKeyCode = 40 }
+        XCTAssertEqual(store.hotKeyLabel, "⌃⌥ K")
+    }
+
+    func testSeekPromptsMatchWhatWasSaved() {
+        XCTAssertEqual(SeekPrompts.questions(for: Fixtures.entries()).count, 3)
+        let notes = [Entry(kind: .note, title: "a", originalText: "a")]
+        XCTAssertEqual(SeekPrompts.questions(for: notes).count, 2)
+        XCTAssertFalse(SeekPrompts.questions(for: notes).contains { $0.contains("待办") })
+    }
 }
