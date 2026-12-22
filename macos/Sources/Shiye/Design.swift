@@ -60,6 +60,17 @@ enum Palette {
             : NSColor(srgbRed: 20 / 255, green: 62 / 255, blue: 53 / 255, alpha: 0.14)
     })
 
+    // 淡彩远山与渐变底色
+    static let hillFar = Color(nsColor: dynamic((237, 244, 238), (38, 56, 50)))
+    static let hillMid = Color(nsColor: dynamic((225, 237, 228), (43, 64, 57)))
+    static let hillNear = Color(nsColor: dynamic((211, 228, 216), (49, 73, 63)))
+    static let sun = Color(nsColor: dynamic((250, 227, 214), (77, 53, 43)))
+    static let cardFade = Color(nsColor: dynamic((239, 246, 241), (38, 58, 51)))
+    static let answerFade = Color(nsColor: dynamic((233, 242, 236), (42, 61, 55)))
+    static let seekFadeTop = Color(nsColor: dynamic((237, 245, 239), (33, 48, 43)))
+    static let seekFadeBottom = Color(nsColor: dynamic((220, 235, 225), (42, 64, 56)))
+    static let unsavedFade = Color(nsColor: dynamic((253, 242, 234), (49, 46, 39)))
+
     static func title(_ size: CGFloat) -> Font { .custom("Songti SC", size: size, relativeTo: .title) }
     static func sans(_ size: CGFloat = 15) -> Font { .custom("PingFang SC", size: size, relativeTo: .body) }
 }
@@ -99,6 +110,217 @@ struct BrandMark: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+// MARK: - 淡彩远山
+
+/// 三层山影。路径按 260×66 归一化，映射到绘制区域。
+struct HillLayer: Shape {
+    enum Depth { case far, mid, near }
+    let depth: Depth
+
+    func path(in rect: CGRect) -> Path {
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x / 260 * rect.width, y: rect.minY + y / 66 * rect.height)
+        }
+        var path = Path()
+        func curve(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
+            path.addCurve(to: p(x, y), control1: p(a, b), control2: p(c, d))
+        }
+        switch depth {
+        case .far:
+            path.move(to: p(0, 66))
+            curve(34, 58, 58, 28, 92, 24)
+            curve(122, 21, 138, 44, 164, 32)
+            curve(196, 17, 220, 0, 260, 6)
+        case .mid:
+            path.move(to: p(44, 66))
+            curve(78, 62, 104, 42, 134, 44)
+            curve(166, 46, 184, 54, 208, 40)
+            curve(228, 29, 244, 26, 260, 28)
+        case .near:
+            path.move(to: p(104, 66))
+            curve(140, 64, 164, 56, 192, 58)
+            curve(218, 60, 240, 52, 260, 48)
+        }
+        path.addLine(to: p(260, 66))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// 卡片右下角装饰：画在内容之下（作为背景使用），不响应点击，对无障碍隐藏。
+struct DistantHills: View {
+    let size: CGSize
+    var sun = false
+
+    static let sunRadius: CGFloat = 15
+    /// 暖日圆心到卡片右边、下边的距离。
+    static let sunCenter = CGSize(width: 87, height: 71)
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            Color.clear
+            if sun {
+                Circle().fill(Palette.sun)
+                    .frame(width: Self.sunRadius * 2, height: Self.sunRadius * 2)
+                    .padding(.trailing, Self.sunCenter.width - Self.sunRadius)
+                    .padding(.bottom, Self.sunCenter.height - Self.sunRadius)
+            }
+            ZStack {
+                HillLayer(depth: .far).fill(Palette.hillFar)
+                HillLayer(depth: .mid).fill(Palette.hillMid)
+                HillLayer(depth: .near).fill(Palette.hillNear)
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// 回顾卡片的装饰方案。山影高度低于「操作按钮行 + 间距」，因此不会碰到上方文字。
+struct ReviewDecor: Equatable {
+    enum Kind {
+        /// 操作按钮都靠左：山影加暖日。
+        case leadingActions
+        /// 内容占满但按钮行右侧留白：只画矮山影。
+        case fullContent
+        /// 右下有按钮：只用淡渐变。
+        case noRoom
+    }
+
+    var hills: CGSize?
+    var sun = false
+    /// 按钮上方文字需要让出的右侧空位。
+    var textInset: CGFloat = 0
+    var gradient: Bool { hills == nil }
+
+    static func plan(_ kind: Kind, cardWidth: CGFloat) -> ReviewDecor {
+        // 按钮行右缘约 170（含卡片内边距），山影不得伸到它下面。
+        let room = cardWidth - 170
+        switch kind {
+        case .noRoom:
+            return ReviewDecor()
+        case .fullContent:
+            return room >= 140 ? ReviewDecor(hills: CGSize(width: min(200, room), height: 34)) : ReviewDecor()
+        case .leadingActions:
+            guard room >= 140 else { return ReviewDecor() }
+            let sun = cardWidth >= 520
+            // 暖日左缘距卡片右边 102，卡片内边距 18，再留 8。
+            return ReviewDecor(hills: CGSize(width: min(280, room), height: 62), sun: sun, textInset: sun ? 92 : 0)
+        }
+    }
+}
+
+// MARK: - 窗口头部
+
+enum HeaderMetrics {
+    static let height: CGFloat = 52
+    static let brandGap: CGFloat = 16
+    static let compactPaneWidth: CGFloat = 340
+
+    static func brandLeading(trafficLightsMaxX: CGFloat, fullScreen: Bool) -> CGFloat {
+        fullScreen ? 16 : trafficLightsMaxX + brandGap
+    }
+
+    /// 左栏过窄时，同步胶囊只留图标和数字。
+    static func isCompact(paneWidth: CGFloat) -> Bool { paneWidth < compactPaneWidth }
+}
+
+/// 系统「连按标题栏」设置。
+enum TitlebarDoubleClick: Equatable {
+    case zoom, minimize, none
+
+    static func resolve(action: String?, legacyMiniaturize: Bool) -> TitlebarDoubleClick {
+        switch action {
+        case "Minimize": .minimize
+        case "None": .none
+        case nil: legacyMiniaturize ? .minimize : .zoom
+        default: .zoom
+        }
+    }
+
+    static var current: TitlebarDoubleClick {
+        let defaults = UserDefaults.standard
+        return resolve(action: defaults.string(forKey: "AppleActionOnDoubleClick"),
+                       legacyMiniaturize: defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick"))
+    }
+}
+
+/// 头部空白处：拖动窗口，连按执行系统标题栏动作。
+struct HeaderDragRegion: NSViewRepresentable {
+    var toolTip: String?
+
+    func makeNSView(context: Context) -> DragView {
+        let view = DragView()
+        view.toolTip = toolTip
+        return view
+    }
+
+    func updateNSView(_ nsView: DragView, context: Context) { nsView.toolTip = toolTip }
+
+    final class DragView: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            guard event.clickCount == 2 else { window.performDrag(with: event); return }
+            switch TitlebarDoubleClick.current {
+            case .zoom: window.performZoom(nil)
+            case .minimize: window.performMiniaturize(nil)
+            case .none: break
+            }
+        }
+    }
+}
+
+/// 读取系统红绿灯的实际位置，决定品牌起点。
+struct TrafficLightReader: NSViewRepresentable {
+    @Binding var brandLeading: CGFloat
+
+    func makeNSView(context: Context) -> ReaderView { ReaderView() }
+
+    func updateNSView(_ nsView: ReaderView, context: Context) {
+        nsView.report = { value in
+            if brandLeading != value { brandLeading = value }
+        }
+        nsView.measure()
+    }
+
+    final class ReaderView: NSView {
+        var report: ((CGFloat) -> Void)?
+        private var observers: [NSObjectProtocol] = []
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            guard let window else { return }
+            let names: [Notification.Name] = [
+                NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification,
+                NSWindow.didExitFullScreenNotification, NSWindow.didResizeNotification,
+                NSWindow.didBecomeKeyNotification
+            ]
+            observers = names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
+                    let entering = note.name == NSWindow.willEnterFullScreenNotification
+                    MainActor.assumeIsolated { self?.measure(enteringFullScreen: entering) }
+                }
+            }
+            measure()
+        }
+
+        func measure(enteringFullScreen: Bool = false) {
+            guard let window, let zoom = window.standardWindowButton(.zoomButton) else { return }
+            let value = HeaderMetrics.brandLeading(
+                trafficLightsMaxX: zoom.convert(zoom.bounds, to: nil).maxX,
+                fullScreen: enteringFullScreen || window.styleMask.contains(.fullScreen))
+            DispatchQueue.main.async { [weak self] in self?.report?(value) }
+        }
     }
 }
 

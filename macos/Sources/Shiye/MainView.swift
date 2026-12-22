@@ -9,6 +9,7 @@ struct MainView: View {
     @State private var dragStart: CGFloat?
     @State private var showViewMenu = false
     @State private var showSyncPopover = false
+    @State private var brandLeading: CGFloat = 92
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -114,6 +115,8 @@ struct MainView: View {
         .animation(.easeOut(duration: 0.16), value: store.showSeekOverlay)
         .animation(.easeOut(duration: 0.16), value: store.showSettingsOverlay)
         .frame(minWidth: 960, minHeight: 560)
+        // 内容从窗口顶边开始，头部与系统红绿灯同处一行。
+        .ignoresSafeArea(.container, edges: .top)
         .background(Palette.paper)
         .foregroundStyle(Palette.ink)
         .tint(Palette.green)
@@ -134,12 +137,15 @@ struct MainView: View {
         } else if let entry = store.current {
             DetailView(store: store, entry: entry).id(entry.id)
         } else {
-            EmptyPanel(
-                title: store.route == .archive ? "归档为空" : "这里还没有记录",
-                detail: store.route == .archive
-                    ? "归档后仍可以通过「索问」检索与继续对话。"
-                    : "用右下角「随手记」收下一条链接、语音或文字。"
-            )
+            VStack(spacing: 0) {
+                HeaderDragRegion().frame(height: HeaderMetrics.height)
+                EmptyPanel(
+                    title: store.route == .archive ? "归档为空" : "这里还没有记录",
+                    detail: store.route == .archive
+                        ? "归档后仍可以通过「索问」检索与继续对话。"
+                        : "用右下角「随手记」收下一条链接、语音或文字。"
+                )
+            }
         }
     }
 
@@ -197,24 +203,24 @@ struct MainView: View {
         .accessibilityLabel("条目")
     }
 
-    // Row 1: Window Safe Bar (40pt, aligned with native macOS traffic lights)
+    // Row 1: 窗口头部（52pt，与系统红绿灯同一中线）
     private var windowSafeBar: some View {
         HStack(spacing: 6) {
-            Spacer().frame(width: 78)
-
-            HStack(spacing: 6) {
-                BrandMark(size: 16)
+            HStack(spacing: 7) {
+                BrandMark(size: 28)
                 Text("拾页")
-                    .font(Palette.title(13))
-                    .tracking(1.5)
-                    .foregroundStyle(Palette.muted)
+                    .font(Palette.title(20).weight(.bold))
+                    .tracking(1)
+                    .foregroundStyle(Palette.green)
+                    .fixedSize()
             }
-            .help("拾页 · Shiye")
+            .overlay(HeaderDragRegion(toolTip: "拾页 · Shiye"))
 
             Spacer(minLength: 8)
 
             WindowSyncUtility(
                 state: syncUtilityState,
+                compact: HeaderMetrics.isCompact(paneWidth: splitWidth),
                 showPopover: $showSyncPopover,
                 store: store
             )
@@ -232,8 +238,11 @@ struct MainView: View {
             }
             .accessibilityLabel("同步与设置")
         }
+        .padding(.leading, brandLeading)
         .padding(.trailing, 14)
-        .frame(height: 40)
+        .frame(height: HeaderMetrics.height)
+        .background(HeaderDragRegion())
+        .background(TrafficLightReader(brandLeading: $brandLeading))
     }
 
     // Row 2: View Switcher (`收件箱 ▾ 11 条`) + `今日回顾` Bookmark Pill
@@ -244,7 +253,7 @@ struct MainView: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(store.route == .archive ? "已归档" : "收件箱")
-                        .font(Palette.title(21))
+                        .font(Palette.title(17))
                         .foregroundStyle(Palette.green)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10.5, weight: .semibold))
@@ -279,7 +288,7 @@ struct MainView: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 42)
+        .frame(height: 40)
     }
 
     private var viewSwitcherPopover: some View {
@@ -587,11 +596,6 @@ private struct DailyReviewBookmarkButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if viewing {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.orange)
-                        .frame(width: 3, height: 14)
-                }
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 11.5, weight: viewing || count > 0 ? .semibold : .medium))
                     .foregroundStyle(iconColor)
@@ -608,7 +612,7 @@ private struct DailyReviewBookmarkButton: View {
                         .background(Palette.badgeOrange, in: Capsule())
                 }
             }
-            .padding(.leading, viewing ? 5 : 9)
+            .padding(.leading, 9)
             .padding(.trailing, !viewing && count > 0 ? 7 : 9)
             .frame(height: 28)
             .background(
@@ -641,7 +645,7 @@ private struct DailyReviewBookmarkButton: View {
     }
 
     private var backgroundColor: Color {
-        if viewing { return Palette.elevated }
+        if viewing { return Palette.selected }
         if count > 0 { return Palette.warm }
         return hovered ? Palette.sidebar.opacity(0.7) : .clear
     }
@@ -661,6 +665,7 @@ private struct WindowSyncUtility: View {
     }
 
     let state: Status
+    let compact: Bool
     @Binding var showPopover: Bool
     @ObservedObject var store: Store
     @State private var hovered = false
@@ -682,6 +687,7 @@ private struct WindowSyncUtility: View {
         .onHover { hovered = $0 }
         .pointer()
         .help(helpLabel)
+        .accessibilityLabel(accessibilityText)
         .popover(isPresented: $showPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -725,7 +731,7 @@ private struct WindowSyncUtility: View {
                 Circle().fill(Palette.dotHalo).frame(width: 15, height: 15)
                 Circle().fill(Palette.green).frame(width: 7, height: 7)
             }
-            .frame(width: 26, height: 26)
+            .frame(width: 28, height: 28)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(hovered || showPopover ? Palette.sidebarHover : .clear)
@@ -735,7 +741,7 @@ private struct WindowSyncUtility: View {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(Palette.green)
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(hovered ? Palette.sidebarHover : .clear)
@@ -746,7 +752,7 @@ private struct WindowSyncUtility: View {
                 Image(systemName: "icloud.and.arrow.up")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Palette.orange)
-                Text("\(count) 待同步")
+                Text(compact ? "\(count)" : "\(count) 待同步")
                     .font(Palette.sans(11).weight(.medium))
                     .foregroundStyle(Palette.rust)
             }
@@ -760,9 +766,11 @@ private struct WindowSyncUtility: View {
                 Image(systemName: "exclamationmark.circle.fill")
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.orange)
-                Text(count > 1 ? "\(count) 项需处理" : "同步需处理")
-                    .font(Palette.sans(11).weight(.semibold))
-                    .foregroundStyle(Palette.rust)
+                if !compact || count > 1 {
+                    Text(compact ? "\(count)" : count > 1 ? "\(count) 项需处理" : "同步需处理")
+                        .font(Palette.sans(11).weight(.semibold))
+                        .foregroundStyle(Palette.rust)
+                }
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
@@ -786,12 +794,20 @@ private struct WindowSyncUtility: View {
         }
     }
 
+    private var accessibilityText: String {
+        switch state {
+        case .pending(let c): "\(c) 待同步"
+        case .attention(let c): c > 1 ? "\(c) 项需处理" : "同步需处理"
+        default: helpLabel
+        }
+    }
+
     private var helpLabel: String {
         switch state {
         case .synced: "已同步 · 个人服务器"
         case .syncing: "正在同步…"
         case .pending(let c): "\(c) 项待同步，点击查看队列"
-        case .attention: "同步异常，点击查看并重试"
+        case .attention(let c): "\(c > 1 ? "\(c) 项需处理" : "同步需处理")，点击查看并重试"
         case .unpaired: "当前仅本机模式，点击配对个人服务器"
         }
     }
@@ -807,9 +823,9 @@ private struct WindowIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.system(size: 13.5, weight: .medium))
+                .font(.system(size: 14.5, weight: .medium))
                 .foregroundStyle(active || hovered ? Palette.green : Palette.muted)
-                .frame(width: 26, height: 26)
+                .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(active ? Palette.selected : (hovered ? Palette.sidebarHover : .clear))
@@ -835,13 +851,6 @@ private struct ViewSwitcherRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 7) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.orange)
-                        .frame(width: 3, height: 14)
-                } else {
-                    Spacer().frame(width: 3)
-                }
                 Image(systemName: icon)
                     .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected ? Palette.green : warm ? Palette.rust : Palette.muted)

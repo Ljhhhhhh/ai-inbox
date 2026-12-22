@@ -1079,13 +1079,6 @@ private struct SettingsNavRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if selected {
-                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.orange)
-                        .frame(width: 3, height: 16)
-                } else {
-                    Spacer().frame(width: 3)
-                }
                 Image(systemName: tab.icon)
                     .font(.system(size: 13, weight: selected ? .semibold : .medium))
                     .foregroundStyle(selected || hovered ? Palette.green : Palette.muted)
@@ -1107,8 +1100,7 @@ private struct SettingsNavRow: View {
                     EmptyView()
                 }
             }
-            .padding(.leading, 6)
-            .padding(.trailing, 10)
+            .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
             .background(

@@ -30,6 +30,12 @@
 6. **macOS 交互光标与禁用手势规范**：
    - 修改或新增 macOS SwiftUI 交互控件前，**必须遵守** [docs/macos-cursor-guidelines.md](docs/macos-cursor-guidelines.md)。
    - 严禁在业务视图中使用 `.onHover` + `NSCursor.*.set()` 或 `hitTest -> nil` 的 `addCursorRect`；统一使用 [Design.swift](macos/Sources/Shiye/Design.swift) 基于 `WindowCursorManager` 窗口级几何仲裁的 `.pointer()` / `.pointer(disabled:)` / `.cursor(_:)`（可用态手型、禁用态 `operationNotAllowed`）；严禁把 `.disabled(...)` 写在 `.pointer()` 之前，并保持 `macos/Tests/ShiyeTests/CursorTests.swift` 门禁通过。
+7. **严禁单边圆角边框（设计稿与所有客户端通用）**：
+   - 严禁在圆角卡片、列表行、提示条、浮层等圆角容器上，只给某一条边加色条、粗描边或异色描边（典型样式：圆角卡片左侧贴一条橙色或绿色竖条），无论色条贯穿整边还是只占一段、贴边还是紧挨边缘内侧。选中态、悬停态、告警态和暗色模式同样禁止。
+   - 不得换写法绕过，包括：`HStack` 首位放窄 `Rectangle` 再 `clipShape`、`.overlay(alignment: .leading)` 叠竖条、Compose `drawBehind` / 窄 `Box`、CSS `border-left`、设计稿中贴边的窄矩形或单边描边。
+   - 圆角容器只能四边同色同宽描边，或不描边。状态与分类改用标签前的小圆点或图标、标签文字颜色、整体底色、四边统一的描边颜色来表达。
+   - 需要装饰时使用「淡彩远山」：低对比的松绿山影，可配一轮淡橙暖日，放在卡片右下留白处，画在内容之下、描边之内。不得压到文字和按钮，不得盖住描边；留白不足时只用整体淡渐变底色。高频列表行和正文阅读区不加图案。参考画板 24B、26B。
+   - 新增或修改界面、更新 `openpencil-v1/Shiye.fig` 时须逐项自查；发现存量违规应一并改掉，不得沿用或复制。
 
 ## 常用验证命令
 

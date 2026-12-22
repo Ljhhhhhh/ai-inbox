@@ -538,7 +538,7 @@ struct DetailView: View {
                     }
                     .foregroundStyle(Palette.green)
                     .padding(.horizontal, 10)
-                    .frame(height: 26)
+                    .frame(height: 28)
                     .background(Palette.selected, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -551,10 +551,10 @@ struct DetailView: View {
             }
             if entry.kind == .article {
                 // 原文只作引用核对：从引用跳入时才显示该页签
-                ForEach(Store.DetailTab.allCases.filter { $0 != .snapshot || store.tab == .snapshot }, id: \.self) { tab in
-                    Button(tab.rawValue) { store.anchor = nil; store.tab = tab }
-                        .buttonStyle(PaperStyle(face: .tab, selected: tab == store.tab))
-                        .accessibilityAddTraits(tab == store.tab ? .isSelected : [])
+                HStack(spacing: 22) {
+                    ForEach(Store.DetailTab.allCases.filter { $0 != .snapshot || store.tab == .snapshot }, id: \.self) { tab in
+                        headerTab(tab)
+                    }
                 }
             } else {
                 HStack(spacing: 2) {
@@ -582,11 +582,7 @@ struct DetailView: View {
                     onStop: { store.stopSkill(entry) }
                 )
             } else {
-                ActionButton(title: entry.bookmarked == true ? "取消书签" : "添加书签",
-                             icon: entry.bookmarked == true ? "bookmark.fill" : "bookmark", face: .quiet) {
-                    store.toggleBookmark(entry)
-                    Task { await store.sync() }
-                }.labelStyle(.iconOnly)
+                bookmarkButton
                 RecordActionsPopover(
                     entry: entry,
                     onArchive: { store.archive(entry); Task { await store.sync() } },
@@ -595,9 +591,47 @@ struct DetailView: View {
                 )
             }
         }
-        .padding(.horizontal, 24)
-        .frame(height: 54)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .padding(.horizontal, 28)
+        .frame(height: HeaderMetrics.height)
+        // 细线垫在内容之下，页签下划线才能完整露出 2pt。
+        .background(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .background(HeaderDragRegion())
+    }
+
+    /// 页签占满头部高度，下划线贴头部底边。
+    private func headerTab(_ tab: Store.DetailTab) -> some View {
+        let selected = tab == store.tab
+        return Button { store.anchor = nil; store.tab = tab } label: {
+            Text(tab.rawValue)
+                .font(Palette.sans(13).weight(selected ? .semibold : .medium))
+                .foregroundStyle(selected ? Palette.green : Palette.muted)
+                .frame(height: HeaderMetrics.height)
+                .overlay(alignment: .bottom) {
+                    if selected { Rectangle().fill(Palette.orange).frame(height: 2) }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var bookmarkButton: some View {
+        let title = entry.bookmarked == true ? "取消书签" : "添加书签"
+        return Button {
+            store.toggleBookmark(entry)
+            Task { await store.sync() }
+        } label: {
+            Image(systemName: entry.bookmarked == true ? "bookmark.fill" : "bookmark")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.green)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .help(title)
+        .accessibilityLabel(title)
     }
 
     private func segmentTab(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -992,7 +1026,7 @@ struct DetailView: View {
             HStack(spacing: 8) {
                 if major {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .fill(Palette.orange)
+                        .fill(highlighted ? .clear : Palette.orange)
                         .frame(width: 3, height: 14)
                 }
                 Text(text)
@@ -1030,7 +1064,7 @@ struct DetailView: View {
                     .padding(.vertical, 3)
                     .overlay(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                            .fill(Palette.green.opacity(0.45))
+                            .fill(highlighted ? .clear : Palette.green.opacity(0.45))
                             .frame(width: 3)
                     }
             } else {

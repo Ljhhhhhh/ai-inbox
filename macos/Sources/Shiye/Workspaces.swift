@@ -36,12 +36,17 @@ struct ReviewView: View {
                 Text(Date().formatted(.dateTime.month().day().weekday().locale(Locale(identifier: "zh_Hans"))))
                     .font(Palette.sans(12))
                     .foregroundStyle(Palette.muted)
+                    .allowsHitTesting(false)
             }
             .padding(.horizontal, 28)
-            .frame(height: 52)
+            .frame(height: HeaderMetrics.height)
+            .background(HeaderDragRegion())
             .background(Palette.paper)
             .overlay(alignment: .bottom) { Rectangle().fill(Palette.line.opacity(0.75)).frame(height: 1) }
 
+            GeometryReader { pane in
+            // 与下方 maxWidth 640、左右内边距 40 对应。
+            let cardWidth = min(640, pane.size.width - 80)
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     let due = store.reviewEntries.filter { $0.reminder?.status == .scheduled }
@@ -65,16 +70,19 @@ struct ReviewView: View {
                     .padding(.bottom, 4)
 
                     ForEach(Array(due.enumerated()), id: \.element.id) { index, entry in
-                        reviewCard(accent: Palette.orange, index: index + 1, label: "已到期") {
+                        let decor = ReviewDecor.plan(.leadingActions, cardWidth: cardWidth)
+                        reviewCard(accent: Palette.orange, index: index + 1, label: "已到期", decor: decor) {
                             Text(entry.title)
                                 .font(Palette.title(20))
                                 .foregroundStyle(Palette.ink)
+                                .padding(.trailing, decor.textInset)
                             if !entry.originalText.isEmpty {
                                 Text(entry.originalText)
                                     .font(Palette.sans(13))
                                     .foregroundStyle(Palette.muted)
                                     .lineLimit(2)
                                     .textSelection(.enabled)
+                                    .padding(.trailing, decor.textInset)
                             }
                             HStack(spacing: 8) {
                                 ActionButton(title: "打开处理", icon: "arrow.up.right", face: .solid) {
@@ -90,7 +98,8 @@ struct ReviewView: View {
                         reviewCard(
                             accent: isTask ? Palette.orange : Palette.green,
                             index: due.count + index + 1,
-                            label: reviewTitle(card.kind)
+                            label: reviewTitle(card.kind),
+                            decor: ReviewDecor.plan(.fullContent, cardWidth: cardWidth)
                         ) {
                             if let insight = card.insight {
                                 Text(insight)
@@ -145,19 +154,23 @@ struct ReviewView: View {
                     }
 
                     ForEach(Array(cards.enumerated()), id: \.element.id) { index, entry in
+                        let decor = ReviewDecor.plan(.leadingActions, cardWidth: cardWidth)
                         reviewCard(
                             accent: Palette.orange,
                             index: due.count + remote.count + index + 1,
-                            label: entry.reminder?.status == .proposed ? "时间待确认" : "还没有日期"
+                            label: entry.reminder?.status == .proposed ? "时间待确认" : "还没有日期",
+                            decor: decor
                         ) {
                             Text(entry.title)
                                 .font(Palette.title(20))
                                 .foregroundStyle(Palette.ink)
+                                .padding(.trailing, decor.textInset)
                             Text(entry.originalText)
                                 .font(Palette.sans(13))
                                 .foregroundStyle(Palette.muted)
                                 .lineSpacing(4)
                                 .textSelection(.enabled)
+                                .padding(.trailing, decor.textInset)
                             HStack(spacing: 10) {
                                 BorderedActionPill(title: "补时间", icon: nil, primary: true) {
                                     store.open(entry.id, returnTo: .review)
@@ -174,7 +187,8 @@ struct ReviewView: View {
                         reviewCard(
                             accent: Palette.green,
                             index: due.count + remote.count + cards.count + 1,
-                            label: "关联发现"
+                            label: "关联发现",
+                            decor: ReviewDecor.plan(.noRoom, cardWidth: cardWidth)
                         ) {
                             Text(idea.title)
                                 .font(Palette.title(20))
@@ -233,6 +247,7 @@ struct ReviewView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .paperScrollbars()
             }
+            }
         }
         .background(Palette.paper)
         .task { await store.loadReview() }
@@ -251,24 +266,33 @@ struct ReviewView: View {
         accent: Color,
         index: Int,
         label: String,
+        decor: ReviewDecor,
         @ViewBuilder _ content: () -> Content
     ) -> some View {
-        HStack(spacing: 0) {
-            Rectangle()
-                .fill(accent)
-                .frame(width: 3.5)
-            VStack(alignment: .leading, spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Circle().fill(accent).frame(width: 6, height: 6)
                 Text(String(format: "%02d · %@", index, label))
                     .font(Palette.sans(11.5).weight(.semibold))
                     .foregroundStyle(accent == Palette.orange ? Palette.rust : Palette.green)
-                content()
             }
-            .padding(18)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            content()
         }
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line.opacity(0.85), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                if decor.gradient {
+                    LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom)
+                } else {
+                    Palette.elevated
+                }
+                if let hills = decor.hills { DistantHills(size: hills, sun: decor.sun) }
+            }
+            .clipShape(shape)
+        }
+        .overlay(shape.strokeBorder(Palette.line.opacity(0.85), lineWidth: 1))
     }
 }
 
@@ -382,7 +406,7 @@ struct SeekOverlayView: View {
                 )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .shadow(color: Color.black.opacity(0.18), radius: 36, y: 18)
-                .padding(.top, 56)
+                .padding(.top, 70)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -486,8 +510,7 @@ struct SeekOverlayView: View {
     }
 
     private func answerCard(_ answer: StandingAnswer) -> some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(Palette.orange).frame(width: 3.5)
+        VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 11) {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkles")
@@ -588,7 +611,10 @@ struct SeekOverlayView: View {
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(
+            LinearGradient(stops: [.init(color: Palette.answerFade, location: 0), .init(color: Palette.elevated, location: 0.42)],
+                           startPoint: .top, endPoint: .bottom),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
@@ -878,11 +904,6 @@ private struct SeekResultRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 0) {
-                if highlighted {
-                    Rectangle()
-                        .fill(Palette.green)
-                        .frame(width: 3.5)
-                }
                 HStack(spacing: 10) {
                     Image(systemName: citation.paragraphId == nil ? "lightbulb" : "book")
                         .font(.system(size: 12.5, weight: .medium))
@@ -926,17 +947,19 @@ private struct SeekResultRow: View {
                     )
                 }
                 .padding(.vertical, 10)
-                .padding(.leading, highlighted ? 10 : 12)
+                .padding(.leading, 12)
                 .padding(.trailing, 12)
             }
             .background(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(highlighted ? Palette.selected : Palette.elevated)
+                    .fill(LinearGradient(
+                        colors: highlighted ? [Palette.seekFadeTop, Palette.seekFadeBottom] : [Palette.elevated, Palette.elevated],
+                        startPoint: .top, endPoint: .bottom))
                     .shadow(color: Color.black.opacity(highlighted ? 0.08 : 0.04), radius: highlighted ? 6 : 2, y: 1)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(highlighted ? Palette.green.opacity(0.55) : Palette.line, lineWidth: highlighted ? 1.2 : 1)
+                    .strokeBorder(highlighted ? Palette.green.opacity(0.4) : Palette.line, lineWidth: 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
