@@ -42,7 +42,7 @@ internal fun recordSync(item: JSONObject, operations: List<Pending>, conflict: B
 }
 
 @Composable
-private fun SyncNotice(sync: RecordSync) {
+internal fun SyncNotice(sync: RecordSync) {
     val colors = ShiyePalette
     val (label, color) = when (sync) {
         RecordSync.Pending -> "· 待同步" to colors.amber

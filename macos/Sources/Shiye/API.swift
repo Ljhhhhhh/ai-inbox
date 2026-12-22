@@ -300,12 +300,14 @@ enum WireMapping {
         case "completed": r.status = .completed
         default: r.status = .undated
         }
-        let actions = ["confirmed": "已确认", "rescheduled": "已改期", "completed": "已完成", "cancelled": "已取消"]
+        // cancelled 在取消提醒和放弃事项时都会出现，用不替用户下结论的说法。
+        let actions = ["confirmed": "已确认", "rescheduled": "已改期", "due": "提醒时间到了",
+                       "completed": "已完成", "cancelled": "已取消提醒"]
         if !json.objects("history").isEmpty {
             r.history = json.objects("history").map {
                 let time = $0.date("at").map { displayDate($0, timezone: r.timezone) } ?? ""
                 let action = $0.string("action") ?? ""
-                return "\(time) · \(actions[action] ?? action)"
+                return "\(time) · \(actions[action] ?? "提醒已更新")"
             }
         }
         return r

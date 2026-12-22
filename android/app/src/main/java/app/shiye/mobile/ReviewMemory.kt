@@ -65,11 +65,15 @@ fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: 
             go("snapshot:$id/${item.str("snapshot_id")}|${item.str("paragraph_id")}")
         } else go("detail:$id")
     }
-    fun setTime(item: JSONObject) {
-        pickTime(context, item.str("timezone"), item.str("proposed_at")) { value ->
-            runCatching { Reminders.update(context, item, "confirmed", value) }
+    var timing by rememberSaveable { mutableStateOf("") }
+    fun setTime(item: JSONObject) { timing = item.str("id") }
+    records.firstOrNull { it.str("id") == timing }?.let { item ->
+        val zone = item.str("proposed_timezone").ifBlank { item.str("timezone") }
+        TimeSheet(zone, item.str("proposed_at"), confirm = { value ->
+            timing = ""
+            runCatching { Reminders.update(context, item, "confirmed", value, zone) }
                 .onFailure { show(it.message ?: "保存提醒失败。") }
-        }
+        }, dismiss = { timing = "" })
     }
     fun postpone(card: JSONObject, dismiss: Boolean) {
         val id = card.str("id")

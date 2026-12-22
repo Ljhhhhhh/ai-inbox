@@ -415,7 +415,6 @@ struct DetailView: View {
     @State private var correctedText = ""
     @State private var showDate = false
     @State private var showDelete = false
-    @State private var reminderDate = Date()
     @State private var audio: AVAudioPlayer?
     @State private var playback = false
     @State private var copiedMessageId: UUID?
@@ -474,9 +473,12 @@ struct DetailView: View {
                         switch store.tab {
                         case .reading:
                             if entry.kind == .article { reading }
-                            else {
-                                original
-                                if entry.kind == .task { reminder }
+                            else if entry.kind == .task {
+                                taskOriginal
+                                reminder
+                                links
+                            } else {
+                                original(showHeading: true, showText: true)
                                 links
                             }
                         case .snapshot: snapshot
@@ -506,7 +508,11 @@ struct DetailView: View {
         .task(id: entry.snapshotId) { await store.loadDetails(entry.id) }
         .sheet(isPresented: $showSupplement) { manualSheet }
         .sheet(isPresented: $showCaptureCorrection) { correctionSheet }
-        .sheet(isPresented: $showDate) { dateSheet }
+        .sheet(isPresented: $showDate) {
+            ReminderPickerSheet(title: entry.displayTitle, existing: entry.reminder?.date,
+                                confirm: { updateReminder(.scheduled, date: $0); showDate = false },
+                                cancel: { showDate = false })
+        }
         .confirmationDialog("删除这条记录？", isPresented: $showDelete, titleVisibility: .visible) {
             Button("删除记录", role: .destructive) { store.delete(entry); Task { await store.sync() } }
             Button("取消", role: .cancel) {}
@@ -736,6 +742,11 @@ struct DetailView: View {
                 && (author.map { $0.caseInsensitiveCompare(site ?? "") != .orderedSame } ?? true)
         } ?? false
         return HStack(spacing: 6) {
+            if entry.kind == .task {
+                Image(systemName: entry.kind.icon)
+                Text(entry.kind.label)
+                Text("·")
+            }
             if let author, !author.isEmpty {
                 Text(author)
                 Text("·")
@@ -756,11 +767,15 @@ struct DetailView: View {
         .foregroundStyle(Palette.muted)
     }
 
-    private var original: some View {
+    private func original(showHeading: Bool, showText: Bool) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("原始记录").font(Palette.sans(14).weight(.semibold)).foregroundStyle(Palette.green)
-            Text(entry.originalText.isEmpty ? (entry.audioId != nil ? "语音原件见上方回听。" : "附件原件见下方。") : entry.originalText)
-                .font(Palette.sans(16)).lineSpacing(5).textSelection(.enabled)
+            if showHeading {
+                Text("原始记录").font(Palette.sans(14).weight(.semibold)).foregroundStyle(Palette.green)
+            }
+            if showText {
+                Text(entry.originalText.isEmpty ? (entry.audioId != nil ? "语音原件见上方回听。" : "附件原件见下方。") : entry.originalText)
+                    .font(Palette.sans(16)).lineSpacing(5).textSelection(.enabled)
+            }
             if let atts = entry.attachments?.filter({ $0.kind != "audio" }), !atts.isEmpty {
                 AttachmentsGalleryView(attachments: atts, store: store)
             }
@@ -867,9 +882,9 @@ struct DetailView: View {
             Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 10) {
                 if let url = entry.sourceUrl, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
-                    ActionButton(title: "查看原文", icon: "arrow.up.right", face: .solid) { NSWorkspace.shared.open(url) }
+                    ActionButton(title: "查看原文", icon: "arrow.up.right", face: entry.kind == .task ? .soft : .solid) { NSWorkspace.shared.open(url) }
                 }
-                ActionButton(title: "继续追问", face: entry.sourceUrl == nil ? .solid : .soft) { store.tab = .discussion }
+                ActionButton(title: "继续追问", face: entry.sourceUrl == nil && entry.kind != .task ? .solid : .soft) { store.tab = .discussion }
                 Spacer()
                 ActionButton(title: "精选到知识库", face: .quiet) {
                     let paragraph = entry.paragraphs.first { $0.id == store.anchor } ?? entry.paragraphs.first
@@ -884,14 +899,14 @@ struct DetailView: View {
     }
 
     @ViewBuilder private var snapshot: some View {
-        if entry.kind != .article { original }
+        if entry.kind != .article { original(showHeading: true, showText: true) }
         else if entry.paragraphs.isEmpty {
             Text(entry.snapshotId != nil ? "此设备尚未缓存原文全文。" : "当前没有已取得的原文快照。")
                 .foregroundStyle(Palette.muted)
             if entry.snapshotId != nil {
                 ActionButton(title: "载入原文快照") { Task { await store.loadDetails(entry.id) } }
             }
-            original
+            original(showHeading: true, showText: true)
         } else {
             if entry.coverage == "partial" {
                 HStack(spacing: 7) {
@@ -1110,60 +1125,45 @@ struct DetailView: View {
     }
 
     private var reminder: some View {
-        let status = entry.reminder?.status ?? .undated
-        return VStack(alignment: .leading, spacing: 12) {
-            Text(status == .proposed ? "待确认" : entry.statusLabel).font(Palette.sans(16).weight(.semibold))
-                .foregroundStyle(status == .proposed ? Palette.orange : Palette.green)
-            if let date = entry.reminder?.date {
-                Text(displayDate(date, timezone: entry.reminder?.timezone ?? entry.timezone)).font(Palette.title(28))
-                Text(entry.reminder?.timezone ?? entry.timezone).font(Palette.sans(12)).foregroundStyle(Palette.muted)
-            }
-            if status == .proposed {
-                Text("确认后才会安排提醒。")
-                HStack {
-                    ActionButton(title: "确认时间", face: .solid) {
-                        if let date = entry.reminder?.date { updateReminder(.scheduled, date: date) }
-                    }.disabled((entry.reminder?.date ?? .distantPast) <= Date())
-                    ActionButton(title: "换个时间") { proposeDate() }
-                    ActionButton(title: "暂不设置", face: .quiet) { updateReminder(.undated) }
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            let card = reminderPresentation(now: context.date)
+            VStack(alignment: .leading, spacing: 20) {
+                ReminderCard(card: card, confirmEnabled: (entry.reminder?.date ?? .distantPast) > context.date, perform: perform)
+                if let history = entry.reminder?.history, !history.isEmpty {
+                    ReminderHistory(lines: history)
                 }
-            } else if status == .scheduled {
-                if store.library.settings.serverId != nil &&
-                    store.library.intents.contains(where: { $0.entryId == entry.id && Store.reminderChange($0) }) {
-                    Text("时间已存本机，跨端安排等待同步。旧提醒仍可能响起。").foregroundStyle(Palette.orange)
-                } else {
-                    Text(planLabel).foregroundStyle(Palette.muted)
-                }
-                HStack {
-                    ActionButton(title: "一小时后再提醒", face: .solid) { updateReminder(.scheduled, date: Date().addingTimeInterval(3600)) }
-                    ActionButton(title: "指定时间") { proposeDate() }
-                    ActionButton(title: "取消提醒", face: .quiet) { updateReminder(.undated) }
-                }
-            } else if status == .undated {
-                ActionButton(title: "补时间", face: .solid) { proposeDate() }
             }
-            if status != .completed {
-                ActionButton(title: "标为完成", face: .line) { updateReminder(.completed) }
-            }
-            if let history = entry.reminder?.history, !history.isEmpty {
-                Text("提醒记录").fontWeight(.semibold)
-                ForEach(Array(history.enumerated()), id: \.offset) { _, line in Text(line).font(Palette.sans(12)).foregroundStyle(Palette.muted) }
-            }
-        }.padding(17).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 12))
+        }
     }
 
-    private var planLabel: String {
+    private func reminderPresentation(now: Date) -> ReminderPresentation {
+        let paired = store.library.settings.serverId != nil
         let local = Store.notificationKey(entry).flatMap { store.library.notifiedPlans[$0] }
-        let state = store.library.settings.serverId == nil ? local : entry.reminder?.setupState
-        return switch state {
-        case "registered": "已设提醒"
-        case "delivered": "设备已报告送达"
-        case "permission_denied": "提醒设备未获通知权限，站内提醒可用。"
-        case "failed": "设备登记失败，站内提醒可用。"
-        case "missed": "设备未报告送达，原计划已到期。"
-        default: store.library.settings.serverId == nil ? "站内时间已确认。" : "站内时间已确认，等待提醒设备登记。"
+        return .make(reminder: entry.reminder, fallbackTimezone: entry.timezone, paired: paired,
+                     pendingSync: paired && store.library.intents.contains { $0.entryId == entry.id && Store.reminderChange($0) },
+                     setupState: paired ? entry.reminder?.setupState : local, now: now)
+    }
+
+    private func perform(_ action: ReminderPresentation.Action) {
+        switch action {
+        case .confirm:
+            if let date = entry.reminder?.date { updateReminder(.scheduled, date: date) }
+        case .change, .pick, .add: showDate = true
+        case .dismiss, .cancel: updateReminder(.undated)
+        case .complete: updateReminder(.completed)
+        case .snooze: updateReminder(.scheduled, date: Date().addingTimeInterval(3600))
         }
+    }
+
+    /// 待办：标题之外还有内容时才接在标题下，不加小标题；没有内容时整块不占位。
+    @ViewBuilder private var taskOriginal: some View {
+        let typed = entry.originalText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let showText = !typed.isEmpty && typed != entry.displayTitle
+        let hasExtras = entry.attachments?.contains { $0.kind != "audio" } == true
+            || entry.originalBeforeCorrection != nil || entry.serverTranscription != nil
+            || entry.captureNotes?.isEmpty == false
+            || entry.bodyText.map { !$0.isEmpty && $0 != entry.originalText } == true
+        if showText || hasExtras { original(showHeading: false, showText: showText) }
     }
 
     private var discussion: some View {
@@ -1391,26 +1391,6 @@ struct DetailView: View {
                 }.disabled(bodyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).frame(width: 500).background(Palette.paper)
-    }
-
-    private var dateSheet: some View {
-        VStack(alignment: .leading, spacing: 17) {
-            Text("确认提醒时间").font(Palette.title(26))
-            DatePicker("日期与时间", selection: $reminderDate, in: Date()..., displayedComponents: [.date, .hourAndMinute])
-                .accessibilityIdentifier("reminder-date")
-            Text(TimeZone.current.identifier).foregroundStyle(Palette.muted)
-            HStack {
-                Spacer()
-                ActionButton(title: "取消", face: .quiet) { showDate = false }.keyboardShortcut(.cancelAction)
-                ActionButton(title: "确认时间", face: .solid) { updateReminder(.scheduled, date: reminderDate); showDate = false }
-                    .disabled(reminderDate <= Date())
-            }
-        }.padding(24).frame(width: 390).background(Palette.paper)
-    }
-
-    private func proposeDate() {
-        reminderDate = max(entry.reminder?.date ?? .distantPast, Date().addingTimeInterval(3600))
-        showDate = true
     }
 
     private func updateReminder(_ status: Reminder.Status, date: Date? = nil) {

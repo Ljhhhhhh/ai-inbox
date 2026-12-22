@@ -50,6 +50,7 @@ enum Palette {
     static let index = Color(nsColor: dynamic((255, 255, 251), (15, 21, 19)))
     static let settingsNav = Color(nsColor: dynamic((244, 244, 237), (14, 20, 18)))
     static let parchment = Color(nsColor: dynamic((243, 244, 235), (27, 40, 36)))
+    static let card = Color(nsColor: dynamic((255, 255, 255), (23, 34, 31)))
     static let tagFill = Color(nsColor: dynamic((237, 242, 238), (27, 40, 36)))
     static let tagBorder = Color(nsColor: dynamic((201, 215, 206), (42, 59, 53)))
     static let badgeOrange = Color(nsColor: dynamic((199, 69, 31), (235, 111, 73)))
@@ -154,6 +155,9 @@ struct HillLayer: Shape {
 struct DistantHills: View {
     let size: CGSize
     var sun = false
+    /// 小卡片上的暖日：圆心到右边、下边的距离与半径。给出时即绘制。
+    var sunOffset: CGSize?
+    var sunSize: CGFloat?
 
     static let sunRadius: CGFloat = 15
     /// 暖日圆心到卡片右边、下边的距离。
@@ -162,11 +166,13 @@ struct DistantHills: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Color.clear
-            if sun {
+            if sun || sunOffset != nil {
+                let radius = sunSize ?? Self.sunRadius
+                let center = sunOffset ?? Self.sunCenter
                 Circle().fill(Palette.sun)
-                    .frame(width: Self.sunRadius * 2, height: Self.sunRadius * 2)
-                    .padding(.trailing, Self.sunCenter.width - Self.sunRadius)
-                    .padding(.bottom, Self.sunCenter.height - Self.sunRadius)
+                    .frame(width: radius * 2, height: radius * 2)
+                    .padding(.trailing, center.width - radius)
+                    .padding(.bottom, center.height - radius)
             }
             ZStack {
                 HillLayer(depth: .far).fill(Palette.hillFar)

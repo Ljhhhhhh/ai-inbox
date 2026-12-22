@@ -80,7 +80,8 @@ data class ShiyeColors(
     val blue: Color,
     val amber: Color,
     val violet: Color,
-    val green: Color
+    val green: Color,
+    val warmRule: Color
 )
 
 val LightShiyeColors = ShiyeColors(
@@ -100,7 +101,8 @@ val LightShiyeColors = ShiyeColors(
     warm = Color(0xFFF7EDE3),
     rust = Color(0xFF9B371E),
     blue = Color(0xFF286095), amber = Color(0xFF925400),
-    violet = Color(0xFF725198), green = Color(0xFF24705A)
+    violet = Color(0xFF725198), green = Color(0xFF24705A),
+    warmRule = Color(0xFFEBD3BE)
 )
 
 val DarkShiyeColors = ShiyeColors(
@@ -120,7 +122,8 @@ val DarkShiyeColors = ShiyeColors(
     warm = Color(0xFF33201A),
     rust = Color(0xFFF29579),
     blue = Color(0xFF91C5FC), amber = Color(0xFFF4BA62),
-    violet = Color(0xFFC6A7EF), green = Color(0xFF81CDB0)
+    violet = Color(0xFFC6A7EF), green = Color(0xFF81CDB0),
+    warmRule = Color(0xFF5A3326)
 )
 
 private val LocalShiyeColors = staticCompositionLocalOf { LightShiyeColors }
@@ -129,6 +132,7 @@ val ShiyePalette: ShiyeColors
     @Composable get() = LocalShiyeColors.current
 
 private val shape = RoundedCornerShape(14.dp)
+private const val UndoMillis = 4_000L
 
 @Composable
 fun ShiyeTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
@@ -347,6 +351,9 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     var searchPrefill by rememberSaveable { mutableStateOf("") }
     var banner by rememberSaveable { mutableStateOf("") }
     val inboxListState = rememberLazyListState()
+    // 在待办列表里点了完成、还在撤销期内的那一条；提示条消失后才真正提交。
+    var completing by rememberSaveable { mutableStateOf("") }
+    var openedGroups by rememberSaveable { mutableStateOf(listOf<String>()) }
     val archiveListState = rememberLazyListState()
     val notice = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
@@ -373,6 +380,32 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     val show: (String) -> Unit = { banner = it }
     val updater = remember(context, store) { UpdateController(context, store, updateScope, show) }
     val sync: () -> Unit = { SyncWorker.enqueue(context) }
+    fun commitCompletion() {
+        val id = completing
+        if (id.isBlank()) return
+        completing = ""
+        val current = store.record(id)?.takeIf { it.openTask() } ?: return
+        runCatching { Reminders.update(context, current, "completed") }.onFailure { show(it.message ?: "未能标为完成。") }
+    }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) commitCompletion()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(completing) {
+        val id = completing
+        if (id.isBlank()) return@LaunchedEffect
+        val title = store.record(id)?.str("title").orEmpty().let { if (it.length > 16) it.take(16) + "…" else it }
+        // 撤销条立即出现，不排在其他提示后面。
+        notice.currentSnackbarData?.dismiss()
+        val result = kotlinx.coroutines.withTimeoutOrNull(UndoMillis) {
+            notice.showSnackbar("已完成「$title」", actionLabel = "撤销", duration = SnackbarDuration.Indefinite)
+        }
+        if (result == SnackbarResult.ActionPerformed) completing = "" else commitCompletion()
+    }
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
 
@@ -473,6 +506,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                 PageSurface(targetRoute, active = targetRoute == route) {
                     when (targetHead) {
                         "inbox", "archive" -> {
+                            val clock = rememberNow()
                             val active = records.filter { it.optBoolean("archived") == (targetHead == "archive") && it.str("deleted_at").isBlank() }
                             LazyColumn(
                                 state = if (targetHead == "archive") archiveListState else inboxListState,
@@ -522,7 +556,11 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                         }
                                     }
                                 }
-                                val filtered = active.filter { filter.isBlank() || targetHead == "archive" || it.str("type") == filter }
+                                val grouped = targetHead == "inbox" && filter == Kind.task.name
+                                val filtered = active.filter {
+                                    (filter.isBlank() || targetHead == "archive" || it.str("type") == filter) &&
+                                        !(grouped && it.str("id") == completing)
+                                }
                                 if (filtered.isEmpty()) item(key = "empty-list") {
                                     Column(Modifier.animateItem(fadeInSpec = tween(FeedbackMillis, delayMillis = 80),
                                         fadeOutSpec = tween(90)).padding(vertical = 28.dp),
@@ -536,7 +574,15 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                         Meta(hint)
                                     }
                                 }
-                                items(filtered, key = { it.str("id") }) { item ->
+                                if (grouped) todoList(
+                                    todoSections(filtered, clock), clock,
+                                    openedGroups.toSet(),
+                                    toggle = { openedGroups = if (it.name in openedGroups) openedGroups - it.name else openedGroups + it.name },
+                                    sync = { recordSync(it, pendingById[it.str("id")].orEmpty(), it.str("id") in conflicts) },
+                                    complete = { task -> commitCompletion(); completing = task.str("id") },
+                                    open = { go("detail:${it.str("id")}") }
+                                )
+                                else items(filtered, key = { it.str("id") }) { item ->
                                     Column(Modifier.animateItem(fadeInSpec = tween(FeedbackMillis, delayMillis = 70),
                                         placementSpec = tween(ExpandMillis), fadeOutSpec = tween(100))) {
                                         val itemId = item.str("id")
@@ -585,6 +631,16 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
 
             SnackbarHost(
                 hostState = notice,
+                snackbar = { data ->
+                    val dark = ShiyePalette.paper == DarkShiyeColors.paper
+                    Snackbar(
+                        data,
+                        shape = shape,
+                        containerColor = if (dark) ShiyePalette.elevated else ShiyePalette.ink,
+                        contentColor = if (dark) ShiyePalette.ink else ShiyePalette.paper,
+                        actionColor = DarkShiyeColors.pine
+                    )
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()

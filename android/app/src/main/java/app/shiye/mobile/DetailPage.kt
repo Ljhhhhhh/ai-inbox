@@ -1,7 +1,5 @@
 package app.shiye.mobile
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -10,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
@@ -71,6 +70,25 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
     var repairText by rememberSaveable(id) { mutableStateOf("") }
     var repairTitle by rememberSaveable(id) { mutableStateOf("") }
     var repairNote by rememberSaveable(id) { mutableStateOf("") }
+    val isTask = kind == Kind.task
+    val taskState = record.str("reminder_state")
+    val taskDone = taskState in listOf("completed", "cancelled")
+    val taskZone = (if (taskState == "proposed") record.str("proposed_timezone") else "")
+        .ifBlank { record.str("timezone").ifBlank { ZoneId.systemDefault().id } }
+    var picking by rememberSaveable(id) { mutableStateOf(false) }
+    var cancelPrompt by rememberSaveable(id) { mutableStateOf(false) }
+    val view = LocalView.current
+    fun updateTask(action: String, time: String = "") {
+        runCatching { Reminders.update(context, record, action, time, taskZone) }
+            .onSuccess { if (action == "completed") view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY) }
+            .onFailure { show(it.message ?: "无法保存提醒。") }
+    }
+    fun toggleArchive() {
+        val archived = !record.optBoolean("archived")
+        store.save(record.copy().put("archived", archived))
+        sync()
+        show(if (archived) "已归档，可从搜索找到。" else "已恢复到收件箱。")
+    }
     val rejectedCreate = pending.firstOrNull { it.kind in listOf("create", "duplicate") &&
         store.get("pending_error:${it.id}") in listOf("validation_error", "unsupported_null_character") }
     DisposableEffect(id) { onDispose { voice.closePlayback() } }
@@ -119,13 +137,7 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                         DropdownMenuItem(
                             leadingIcon = { Icon(painterResource(R.drawable.shiye_archive), null, Modifier.size(18.dp), tint = colors.ink) },
                             text = { Text(if (record.optBoolean("archived")) "恢复到收件箱" else "归档记录", color = colors.ink) },
-                            onClick = {
-                                menuOpen = false
-                                val archived = !record.optBoolean("archived")
-                                store.save(record.copy().put("archived", archived))
-                                sync()
-                                show(if (archived) "已归档，可从搜索找到。" else "已恢复到收件箱。")
-                            }
+                            onClick = { menuOpen = false; toggleArchive() }
                         )
                         DropdownMenuItem(
                             leadingIcon = { Icon(painterResource(R.drawable.shiye_bookmark), null, Modifier.size(18.dp), tint = colors.ink) },
@@ -133,6 +145,11 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                             onClick = { menuOpen = false; go("memory:$id") }
                         )
                         HorizontalDivider(Modifier.padding(vertical = 4.dp), thickness = 0.5.dp, color = colors.rule)
+                        if (isTask && !taskDone) DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Outlined.Close, null, Modifier.size(18.dp), tint = colors.rust) },
+                            text = { Text("取消事项", color = colors.rust) },
+                            onClick = { menuOpen = false; cancelPrompt = true }
+                        )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Outlined.Delete, null, Modifier.size(18.dp), tint = colors.rust) },
                             text = { Text("删除记录", color = colors.rust, fontWeight = FontWeight.Medium) },
@@ -149,28 +166,32 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 .weight(1f)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
+                .then(if (isTask && !edit) Modifier else Modifier.navigationBarsPadding())
                 .padding(horizontal = 20.dp)
                 .padding(top = 18.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            val rawTitle = record.str("title").trim()
-            val rawBody = recordText.trim()
-            val duplicatedShortText = kind != Kind.article && rawBody.isNotBlank() && (
-                rawTitle == rawBody || rawBody.startsWith(rawTitle) || rawTitle.startsWith(rawBody)
-            )
-            if (duplicatedShortText) {
-                Text(
-                    rawBody,
-                    fontSize = 18.sp,
-                    lineHeight = 29.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = colors.ink
-                )
+            if (isTask) {
+                TaskMasthead(record, recordText, showBody = audio.isBlank() || recordText != transcript)
             } else {
-                Title(record.str("title"))
-                if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
-                    Text(recordText, style = MaterialTheme.typography.bodyLarge)
+                val rawTitle = record.str("title").trim()
+                val rawBody = recordText.trim()
+                val duplicatedShortText = kind != Kind.article && rawBody.isNotBlank() && (
+                    rawTitle == rawBody || rawBody.startsWith(rawTitle) || rawTitle.startsWith(rawBody)
+                )
+                if (duplicatedShortText) {
+                    Text(
+                        rawBody,
+                        fontSize = 18.sp,
+                        lineHeight = 29.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.ink
+                    )
+                } else {
+                    Title(record.str("title"))
+                    if (kind != Kind.article && recordText.isNotBlank() && (audio.isBlank() || recordText != transcript)) {
+                        Text(recordText, style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
             if (kind != Kind.article && record.str("original_text").isNotBlank() && recordText != record.str("original_text")) {
@@ -178,22 +199,24 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 Text(record.str("original_text"))
             }
 
-            // Compact type badge + source & time metadata
-            val tint = kind.tint(colors)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
-                    Row(
-                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(painterResource(kind.icon), null, Modifier.size(12.dp), tint = tint)
-                        Text(kind.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint)
+            if (!isTask) {
+                // Compact type badge + source & time metadata
+                val tint = kind.tint(colors)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(color = tint.copy(alpha = 0.12f), shape = RoundedCornerShape(6.dp)) {
+                        Row(
+                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(painterResource(kind.icon), null, Modifier.size(12.dp), tint = tint)
+                            Text(kind.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = tint)
+                        }
                     }
+                    Meta(Capture.sourceLabel(record.str("source_type")) + " · " + displayTime(record.str("created_at")))
                 }
-                Meta(Capture.sourceLabel(record.str("source_type")) + " · " + displayTime(record.str("created_at")))
+                HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.7f))
             }
-            HorizontalDivider(thickness = 0.5.dp, color = colors.rule.copy(alpha = 0.7f))
         val preserved = record.str("local_original_text")
         if (record.str("input_warning").isNotBlank()) Meta(record.str("input_warning"), true)
         if (preserved.isNotBlank()) {
@@ -277,7 +300,7 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                 }
             }
         }
-        if (conflict != null) Panel(true) {
+        if (conflict != null) {
             if (conflict.str("conflict_kind") == "reminder") {
                 val serverState = record.str("reminder_state")
                 val serverLabel = when {
@@ -298,41 +321,49 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
                     else -> "修改提醒"
                 }
                 val needsReopen = draftAction == "rescheduled" && serverState in listOf("completed", "cancelled")
-                Section("提醒冲突（已按服务器状态更新闹钟）")
-                Meta("本机离线草稿 · $draftLabel")
-                Meta("服务器当前状态 · $serverLabel")
-                if (conflict.str("message").isNotBlank()) Meta(conflict.str("message"))
-                Actions {
-                    Secondary("采用服务器版本") { store.resolveConflict(id, false); Reminders.refresh(context); sync() }
-                    Secondary(if (needsReopen) "重新打开并采用本地草稿" else "采用本地草稿") {
-                        store.resolveConflict(id, true); Reminders.refresh(context); sync()
-                    }
-                }
+                ReminderConflictCard(
+                    draftLabel, serverLabel, conflict.str("message"),
+                    serverChoice = { store.resolveConflict(id, false); Reminders.refresh(context); sync() },
+                    localLabel = if (needsReopen) "重新打开并采用本机修改" else "采用本机修改",
+                    localChoice = { store.resolveConflict(id, true); Reminders.refresh(context); sync() }
+                )
             } else {
-                Section("另一台设备修改了这条记录")
-                Meta("当前设备 · " + record.str("title"))
-                Meta("服务器 · " + conflict.str("title"))
-                for ((key, label) in listOf("body_text" to "正文", "note" to "笔记")) {
-                    if (record.str(key) != conflict.str(key)) {
-                        Meta("本机$label")
-                        Text(record.str(key).ifBlank { "空白" })
-                        Meta("服务器$label")
-                        Text(conflict.str(key).ifBlank { "空白" })
+                Panel(true) {
+                    Section("另一台设备修改了这条记录")
+                    Meta("当前设备 · " + record.str("title"))
+                    Meta("服务器 · " + conflict.str("title"))
+                    for ((key, label) in listOf("body_text" to "正文", "note" to "笔记")) {
+                        if (record.str(key) != conflict.str(key)) {
+                            Meta("本机$label")
+                            Text(record.str(key).ifBlank { "空白" })
+                            Meta("服务器$label")
+                            Text(conflict.str(key).ifBlank { "空白" })
+                        }
                     }
-                }
-                if (record.active() || conflict.active()) {
-                    Meta("当前设备 · " + displayTime(record.str("remind_at"), record.str("timezone")))
-                    Meta("服务器 · " + displayTime(conflict.str("remind_at"), conflict.str("timezone")))
-                }
-                Actions {
-                    Secondary("采用服务器版本") { store.resolveConflict(id, false); Reminders.refresh(context); sync() }
-                    Secondary("保留本机修改") { store.resolveConflict(id, true); Reminders.refresh(context); sync() }
+                    if (record.active() || conflict.active()) {
+                        Meta("当前设备 · " + displayTime(record.str("remind_at"), record.str("timezone")))
+                        Meta("服务器 · " + displayTime(conflict.str("remind_at"), conflict.str("timezone")))
+                    }
+                    Actions {
+                        Secondary("采用服务器版本") { store.resolveConflict(id, false); Reminders.refresh(context); sync() }
+                        Secondary("保留本机修改") { store.resolveConflict(id, true); Reminders.refresh(context); sync() }
+                    }
                 }
             }
         }
         when (kind) {
             Kind.article -> ReadingCard(record, show, go, network, sync)
-            Kind.task -> TaskCard(record, store, show, go)
+            Kind.task -> {
+                val now = rememberNow()
+                val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
+                val card = reminderCardModel(
+                    record, now, Reminders.canNotify(context), remember(id, revision) { store.get("alarm:$id") },
+                    record.str("setup_state").takeUnless { planPending }.orEmpty(),
+                    remember(id, revision) { store.delivered(id, Reminders.revision(record)) }
+                )
+                ReminderCardView(card) { go("settings") }
+                ReminderTimeline(record)
+            }
             Kind.idea, Kind.note -> {
                 val discussion = remember(id, revision) { store.readPrefix("message:$id:") }
                 val latestAnalysis = discussion.filter {
@@ -462,7 +493,37 @@ fun DetailPage(store: Store, network: Network, voice: Voice, record: JSONObject,
             }
         }
         }
+    if (isTask && !edit) {
+        val suggested = record.str("proposed_at")
+        val now = rememberNow()
+        val complete = TodoChoice("标为完成") { updateTask("completed") }
+        val choose: () -> Unit = { picking = true }
+        when {
+            taskDone -> TodoActionBar(null, emptyList(), null,
+                soft = TodoChoice(if (record.optBoolean("archived")) "恢复到收件箱" else "归档记录") { toggleArchive() })
+            taskState == "proposed" && suggested.isNotBlank() -> TodoActionBar(
+                TodoChoice("确认时间", (epoch(suggested) ?: 0L) > now.toEpochMilli()) { updateTask("confirmed", suggested) },
+                listOf(TodoChoice("换个时间", action = choose), complete),
+                TodoChoice("暂不设置，放入回顾") { updateTask("unscheduled") })
+            taskState == "scheduled" -> TodoActionBar(
+                complete,
+                listOf(TodoChoice("一小时后再提醒") {
+                    updateTask("rescheduled", ZonedDateTime.now().plusHours(1).toInstant().toString())
+                }, TodoChoice("换个时间", action = choose)),
+                TodoChoice("取消提醒") { updateTask("unscheduled") })
+            else -> TodoActionBar(TodoChoice("补时间", action = choose), listOf(complete), null)
+        }
     }
+    }
+    if (picking) TimeSheet(
+        taskZone, if (taskState == "proposed") record.str("proposed_at") else record.str("remind_at"),
+        confirm = { picking = false; updateTask(if (taskState == "scheduled") "rescheduled" else "confirmed", it) },
+        dismiss = { picking = false }
+    )
+    if (cancelPrompt) AlertDialog(onDismissRequest = { cancelPrompt = false },
+        title = { Text("取消事项？") }, text = { Text("取消后停止提醒，原话和变更记录会保留。") },
+        confirmButton = { TextButton({ updateTask("cancelled"); cancelPrompt = false }) { Text("确认取消") } },
+        dismissButton = { TextButton({ cancelPrompt = false }) { Text("返回") } })
     if (deletePrompt) AlertDialog(
         onDismissRequest = { deletePrompt = false }, title = { Text("删除这条记录？") },
         text = { Text("记录将从收件箱、通知与搜索中移除。已写入知识库的副本仍会保留。") },
@@ -994,117 +1055,27 @@ fun ManualPage(store: Store, record: JSONObject, show: (String) -> Unit, saved: 
     }
 }
 
+/** 待办的题头：来源与时间、标题；原文与标题不同时接在下面。 */
 @Composable
-private fun TaskCard(record: JSONObject, store: Store, show: (String) -> Unit, go: (String) -> Unit) {
-    val context = LocalContext.current
-    val state = record.str("reminder_state")
-    val currentTime = record.str("remind_at")
-    val suggested = record.str("proposed_at")
-    val zone = record.str("proposed_timezone").ifBlank { record.str("timezone").ifBlank { ZoneId.systemDefault().id } }
-    val done = state in listOf("completed", "cancelled")
-    val due = state == "scheduled" && (epoch(currentTime) ?: Long.MAX_VALUE) <= System.currentTimeMillis()
-    val planPending = store.activePending().any { it.target == record.str("id") && it.kind in listOf("reminder", "task") }
-    val setup = record.str("setup_state").takeUnless { planPending }
-    var cancelPrompt by rememberSaveable { mutableStateOf(false) }
-    val canNotify = Reminders.canNotify(context)
-    val view = LocalView.current
-    fun update(action: String, time: String = "") {
-        runCatching { Reminders.update(context, record, action, time, zone) }
-            .onSuccess {
-                if (action == "completed") view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-            }
-            .onFailure { show(it.message ?: "无法保存提醒。") }
-    }
-    fun choose() {
-        pickTime(context, zone, if (state == "proposed") suggested else currentTime) {
-            update(if (state == "scheduled") "rescheduled" else "confirmed", it)
+private fun TaskMasthead(record: JSONObject, recordText: String, showBody: Boolean) {
+    val colors = ShiyePalette
+    val title = record.str("title")
+    val zone = ZoneId.systemDefault()
+    val created = instantOf(record.str("created_at"))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Icon(painterResource(Kind.task.icon), "待办", Modifier.size(14.dp), tint = colors.quiet)
+            Text(
+                Capture.sourceLabel(record.str("source_type")) +
+                    created?.let { " · " + TodoTime.headline(it, rememberNow(), zone) }.orEmpty(),
+                fontSize = 12.sp, color = colors.quiet
+            )
+        }
+        Text(title, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 34.sp,
+            color = colors.pine)
+        fun plain(value: String) = value.trim().trimEnd('。', '.', '！', '!')
+        if (showBody && recordText.isNotBlank() && plain(recordText) != plain(title)) {
+            Text(recordText, style = MaterialTheme.typography.bodyLarge, color = colors.ink)
         }
     }
-    Panel(warning = state == "proposed" || due) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AnimatedVisibility(state == "completed", enter = scaleIn(tween(ExpandMillis)) + fadeIn(tween(FeedbackMillis))) {
-                Icon(Icons.Outlined.Check, null, Modifier.padding(end = 8.dp), tint = ShiyePalette.pine)
-            }
-            Section(when {
-                state == "completed" -> "已完成，后续提醒已取消。"
-                state == "cancelled" -> "事项已取消"
-                due -> "提醒时间到了"
-                state == "proposed" -> "待确认"
-                state == "scheduled" -> {
-                    val alarm = store.get("alarm:${record.str("id")}")
-                    when {
-                        !canNotify -> "目前只在应用内提醒"
-                        alarm.endsWith(":registered") -> "本机已设提醒"
-                        alarm.endsWith(":inexact") -> "本机已设近似提醒"
-                        setup == "registered" -> "主提醒设备已登记"
-                        setup == "delivered" -> "已送达"
-                        else -> "已保存时间，等待登记"
-                    }
-                }
-                else -> "还没有日期"
-            })
-        }
-        if (!done) {
-            val date = if (state == "proposed") suggested else currentTime
-            if (date.isNotBlank()) {
-                Title(displayTime(date, zone))
-                Meta(zone)
-            }
-            if (state == "proposed") Meta("确认后才会安排提醒。")
-            if (due) {
-                val delivered = store.delivered(record.str("id"), Reminders.revision(record)) ||
-                    setup == "delivered"
-                Meta(when {
-                    delivered -> "已送达"
-                    !canNotify -> "系统通知关闭，仅在应用内显示。"
-                    else -> "已逾期，尚无送达回报。"
-                }, warning = !delivered)
-            }
-        }
-    }
-    Reveal(!done) {
-        if (!canNotify && state == "scheduled") Secondary("开启系统通知") { go("settings") }
-        if (state == "proposed") {
-            Primary("确认时间", (epoch(suggested) ?: 0L) > System.currentTimeMillis()) { update("confirmed", suggested) }
-        }
-        Actions {
-            if (state == "scheduled") Secondary("延期一小时") {
-                update("rescheduled", ZonedDateTime.now().plusHours(1).toInstant().toString())
-            }
-            Secondary(if (state in listOf("scheduled", "proposed")) "换个时间" else "补时间") { choose() }
-            if (state == "proposed") Secondary("暂不设置，放入回顾") { update("unscheduled") }
-            if (state == "scheduled") Secondary("取消提醒") { update("unscheduled") }
-            Secondary("标为完成") { update("completed") }
-            TextButton({ cancelPrompt = true }, Modifier.heightIn(min = 48.dp)) { Text("取消事项", color = ShiyePalette.rust) }
-        }
-    }
-    val history = record.objects("reminder_history")
-    if (history.isNotEmpty()) {
-        Section("提醒记录")
-        history.forEach { entry ->
-            Meta(displayTime(entry.str("at"), zone))
-            Text(when (entry.str("action")) {
-                "confirmed" -> "确认提醒 · " + displayTime(entry.str("remind_at"), zone)
-                "rescheduled" -> "延期 · " + displayTime(entry.str("remind_at"), zone)
-                "completed" -> "标为完成"
-                "unscheduled" -> "取消提醒"
-                else -> "取消事项"
-            })
-        }
-    }
-    if (cancelPrompt) AlertDialog(onDismissRequest = { cancelPrompt = false },
-        title = { Text("取消事项？") }, text = { Text("取消后停止提醒，原话和变更记录会保留。") },
-        confirmButton = { TextButton({ update("cancelled"); cancelPrompt = false }) { Text("确认取消") } },
-        dismissButton = { TextButton({ cancelPrompt = false }) { Text("返回") } })
-}
-
-fun pickTime(context: Context, zone: String, proposed: String, chosen: (String) -> Unit) {
-    val zoneId = runCatching { ZoneId.of(zone) }.getOrDefault(ZoneId.systemDefault())
-    val initial = epoch(proposed)?.let { java.time.Instant.ofEpochMilli(it).atZone(zoneId) }
-        ?.takeIf { it.isAfter(ZonedDateTime.now(zoneId)) } ?: ZonedDateTime.now(zoneId).plusHours(1)
-    DatePickerDialog(context, { _, year, month, day ->
-        TimePickerDialog(context, { _, hour, minute ->
-            chosen(ZonedDateTime.of(year, month + 1, day, hour, minute, 0, 0, zoneId).toInstant().toString())
-        }, initial.hour, initial.minute, true).show()
-    }, initial.year, initial.monthValue - 1, initial.dayOfMonth).show()
 }
