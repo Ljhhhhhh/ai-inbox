@@ -69,6 +69,10 @@ cd android
 
 正式包需要签名配置，见 [Android 签名规范](android-release-signing.md)。Fork 后请使用自己的密钥，并把 `android/version.properties` 中的 `EXPECTED_CERT_SHA256` 换成自己证书的指纹。
 
+## 持续集成
+
+每个 PR 和推送到 `main` 的提交都会运行 [CI](../.github/workflows/ci.yml)：服务端 `ruff` 与 `pytest`、macOS `swift test`、Android 单元测试与调试包构建。CI 不需要任何密钥。
+
 ## 开发约定
 
 提交前请确认：
