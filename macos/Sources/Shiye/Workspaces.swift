@@ -247,6 +247,8 @@ struct ReviewView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .paperScrollbars()
             }
+            // 同详情页：不裁剪的话，卡片会画到顶栏上。
+            .clipped()
             }
         }
         .background(Palette.paper)

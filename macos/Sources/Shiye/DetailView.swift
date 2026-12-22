@@ -499,6 +499,8 @@ struct DetailView: View {
                     .frame(maxWidth: .infinity, alignment: .center)
                     .paperScrollbars()
                 }
+                // macOS 上滚动区域默认不裁剪，正文会画到顶栏上。
+                .clipped()
                 .onChange(of: store.anchor) { _, _ in moveToAnchor(using: proxy) }
                 .onChange(of: entry.paragraphs) { _, _ in moveToAnchor(using: proxy) }
                 .onChange(of: store.tab) { _, _ in moveToAnchor(using: proxy) }
