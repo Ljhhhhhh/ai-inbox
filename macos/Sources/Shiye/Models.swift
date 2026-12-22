@@ -544,17 +544,31 @@ enum LocalSearch {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let terms = tokens(query)
         guard !query.isEmpty else { return [] }
+        func score(_ text: String) -> Int {
+            let haystack = text.lowercased()
+            return haystack.contains(query) ? 100 : terms.filter { haystack.contains($0) }.count
+        }
         return entries.filter { !$0.deleted }.compactMap { entry -> (Int, Citation)? in
-            var candidates = entry.paragraphs.map { ($0.id as String?, $0.text) }
-            if !entry.originalText.isEmpty { candidates.append((nil, entry.originalText)) }
-            candidates += entry.messages.map { ("message-\($0.id.uuidString)" as String?, $0.text) }
-            return candidates.compactMap { anchor, quote -> (Int, Citation)? in
-                let haystack = [entry.title, quote].joined(separator: " ").lowercased()
-                let score = haystack.contains(query) ? 100 : terms.filter { haystack.contains($0) }.count
-                guard score > 0 else { return nil }
-                return (score, Citation(entryId: entry.id, paragraphId: anchor, title: entry.title,
-                                        source: entry.source.label, quote: String(quote.prefix(520))))
-            }.max { $0.0 < $1.0 }
+            let title = entry.displayTitle
+            // 备注和提炼结果没有段落锚点，点开后落在提炼页。
+            var candidates: [(String?, String)] = [(nil, entry.originalText)]
+            candidates += (entry.captureNotes ?? []).map { (nil, $0) }
+            if let reading = entry.reading {
+                candidates += ([reading.summary] + (reading.keyPoints ?? []) + [reading.category].compactMap { $0 }).map { (nil, $0) }
+            }
+            candidates += entry.paragraphs.map { ($0.id, $0.text) }
+            if let body = entry.bodyText { candidates.append((nil, body)) }
+            candidates += entry.messages.map { ("message-\($0.id.uuidString)", $0.text) }
+            let matched = candidates.filter { score($0.1) > 0 }
+                .map { (total: score(title + " " + $0.1), own: score($0.1), anchor: $0.0, quote: $0.1) }
+                .max { ($0.total, $0.own) < ($1.total, $1.own) }
+            let titleScore = score(title)
+            let best = max(titleScore, matched?.total ?? 0)
+            guard best > 0 else { return nil }
+            let quote = matched?.quote ?? entry.reading?.summary ?? entry.paragraphs.first?.text ?? entry.originalText
+            return (best * 2 + (titleScore > 0 ? 1 : 0),
+                    Citation(entryId: entry.id, paragraphId: matched?.anchor, title: title,
+                             source: entry.source.label, quote: String(quote.prefix(520))))
         }.sorted { $0.0 > $1.0 }.prefix(5).map(\.1)
     }
 }
