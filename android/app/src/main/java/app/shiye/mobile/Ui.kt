@@ -309,12 +309,17 @@ fun ScrollPage(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun Header(title: String, route: String, root: Boolean, back: () -> Unit, go: (String) -> Unit,
-                   badge: SyncBadge = SyncBadge.None) {
+                   badge: SyncBadge = SyncBadge.None, welcome: Boolean = false) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (root) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                SectionMenu(route, go)
+                // 还没有记录时没有分区可切换，只放品牌。
+                if (welcome) Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShiyeMark(Modifier.size(28.dp))
+                    Title("拾页", big = false)
+                } else SectionMenu(route, go)
                 Spacer(Modifier.width(4.dp))
                 SyncChip(badge) { go("sync") }
             }
@@ -345,6 +350,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     val context = LocalContext.current
     val revision by store.changes.collectAsState()
     val records = remember(revision) { store.records() }
+    val hasRecords = remember(records) { records.any { it.str("deleted_at").isBlank() } }
     val queue = remember(revision) { store.pending() }
     val conflicts = remember(revision) { store.conflictIds() }
     val pendingById = remember(queue) { queue.groupBy { it.target } }
@@ -452,6 +458,13 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
             delay(3000)
         }
     }
+    val starterShared = remember(revision) { store.get(Starter.Shared) == "true" }
+    val starter = remember(revision) { store.get(Starter.Key) }
+    var shareGuide by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { Starter.open(context, store, everPaired) }
+    LaunchedEffect(starter, starterShared, paired) {
+        if (starter == Starter.Active && !Starter.visible(starter, starterShared, paired)) store.set(Starter.Key, Starter.Closed)
+    }
     val badge = syncBadge(paired, everPaired, rejected, syncError, queue.isNotEmpty(), online)
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
@@ -527,7 +540,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         topBar = {
             if (!customTopBar) {
                 Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) {
-                    Header(label, route, basePage, back, go, badge)
+                    Header(label, route, basePage, back, go, badge, welcome = route == "inbox" && !hasRecords)
                 }
             }
         }
@@ -562,8 +575,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                             val inbox = targetHead == "inbox"
                             val alive = records.filter { it.str("deleted_at").isBlank() }
                             val active = alive.filter { it.optBoolean("archived") != inbox }
-                            // 还没有任何记录时，收件箱直接教怎么用。
-                            val first = inbox && alive.isEmpty()
+                            // 还没有任何记录时，收件箱就是欢迎页。
+                            val first = inbox && !hasRecords
                             val grouped = inbox && filter == Kind.task.name
                             val filtered = active.filter {
                                 (filter.isBlank() || !inbox || it.str("type") == filter) &&
@@ -573,37 +586,43 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                 recordSync(it, pendingById[it.str("id")].orEmpty(), it.str("id") in conflicts)
                             }
                             val side = Modifier.padding(horizontal = 20.dp)
+                            val review = remember(records, revision, clock) { reviewPlan(store, records, clock.toEpochMilli()) }
                             LazyColumn(
                                 state = if (inbox) inboxListState else archiveListState,
                                 contentPadding = PaddingValues(top = 4.dp, bottom = if (inbox) bottomPad + 148.dp else 16.dp),
                                 modifier = Modifier.fillMaxSize().then(if (inbox) Modifier.imePadding() else Modifier)
                             ) {
                                 if (first) item(key = "welcome") {
-                                    Box(side) { Welcome(paired) { go("scan") } }
+                                    Box(side) {
+                                        Welcome(paired, begin = { kind ->
+                                            quick.begin(kind, if (kind == Kind.article && !quick.draft.canSubmit) clipboardLink(context) else "")
+                                        }) { go("scan") }
+                                    }
                                 }
                                 if (inbox && !first) {
                                     item(key = "filters") {
                                         Box(side) { FilterStrip(filter, active.size) { filter = it } }
                                     }
-                                    item(key = "review-entry") {
-                                        val undated = active.count { it.str("type") == "task" && it.str("reminder_state") in
-                                            listOf("unscheduled", "proposed") }
-                                        val due = active.count { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= System.currentTimeMillis() }
-                                        val reviewCount = remember(revision) { cached(store, "review").objects("cards").count { it.str("kind") == "relation" } }
-                                        Box(side.padding(top = 10.dp)) { ReviewEntry(due, due + undated + reviewCount) { go("review") } }
+                                    if (filter.isBlank() && Starter.visible(starter, starterShared, paired)) item(key = "starter") {
+                                        Box(side.padding(top = 10.dp).animateItem(fadeInSpec = tween(FeedbackMillis), fadeOutSpec = tween(100))) {
+                                            StarterSteps(starterShared, paired, share = { shareGuide = true }, connect = { go("scan") }) {
+                                                store.set(Starter.Key, Starter.Closed)
+                                            }
+                                        }
+                                    }
+                                    // 没有待看的内容就不占位置，从标题菜单仍能进入回顾。
+                                    if (review.count > 0) item(key = "review-entry") {
+                                        Box(side.padding(top = 10.dp)) { ReviewEntry(review.due.size, review.count) { go("review") } }
                                     }
                                 }
                                 if (!first && filtered.isEmpty()) item(key = "empty-list") {
-                                    Column(Modifier.animateItem(fadeInSpec = tween(FeedbackMillis, delayMillis = 80),
-                                        fadeOutSpec = tween(90)).padding(horizontal = 24.dp, vertical = 28.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val (title, hint) = when {
-                                            !inbox -> "还没有归档记录" to "归档后仍可搜索并继续对话。"
-                                            active.isNotEmpty() -> "这个分类下还没有记录" to "切回「全部」查看其他记录。"
-                                            else -> "收件箱清空了" to "归档过的记录仍能在搜索里找到。"
+                                    Box(side.padding(top = 20.dp).animateItem(fadeInSpec = tween(FeedbackMillis, delayMillis = 80),
+                                        fadeOutSpec = tween(90))) {
+                                        when {
+                                            !inbox -> ListEmpty("还没有归档", "在收件箱里左滑一条就能归档。归档后仍能搜到，也能接着聊。")
+                                            filter.isNotBlank() -> TypeEmpty(Kind.from(filter)) { quick.begin(it) }
+                                            else -> ListEmpty("收件箱清空了", "归档过的记录还在，搜索里能找到，也可以点标题切到「归档」。")
                                         }
-                                        Title(title, big = false)
-                                        Meta(hint)
                                     }
                                 }
                                 if (grouped) todoList(
@@ -709,6 +728,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
             schedule(task.str("id"), value, "confirmed")
         }) { retiming = "" }
     }
+    if (shareGuide) ShareGuide { shareGuide = false }
     if (primer.isNotBlank()) NotifyPrimer(store, primer) { primer = "" }
     }
 }
@@ -726,7 +746,7 @@ private fun ReviewEntry(due: Int, total: Int, open: () -> Unit) {
             ) {
                 Icon(androidx.compose.ui.res.painterResource(R.drawable.shiye_review), null, Modifier.size(18.dp), tint = tint)
                 Text(if (due > 0) "有 $due 件待办到期" else "今日回顾", style = MaterialTheme.typography.labelLarge, color = tint)
-                Text(if (total > 0) "· $total 项待看" else "· 查看待办与关联", Modifier.weight(1f),
+                Text("· $total 项待看", Modifier.weight(1f),
                     style = MaterialTheme.typography.bodySmall, color = colors.quiet)
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet)
             }

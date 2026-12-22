@@ -738,11 +738,10 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
                 }
             }
         }
-        if (query.isBlank()) Panel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(16.dp), tint = colors.pine)
-                Text("输入问句后，可以直接「问资料库」", fontSize = 13.sp, color = colors.pine)
-            }
+        if (query.isBlank()) SearchHints(records.any { it.str("deleted_at").isBlank() }, network.paired, connect = { go("scan") }) {
+            // 只填进输入框，要不要问由用户决定。
+            update(it)
+            focus.requestFocus()
         } else {
             Primary("问资料库") { manager.clearFocus(); ask() }
             if (canReadKnowledge) Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
@@ -806,6 +805,39 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
             }
         }
     }
+    }
+}
+
+/** 还没输入时的提示：没有记录、未连接、可以提问，三种情况各说各的。 */
+@Composable
+private fun SearchHints(hasRecords: Boolean, paired: Boolean, connect: () -> Unit, fill: (String) -> Unit) {
+    val colors = ShiyePalette
+    when {
+        !hasRecords -> Panel {
+            Section("先收几条，再来这里找")
+            Meta("收下的链接、想法和待办，都能在这里搜到。")
+        }
+        !paired -> Panel {
+            Section("可以搜这台手机上的记录")
+            Meta("标题、正文和备注都能搜到。连接服务器后，还可以直接提问。")
+            TextButton(connect, Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(0.dp)) { Text("连接服务器") }
+        }
+        else -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("可以这样问", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.quiet)
+            listOf("最近收的文章，哪几篇值得先读？", "我最近的想法里，有哪些可以放在一起看？", "这周还有哪些事没定时间？").forEach { text ->
+                val shape = RoundedCornerShape(12.dp)
+                Row(
+                    Modifier.fillMaxWidth().clip(shape).background(colors.composerSurface).border(1.dp, colors.rule, shape)
+                        .clickable(role = Role.Button, onClickLabel = "填入输入框") { fill(text) }
+                        .heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(painterResource(R.drawable.shiye_sparkle), null, Modifier.size(15.dp), tint = colors.pine)
+                    Text(text, fontSize = 13.sp, lineHeight = 19.sp, color = colors.ink)
+                }
+            }
+        }
     }
 }
 

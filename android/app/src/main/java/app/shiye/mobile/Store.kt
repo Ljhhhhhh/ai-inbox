@@ -102,7 +102,11 @@ class Store private constructor(private val context: Context) :
             }
             return previous.str("id") to true
         }
+        val starter = get(Starter.Key)
+        val next = if (starter != Starter.Welcomed) starter
+            else Starter.captured(starter, others = records().any { it.str("deleted_at").isBlank() })
         save(record, keepBlankBody)
+        if (next != starter) set(Starter.Key, next)
         return record.str("id") to false
     }
 

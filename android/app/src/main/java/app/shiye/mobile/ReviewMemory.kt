@@ -120,16 +120,17 @@ private fun Cleared(store: Store, records: List<JSONObject>, enabled: Boolean) {
     }
 }
 
-@Composable
-internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
-                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit) {
-    val context = LocalContext.current
-    val colors = ShiyePalette
+/** 今天要看的内容。首页入口和回顾页用同一份，数量才对得上。 */
+internal class ReviewPlan(val enabled: Boolean, val due: List<JSONObject>, val cards: List<JSONObject>, val local: List<JSONObject>) {
+    val count: Int get() = due.size + cards.size + local.size
+}
+
+internal fun reviewPlan(store: Store, records: List<JSONObject>, time: Long): ReviewPlan {
     val review = cached(store, "review")
-    val now = rememberNow()
-    val time = System.currentTimeMillis()
     val due = records.filter { it.active() && (epoch(it.str("remind_at")) ?: Long.MAX_VALUE) <= time }
-    val enabled = store.get("review_enabled") != "false" && review.optBoolean("enabled", true)
+    if (store.get("review_enabled") == "false" || !review.optBoolean("enabled", true)) {
+        return ReviewPlan(false, due, emptyList(), emptyList())
+    }
     fun snoozed(id: String): Boolean = (epoch(store.get("review_snooze:$id")) ?: 0L) > time
     val availableCards = review.objects("cards").filter {
         val local = cached(store, "review_action:${it.str("id")}")
@@ -148,8 +149,21 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
     val local = records.filter { it.str("id") !in covered && it.str("deleted_at").isBlank() && !it.optBoolean("archived") &&
         it.str("type") == "task" && it.str("reminder_state") in listOf("unscheduled", "proposed") &&
         (epoch(it.str("review_after")) ?: 0L) <= time && !snoozed(it.str("id")) }.take(3 - taskCards.size)
-    val activeCards = taskCards + availableCards.filter { it.str("kind") !in taskKinds }
-        .take(3 - taskCards.size - local.size)
+    val cards = taskCards + availableCards.filter { it.str("kind") !in taskKinds }.take(3 - taskCards.size - local.size)
+    return ReviewPlan(true, due, cards, local)
+}
+
+@Composable
+internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject>, show: (String) -> Unit,
+                        go: (String) -> Unit, sync: () -> Unit, scheduled: (String) -> Unit) {
+    val context = LocalContext.current
+    val colors = ShiyePalette
+    val now = rememberNow()
+    val plan = reviewPlan(store, records, System.currentTimeMillis())
+    val enabled = plan.enabled
+    val due = plan.due
+    val activeCards = plan.cards
+    val local = plan.local
     fun open(item: JSONObject) {
         val id = item.str("item_id")
         if (item.str("paragraph_id").isNotBlank()) {
@@ -202,7 +216,7 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
         }
     }
 
-    val count = due.size + if (enabled) activeCards.size + local.size else 0
+    val count = plan.count
     Column(Modifier.fillMaxSize()) {
         Column(
             Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
@@ -217,7 +231,7 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
                     Meta(displayTime(item.str("remind_at"), item.str("timezone")))
                 }
             }
-            if (enabled) {
+            run {
                 activeCards.forEach { card ->
                     val first = card.objects("items").firstOrNull()
                     val record = first?.str("item_id")?.let(store::record)
@@ -254,7 +268,7 @@ internal fun ReviewPage(store: Store, network: Network, records: List<JSONObject
                     ) { go("detail:${item.str("id")}") }
                 }
             }
-            if (due.isEmpty() && (!enabled || (activeCards.isEmpty() && local.isEmpty()))) Cleared(store, records, enabled)
+            if (count == 0) Cleared(store, records, enabled)
         }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally) {

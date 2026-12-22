@@ -44,8 +44,10 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
@@ -178,6 +180,9 @@ internal fun HomeComposer(
     val palette = ShiyePalette
     val scope = rememberCoroutineScope()
 
+    // 从外部填入内容（粘贴链接、清空、恢复草稿）时光标落在末尾。
+    var field by remember { mutableStateOf(TextFieldValue(draft.text, TextRange(draft.text.length))) }
+    if (field.text != draft.text) field = TextFieldValue(draft.text, TextRange(draft.text.length))
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
 
@@ -215,6 +220,14 @@ internal fun HomeComposer(
     ) { uris -> appendUris(uris, forceImage = false) }
 
     BackHandler(drawerOpen) { drawerOpen = false }
+
+    LaunchedEffect(model.focusRequested) {
+        if (model.focusRequested) {
+            focusRequester.requestFocus()
+            keyboard?.show()
+            model.focusHandled()
+        }
+    }
 
     val cardBorder by animateColorAsState(
         when {
@@ -274,8 +287,13 @@ internal fun HomeComposer(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     BasicTextField(
-                        value = draft.text,
-                        onValueChange = { if (!busy) model.edit(model.draft.copy(text = it)) },
+                        value = field,
+                        onValueChange = {
+                            if (!busy) {
+                                field = it
+                                if (it.text != model.draft.text) model.edit(model.draft.copy(text = it.text))
+                            }
+                        },
                         enabled = !busy,
                         modifier = Modifier
                             .weight(1f)
@@ -301,7 +319,14 @@ internal fun HomeComposer(
                             Box(Modifier.fillMaxWidth().heightIn(min = 24.dp), contentAlignment = Alignment.CenterStart) {
                                 if (draft.text.isEmpty()) {
                                     Text(
-                                        if (draft.think && offerThink) "记下想法或链接，保存后自动思考…" else "记下想法或粘贴链接…",
+                                        when {
+                                            draft.think && offerThink -> "写下来，保存后自动思考…"
+                                            draft.chosen == Kind.article -> "粘贴一个链接…"
+                                            draft.chosen == Kind.idea -> "写下想法，一句话就够…"
+                                            draft.chosen == Kind.task -> "要做什么？例如明天下午三点交清单"
+                                            draft.chosen == Kind.note -> "写一条笔记…"
+                                            else -> "记下想法或粘贴链接…"
+                                        },
                                         color = palette.quiet.copy(alpha = 0.72f),
                                         style = MaterialTheme.typography.bodyMedium
                                     )

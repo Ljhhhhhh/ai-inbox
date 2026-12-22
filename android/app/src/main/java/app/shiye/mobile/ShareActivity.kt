@@ -211,7 +211,7 @@ object ShareIntake {
         }
         val record = buildRecord(input.text, input.title, remark, audio, think, kind, attachments)
         if (audio.isNotBlank()) record.put("audio_mime", input.mimeType)
-        return store.capture(record)
+        return store.capture(record).also { if (store.get(Starter.Shared) != "true") store.set(Starter.Shared, "true") }
     }
 }
 

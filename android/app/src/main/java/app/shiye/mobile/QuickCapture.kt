@@ -76,6 +76,19 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     var receipt by mutableStateOf<QuickReceipt?>(null)
         private set
 
+    /** 页面上的入口请求打开输入框，输入框拿到焦点后清掉。 */
+    var focusRequested by mutableStateOf(false)
+        private set
+
+    fun focusHandled() { focusRequested = false }
+
+    /** 选好类型并打开输入。已有草稿时只换类型，不改内容。 */
+    fun begin(kind: Kind, link: String = "") {
+        val empty = !draft.canSubmit
+        edit(draft.copy(chosen = kind, text = if (empty && link.isNotEmpty()) link else draft.text))
+        focusRequested = true
+    }
+
     fun edit(next: QuickDraft) {
         if (busy || next == draft) return
         draft = next
