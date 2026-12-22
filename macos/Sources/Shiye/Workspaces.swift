@@ -563,11 +563,11 @@ struct SeekOverlayView: View {
 
                 if store.api == nil {
                     HStack {
-                        Text("配对个人服务器后可进行跨记录 AI 深度问答。")
+                        Text("连接服务器后可以跨记录提问。")
                             .font(Palette.sans(12))
                             .foregroundStyle(Palette.muted)
                         Spacer()
-                        BorderedActionPill(title: "去配对", icon: "arrow.up.right", primary: false) {
+                        BorderedActionPill(title: "连接服务器", icon: "arrow.up.right", primary: false) {
                             store.openSettingsOverlay(tab: .sync)
                         }
                     }
@@ -1026,11 +1026,11 @@ struct ExcerptView: View {
             Text("精选知识").font(Palette.title(29)).foregroundStyle(Palette.green)
             if store.api == nil {
                 HStack(spacing: 10) {
-                    Text("当前仅本机模式：配对服务器后才可预览目标差异并写入外部知识库。")
+                    Text("连接服务器后，才能预览差异并写入外部知识库。")
                         .font(Palette.sans(12.5))
                         .foregroundStyle(Palette.orange)
                     Spacer()
-                    ActionButton(title: "去配对", face: .line) {
+                    ActionButton(title: "连接服务器", face: .line) {
                         dismiss()
                         store.openSettingsOverlay(tab: .sync)
                     }

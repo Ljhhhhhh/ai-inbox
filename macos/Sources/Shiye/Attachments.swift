@@ -294,7 +294,7 @@ struct AttachmentsGalleryView: View {
                                     HStack(spacing: 6) {
                                         Text(MediaImport.formatBytes(att.byteSize))
                                         if att.state != "ready" {
-                                            Text("· 等待上传").foregroundStyle(Palette.orange)
+                                            Text(store.everPaired ? "· 等待上传" : "· 仅本机")
                                         } else if att.extractState == "succeeded" {
                                             Text("· 已提取文本").foregroundStyle(Palette.green)
                                         }

@@ -6,9 +6,17 @@ import UniformTypeIdentifiers
 final class CaptureDraft: ObservableObject {
     @Published var text = ""
     @Published var thoughtful = false
-    @Published var kind: Kind = .idea
+    /// 用户亲自选的类型；没选过时为空，按内容决定。
+    @Published var chosenKind: Kind?
     @Published var attachments: [Attachment] = []
     @Published private(set) var clearedBlank = false
+
+    /// 现在发出会存成的类型。
+    var kind: Kind { chosenKind ?? Entry.defaultKind(for: text) }
+    /// 因为有链接而归为「阅读」，不是用户选的。
+    var isAutoReading: Bool { chosenKind == nil && kind == .article }
+    /// 「阅读」会自动提炼，待办和笔记不思考，只有想法可以选「保存并思考」。
+    var offersThinking: Bool { kind == .idea }
 
     var keepBlankBody: Bool {
         clearedBlank && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -39,7 +47,7 @@ final class CaptureDraft: ObservableObject {
     func reset() {
         text = ""
         thoughtful = false
-        kind = .idea
+        chosenKind = nil
         attachments = []
         clearedBlank = false
     }
@@ -214,7 +222,8 @@ private struct KindOptionRow: View {
 }
 
 private struct KindPickerPopover: View {
-    @Binding var selection: Kind
+    let selection: Kind
+    let choose: (Kind) -> Void
     /// 书写页里常带底色。
     var filled = false
     @State private var open = false
@@ -259,7 +268,7 @@ private struct KindPickerPopover: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(Kind.allCases, id: \.self) { kind in
                     KindOptionRow(kind: kind, title: kind.label, selected: selection == kind) {
-                        selection = kind
+                        choose(kind)
                         open = false
                     }
                 }
@@ -551,10 +560,12 @@ struct CaptureView: View {
 
     private var sendGroup: some View {
         HStack(spacing: 10) {
-            KindPickerPopover(selection: $draft.kind, filled: true)
+            kindPicker(filled: true)
                 .fixedSize()
-            modeSwitch
-                .fixedSize()
+            if draft.offersThinking {
+                modeSwitch
+                    .fixedSize()
+            }
             Button(action: send) {
                 HStack(spacing: 8) {
                     Text("记下")
@@ -682,11 +693,11 @@ struct CaptureView: View {
 
             CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty, action: pickFiles)
 
-            modeSwitch
+            if draft.offersThinking { modeSwitch }
 
             Spacer(minLength: 8)
 
-            KindPickerPopover(selection: $draft.kind)
+            kindPicker(filled: false)
 
             Button(action: send) {
                 Image(systemName: "paperplane.fill")
@@ -705,6 +716,24 @@ struct CaptureView: View {
             .help("发送（回车；Shift+回车换行）")
             .accessibilityLabel("发送")
             .accessibilityIdentifier("capture-send")
+        }
+    }
+
+    private func kindPicker(filled: Bool) -> some View {
+        HStack(spacing: 4) {
+            if draft.isAutoReading {
+                Button("改为想法") { draft.chosenKind = .idea }
+                    .buttonStyle(.plain)
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .padding(.horizontal, 6)
+                    .frame(height: 28)
+                    .contentShape(Rectangle())
+                    .pointer()
+                    .help("有链接的内容会存为「阅读」")
+                    .accessibilityIdentifier("capture-kind-idea")
+            }
+            KindPickerPopover(selection: draft.kind, choose: { draft.chosenKind = $0 }, filled: filled)
         }
     }
 
@@ -749,7 +778,7 @@ struct CaptureView: View {
 
     private func send() {
         if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
-                         thoughtful: draft.thoughtful,
+                         thoughtful: draft.thoughtful && draft.offersThinking,
                          keepBlankBody: voice.audioId != nil && draft.keepBlankBody) {
             draft.reset()
             voice.clear(removeRecording: false)

@@ -92,7 +92,7 @@ struct MainView: View {
                 .padding(.bottom, 16)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .task(id: notice) {
-                    let delay: Duration = notice == "已存本机，等待同步。" ? .seconds(2.2) : .seconds(3.6)
+                    let delay: Duration = Store.isSavedNotice(notice) ? .seconds(2.2) : .seconds(3.6)
                     try? await Task.sleep(for: delay)
                     if !Task.isCancelled && store.notice == notice {
                         withAnimation(.easeOut(duration: 0.2)) { store.notice = nil }
@@ -204,7 +204,7 @@ struct MainView: View {
             Spacer(minLength: 8)
 
             WindowSyncUtility(
-                state: syncUtilityState,
+                state: store.syncState,
                 compact: HeaderMetrics.isCompact(paneWidth: splitWidth),
                 showPopover: $showSyncPopover,
                 store: store
@@ -405,7 +405,7 @@ struct MainView: View {
     }
 
     private func statusColor(for entry: Entry) -> Color {
-        let status = entry.statusLabel
+        let status = entry.statusLabel(connected: store.connected)
         let needsAttention = status == "提取失败" || status == "待确认" || status == "已到期"
             || store.library.failedIntents.contains(where: { $0.entryId == entry.id })
         if needsAttention { return Palette.orange }
@@ -415,7 +415,7 @@ struct MainView: View {
 
     private func row(_ entry: Entry) -> some View {
         let isSelected = !store.composing && store.route != .review && store.current?.id == entry.id
-        let status = entry.statusLabel
+        let status = entry.statusLabel(connected: store.connected)
         return VStack(spacing: 0) {
             Button { store.select(entry.id) } label: {
                 HStack(alignment: .top, spacing: 10) {
@@ -474,25 +474,6 @@ struct MainView: View {
                     .padding(.horizontal, 10)
             }
         }
-    }
-
-    private var syncUtilityState: WindowSyncUtility.Status {
-        if !store.library.failedIntents.isEmpty {
-            return .attention(count: store.library.failedIntents.count)
-        }
-        if store.syncStatus != nil {
-            return .attention(count: 1)
-        }
-        if !store.library.intents.isEmpty {
-            return .pending(count: store.library.intents.count)
-        }
-        if store.syncing {
-            return .syncing
-        }
-        if store.credentials == nil {
-            return .unpaired
-        }
-        return .synced
     }
 }
 
@@ -675,11 +656,7 @@ private struct DailyReviewBookmarkButton: View {
 // MARK: - Window-Top Sync Utility (6 States)
 
 private struct WindowSyncUtility: View {
-    enum Status {
-        case synced, syncing, pending(count: Int), attention(count: Int), unpaired
-    }
-
-    let state: Status
+    let state: SyncState
     let compact: Bool
     @Binding var showPopover: Bool
     @ObservedObject var store: Store
@@ -690,7 +667,7 @@ private struct WindowSyncUtility: View {
             switch state {
             case .attention, .pending:
                 store.openSettingsOverlay(tab: .sync, expandQueue: true)
-            case .unpaired:
+            case .localOnly:
                 store.openSettingsOverlay(tab: .sync, expandQueue: false)
             case .synced, .syncing:
                 showPopover.toggle()
@@ -792,12 +769,12 @@ private struct WindowSyncUtility: View {
             .background(Palette.warm, in: Capsule())
             .overlay(Capsule().strokeBorder(Palette.orange, lineWidth: 1))
             .contentShape(Capsule())
-        case .unpaired:
+        case .localOnly:
             HStack(spacing: 5) {
                 Circle()
                     .strokeBorder(Palette.muted, lineWidth: 1.5)
                     .frame(width: 7, height: 7)
-                Text("未配对")
+                Text("仅本机")
                     .font(Palette.sans(11))
                     .foregroundStyle(Palette.muted)
             }
@@ -813,6 +790,7 @@ private struct WindowSyncUtility: View {
         switch state {
         case .pending(let c): "\(c) 待同步"
         case .attention(let c): c > 1 ? "\(c) 项需处理" : "同步需处理"
+        case .localOnly: "仅本机，点击可连接服务器"
         default: helpLabel
         }
     }
@@ -823,7 +801,7 @@ private struct WindowSyncUtility: View {
         case .syncing: "正在同步…"
         case .pending(let c): "\(c) 项待同步，点击查看队列"
         case .attention(let c): "\(c > 1 ? "\(c) 项需处理" : "同步需处理")，点击查看并重试"
-        case .unpaired: "当前仅本机模式，点击配对个人服务器"
+        case .localOnly: "内容都存在这台 Mac 上，点击可连接服务器"
         }
     }
 }

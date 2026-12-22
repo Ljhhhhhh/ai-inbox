@@ -5,9 +5,6 @@ import UniformTypeIdentifiers
 struct SettingsOverlayView: View {
     @ObservedObject var store: Store
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
-    @State private var server = Settings.localServer
-    @State private var code = ""
-    @State private var deviceName = "Mac"
     @State private var key: UInt32 = 49
     @State private var modifiers: UInt32 = 2048
     @State private var enabled = true
@@ -32,7 +29,7 @@ struct SettingsOverlayView: View {
     }
 
     private var hasSyncIssue: Bool {
-        store.syncStatus != nil || !failedOperations.isEmpty || !store.library.intents.isEmpty
+        store.syncStatus != nil || !failedOperations.isEmpty || (store.everPaired && !store.library.intents.isEmpty)
     }
 
     var body: some View {
@@ -111,7 +108,6 @@ struct SettingsOverlayView: View {
             Text("离开当前页将丢弃尚未保存的判断维度或分类修改。")
         }
         .onAppear {
-            server = store.library.settings.server
             key = store.library.settings.hotKeyCode
             modifiers = store.library.settings.hotKeyModifiers
             enabled = store.library.settings.hotKeyEnabled
@@ -245,7 +241,7 @@ struct SettingsOverlayView: View {
                         pairedServerCard
                         AddPhoneCard(store: store)
                     } else {
-                        unpairedServerCard
+                        ConnectServerCard(store: store)
                     }
                     queueAndStorageCard
                     if isPaired {
@@ -366,7 +362,7 @@ struct SettingsOverlayView: View {
             Circle()
                 .fill(healthy ? Palette.green : Palette.orange)
                 .frame(width: 6, height: 6)
-            Text(healthy ? "在线 · 已同步" : "同步需处理")
+            Text(!healthy ? "同步需处理" : store.syncing || store.library.settings.lastSync == nil ? "正在同步" : "在线 · 已同步")
                 .font(Palette.sans(11).weight(.medium))
                 .foregroundStyle(healthy ? Palette.green : Palette.rust)
         }
@@ -456,69 +452,12 @@ struct SettingsOverlayView: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line.opacity(0.85), lineWidth: 1))
     }
 
-    private var unpairedServerCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("连接个人服务器")
-                        .font(Palette.title(18))
-                        .foregroundStyle(Palette.green)
-                    Text(store.authBlocked
-                         ? "当前设备会话已失效，请使用新的一次性配对码重新连接；本机离线记录已完整保留。"
-                         : "在服务器生成一次性配对码，完成后自动同步本机队列。本机测试默认使用 127.0.0.1:18741。")
-                        .font(Palette.sans(12))
-                        .foregroundStyle(store.authBlocked ? Palette.rust : Palette.muted)
-                }
-                Spacer()
-                Text("本机离线记录完整保留")
-                    .font(Palette.sans(11))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
-                    .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            }
-
-            HStack(alignment: .bottom, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("服务器地址").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                    TextField("https://example.com", text: $server)
-                        .textFieldStyle(.roundedBorder)
-                        .disabled(store.credentials != nil && !store.authBlocked)
-                        .accessibilityIdentifier("server-url")
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("设备名称").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                    TextField("这台 Mac", text: $deviceName)
-                        .textFieldStyle(.roundedBorder)
-                }
-                .frame(width: 108)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("一次性配对码").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                    SecureField("例如 ABCD-1234", text: $code)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("pairing-code")
-                }
-                .frame(width: 148)
-
-                compactButton(title: store.syncing ? "配对中…" : "配对此 Mac", style: .primary) {
-                    let submitted = code
-                    code = ""
-                    Task { await store.pair(server: server, code: submitted, deviceName: deviceName) }
-                }
-                .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.syncing)
-            }
-        }
-        .padding(18)
-        .background(cardBackground)
-    }
-
     private var queueAndStorageCard: some View {
         let entryCount = store.pendingEntries.count
         let opCount = store.library.intents.count
         let failedCount = failedOperations.count
-        let hasWarning = opCount > 0 || failedCount > 0
+        let localOnly = !store.everPaired && failedCount == 0
+        let hasWarning = failedCount > 0 || (opCount > 0 && !localOnly)
 
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
@@ -527,9 +466,13 @@ struct SettingsOverlayView: View {
                     .foregroundStyle(hasWarning ? Palette.orange : Palette.green)
 
                 if failedCount > 0 {
-                    Text("离线队列：\(failedCount) 项需处理，\(opCount) 项待同步")
+                    Text(store.everPaired ? "离线队列：\(failedCount) 项需处理，\(opCount) 项待同步" : "本机记录：\(failedCount) 项需处理")
                         .font(Palette.sans(13).weight(.semibold))
                         .foregroundStyle(Palette.rust)
+                } else if localOnly {
+                    Text(entryCount > 0 ? "本机记录：\(entryCount) 条，都已存好" : "本机记录")
+                        .font(Palette.sans(13).weight(.semibold))
+                        .foregroundStyle(Palette.ink)
                 } else if opCount > 0 {
                     let summary = entryCount > 0 && entryCount != opCount
                         ? "\(entryCount) 条记录 · \(opCount) 项操作待传"
@@ -551,7 +494,7 @@ struct SettingsOverlayView: View {
                     }
                     .buttonStyle(.plain)
                     .font(Palette.sans(12).weight(.medium))
-                    .foregroundStyle(Palette.rust)
+                    .foregroundStyle(hasWarning ? Palette.rust : Palette.green)
                     .padding(.vertical, 4)
                     .contentShape(Rectangle())
                     .pointer()
@@ -575,7 +518,7 @@ struct SettingsOverlayView: View {
                         .pointer()
                     }
                 } else {
-                    Text("离线收录暂存本机，恢复连接后自动同步")
+                    Text(store.everPaired ? "离线收录暂存本机，恢复连接后自动同步" : "收下的内容都存在这台 Mac 上")
                         .font(Palette.sans(12))
                         .foregroundStyle(Palette.muted)
                 }

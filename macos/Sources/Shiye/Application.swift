@@ -123,8 +123,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             mainWindow = window
         }
         if panel?.isVisible == true { hideCapture() }
-        NSApp.activate(ignoringOtherApps: true)
-        mainWindow?.makeKeyAndOrderFront(nil)
+        // 隔离测试可在后台打开窗口，不抢用户正在用的应用。
+        if store.isolated && environment["SHIYE_BACKGROUND"] == "1" {
+            mainWindow?.orderBack(nil)
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            mainWindow?.makeKeyAndOrderFront(nil)
+        }
         showDailyReview()
     }
 
