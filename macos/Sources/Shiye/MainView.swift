@@ -15,6 +15,7 @@ struct MainView: View {
     @State private var showViewMenu = false
     @State private var showSyncPopover = false
     @State private var brandLeading: CGFloat = 92
+    @State private var deleting: Entry?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -63,44 +64,58 @@ struct MainView: View {
             }
             .environment(\.cursorRectsSuspended, store.showSeekOverlay || store.showSettingsOverlay)
 
-            if store.storageError == nil, !store.showSeekOverlay, !store.showSettingsOverlay, let notice = store.notice {
-                HStack(spacing: 10) {
-                    Text(notice)
-                        .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.ink)
-                        .textSelection(.enabled)
-                    Button {
-                        withAnimation(.easeOut(duration: 0.16)) { store.notice = nil }
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Palette.muted)
-                            .frame(width: 20, height: 20)
-                            .contentShape(Rectangle())
+            VStack(spacing: 8) {
+                if !store.showSeekOverlay, !store.showSettingsOverlay, let id = store.archivedUndo {
+                    ArchivedToast {
+                        store.undoArchive()
+                        Task { await store.sync() }
                     }
-                    .buttonStyle(.plain)
-                    .pointer()
-                    .accessibilityLabel("关闭提示")
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: id) {
+                        try? await Task.sleep(for: .seconds(5))
+                        if !Task.isCancelled && store.archivedUndo == id { store.archivedUndo = nil }
+                    }
                 }
-                .padding(.leading, 14)
-                .padding(.trailing, 8)
-                .padding(.vertical, 7)
-                .background(
-                    Capsule()
-                        .fill(Palette.elevated)
-                        .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
-                )
-                .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-                .padding(.bottom, 16)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .task(id: notice) {
-                    let delay: Duration = Store.isSavedNotice(notice) ? .seconds(2.2) : .seconds(3.6)
-                    try? await Task.sleep(for: delay)
-                    if !Task.isCancelled && store.notice == notice {
-                        withAnimation(.easeOut(duration: 0.2)) { store.notice = nil }
+
+                if store.storageError == nil, !store.showSeekOverlay, !store.showSettingsOverlay, let notice = store.notice {
+                    HStack(spacing: 10) {
+                        Text(notice)
+                            .font(Palette.sans(12.5))
+                            .foregroundStyle(Palette.ink)
+                            .textSelection(.enabled)
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) { store.notice = nil }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(Palette.muted)
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .pointer()
+                        .accessibilityLabel("关闭提示")
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 8)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule()
+                            .fill(Palette.elevated)
+                            .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
+                    )
+                    .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .task(id: notice) {
+                        let delay: Duration = Store.isSavedNotice(notice) ? .seconds(2.2) : .seconds(3.6)
+                        try? await Task.sleep(for: delay)
+                        if !Task.isCancelled && store.notice == notice {
+                            withAnimation(.easeOut(duration: 0.2)) { store.notice = nil }
+                        }
                     }
                 }
             }
+            .padding(.bottom, 16)
 
             if store.showSeekOverlay {
                 SeekOverlayView(store: store)
@@ -117,6 +132,7 @@ struct MainView: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: store.notice)
+        .animation(.snappy(duration: 0.2), value: store.archivedUndo)
         .animation(.easeOut(duration: 0.16), value: store.showSeekOverlay)
         .animation(.easeOut(duration: 0.16), value: store.showSettingsOverlay)
         .frame(minWidth: 960, minHeight: 560)
@@ -131,6 +147,18 @@ struct MainView: View {
             NSApp.appearance = mode.nsAppearance
         }
         .sheet(item: $store.excerptDraft) { item in ExcerptView(store: store, initial: item) }
+        .background {
+            ListArrowKeys { step in
+                guard !store.composing, store.route != .review, !store.showSeekOverlay, !store.showSettingsOverlay
+                else { return false }
+                return store.moveSelection(step)
+            }
+        }
+        .confirmationDialog("删除这条记录？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible, presenting: deleting) { entry in
+            Button("删除记录", role: .destructive) { store.delete(entry); Task { await store.sync() } }
+            Button("取消", role: .cancel) {}
+        } message: { _ in Text("记录将从收件箱和检索中移除。已同步到外部知识库的副本保留。") }
     }
 
     // MARK: - Right Pane
@@ -143,7 +171,9 @@ struct MainView: View {
         } else if store.route == .review {
             ReviewView(store: store)
         } else if let entry = store.current {
-            DetailView(store: store, entry: entry).id(entry.id)
+            DetailView(store: store, entry: entry)
+                .modifier(MarkReadAfterDisplay(store: store, id: entry.id))
+                .id(entry.id)
         } else {
             emptyPane
         }
@@ -151,7 +181,10 @@ struct MainView: View {
 
     @ViewBuilder
     private var emptyPane: some View {
-        if store.route == .archive {
+        if store.route == .bookmarks {
+            EmptyStateView(title: "还没有书签", detail: "在记录上点书签图标，或在列表里右键选「添加书签」，之后都在这里。",
+                           action: "返回收件箱", perform: { store.navigate(.inbox) })
+        } else if store.route == .archive {
             EmptyStateView(title: "归档里还没有内容", detail: "读完、做完的记录可以归档到这里，之后仍能搜到。",
                            action: "返回收件箱", perform: { store.navigate(.inbox) })
         } else if store.entries.isEmpty {
@@ -182,7 +215,9 @@ struct MainView: View {
             viewAndReviewRow
             seekTriggerRow
             if store.route == .archive {
-                archiveBannerRow
+                bannerRow("已归档记录仍可检索与继续对话")
+            } else if store.route == .bookmarks {
+                bannerRow("收件箱和归档里加过书签的记录")
             } else if !store.entries.isEmpty {
                 kindTabsRow
             }
@@ -198,10 +233,10 @@ struct MainView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if store.route != .archive && store.entries.isEmpty {
+                    if store.route == .inbox && store.entries.isEmpty {
                         KindPreviewList().padding(.horizontal, -10).padding(.vertical, -8)
                     }
-                    if store.route != .archive, let steps = store.starterSteps {
+                    if store.route == .inbox, let steps = store.starterSteps {
                         StarterStepsCard(
                             steps: steps, combo: store.hotKeyLabel, tryPanel: tryPanel,
                             setShortcut: { store.openSettingsOverlay(tab: .general) },
@@ -212,9 +247,7 @@ struct MainView: View {
                         .padding(.top, 4)
                         .padding(.bottom, 8)
                     }
-                    ForEach(store.visibleEntries) { entry in
-                        row(entry).id(entry.id)
-                    }
+                    listRows
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -224,6 +257,42 @@ struct MainView: View {
                 if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection) } }
             }
         }
+    }
+
+    /// 分组标题和行放在同一层，滚动定位和懒加载才按行生效。
+    @ViewBuilder
+    private var listRows: some View {
+        let selected = store.composing || store.route == .review ? nil : store.current?.id
+        ForEach(store.listSections()) { section in
+            ListSectionHeader(section: section, expanded: isExpanded(section)) {
+                if case .todo(let group) = section.style { store.toggleTodoGroup(group) }
+            }
+            ForEach(section.entries) { entry in
+                EntryRow(store: store, entry: entry, isSelected: selected == entry.id) { deleting = entry }
+                    .id(entry.id)
+            }
+            if section.style == .attention && section.total > section.entries.count {
+                Button {
+                    store.filter = .task
+                    store.selectIfMissing()
+                } label: {
+                    Text("还有 \(section.total - section.entries.count) 件")
+                        .font(Palette.sans(11.5).weight(.medium))
+                        .foregroundStyle(Palette.green)
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointer()
+            }
+        }
+    }
+
+    private func isExpanded(_ section: ListSection) -> Bool {
+        if case .todo(let group) = section.style { return store.expandedTodoGroups.contains(group) }
+        return true
     }
 
     // Row 1: 窗口头部（52pt，与系统红绿灯同一中线）
@@ -275,7 +344,7 @@ struct MainView: View {
                 showViewMenu.toggle()
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(store.route == .archive ? "已归档" : "收件箱")
+                    Text(viewTitle)
                         .font(Palette.title(17))
                         .foregroundStyle(Palette.green)
                     Image(systemName: "chevron.down")
@@ -317,9 +386,18 @@ struct MainView: View {
         .frame(height: 40)
     }
 
+    private var viewTitle: String {
+        switch store.route {
+        case .archive: "已归档"
+        case .bookmarks: "书签"
+        default: "收件箱"
+        }
+    }
+
     private var viewSwitcherPopover: some View {
         let inboxCount = store.entries.filter { !$0.archived }.count
         let archiveCount = store.entries.filter(\.archived).count
+        let bookmarkCount = store.entries.count { $0.bookmarked == true }
         return VStack(alignment: .leading, spacing: 3) {
             ViewSwitcherRow(
                 icon: "tray",
@@ -340,6 +418,16 @@ struct MainView: View {
             ) {
                 showViewMenu = false
                 store.navigate(.archive)
+            }
+            ViewSwitcherRow(
+                icon: "bookmark",
+                title: "书签",
+                trailing: "\(bookmarkCount) · ⌘4",
+                selected: store.route == .bookmarks,
+                warm: false
+            ) {
+                showViewMenu = false
+                store.navigate(.bookmarks)
             }
             Rectangle()
                 .fill(Palette.line.opacity(0.6))
@@ -398,10 +486,10 @@ struct MainView: View {
         }
     }
 
-    private var archiveBannerRow: some View {
+    private func bannerRow(_ text: String) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Text("已归档记录仍可检索与继续对话")
+                Text(text)
                     .font(Palette.sans(11.5))
                     .foregroundStyle(Palette.muted)
                 Spacer()
@@ -448,89 +536,6 @@ struct MainView: View {
         .buttonStyle(.plain)
         .pointer()
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func failed(_ entry: Entry) -> Bool {
-        (entry.kind == .article && entry.reading == nil && entry.processingError != nil)
-            || store.library.failedIntents.contains { $0.entryId == entry.id }
-    }
-
-    private func statusColor(_ status: String, failed: Bool, selected: Bool) -> Color {
-        if failed { return Palette.rust }
-        // 选中底上橙色小字对比度不够，改用锈红。
-        if status == "待确认" || status == "已到期" { return selected ? Palette.rust : Palette.badgeOrange }
-        if status == "讨论中" || status == "已确认时间" || status == "已完成" { return Palette.green }
-        return Palette.muted
-    }
-
-    private func row(_ entry: Entry) -> some View {
-        let isSelected = !store.composing && store.route != .review && store.current?.id == entry.id
-        let status = entry.statusLabel(connected: store.connected)
-        let failed = failed(entry)
-        let color = statusColor(status, failed: failed, selected: isSelected)
-        return VStack(spacing: 0) {
-            Button { store.select(entry.id) } label: {
-                HStack(alignment: .top, spacing: 10) {
-                    KindTile(kind: entry.kind, glyph: entry.source == .voice ? .voice : entry.glyph)
-                        .accessibilityElement()
-                        .accessibilityLabel(entry.kind.label)
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(entry.displayTitle)
-                                .font(Palette.sans(13.5).weight(.semibold))
-                                .foregroundStyle(Palette.ink)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 4)
-                            Text(entry.createdAt.formatted(.dateTime.hour().minute()))
-                                .font(Palette.sans(11))
-                                .foregroundStyle(Palette.muted)
-                                .padding(.top, 2)
-                        }
-                        if let preview = entry.listPreview {
-                            Text(preview)
-                                .font(Palette.sans(12))
-                                .lineLimit(1)
-                                .foregroundStyle(Palette.muted)
-                        }
-                        HStack(spacing: 5) {
-                            Text(entry.source.label)
-                                .foregroundStyle(Palette.muted)
-                            if !status.isEmpty {
-                                Text("·")
-                                    .foregroundStyle(Palette.muted.opacity(0.6))
-                                if failed {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 9.5))
-                                        .foregroundStyle(color)
-                                        .accessibilityLabel("需处理")
-                                }
-                                Text(status)
-                                    .fontWeight(color == Palette.muted ? .regular : .medium)
-                                    .foregroundStyle(color)
-                            }
-                        }
-                        .font(Palette.sans(11))
-                    }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 9)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(isSelected ? Palette.selected : .clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .pointer()
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
-            if !isSelected {
-                Rectangle()
-                    .fill(Palette.line.opacity(0.6))
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-            }
-        }
     }
 }
 

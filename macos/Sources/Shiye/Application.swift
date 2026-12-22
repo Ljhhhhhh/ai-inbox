@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UserNotifications
 
@@ -22,7 +23,7 @@ final class QuickPanel: NSPanel {
 }
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     let store: Store
     let voice: VoiceCapture
     let captureDraft = CaptureDraft()
@@ -32,6 +33,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var panel: QuickPanel?
     var capturePanelTopLeft: NSPoint?
     var statusItem: NSStatusItem?
+    private var dueDot: DueDotView?
+    private var libraryChanges: AnyCancellable?
     var syncTimer: Timer?
     var captureWasExternal = false
     private weak var hiddenTitlebar: NSWindow?
@@ -74,7 +77,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         runNativePairSmokeTest()
         runLocalAcceptance()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.store.sync(automatic: true) }
+            Task { @MainActor in
+                guard let self else { return }
+                self.store.tick()
+                self.updateStatusItem()
+                await self.store.sync(automatic: true)
+                await self.store.reloadReviewIfStale(minimumGap: 600)
+            }
         }
         Task {
             await store.sync(automatic: true)
@@ -92,7 +101,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
-        Task { await store.sync(automatic: true); await store.refreshNotifications() }
+        store.tick()
+        updateStatusItem()
+        Task {
+            await store.sync(automatic: true)
+            await store.refreshNotifications()
+            await store.reloadReviewIfStale(minimumGap: 60)
+        }
     }
 
     @objc func showMain() {
@@ -294,8 +309,57 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button.toolTip = "拾页 · 随手记"
             button.setAccessibilityLabel("拾页随手记")
             button.addCursorRect(button.bounds, cursor: .pointingHand)
+            let dot = DueDotView(frame: NSRect(x: button.bounds.midX + 3, y: 0, width: 8, height: 8))
+            dot.frame.origin.y = button.isFlipped ? button.bounds.midY - 10 : button.bounds.midY + 2
+            dot.autoresizingMask = [.minXMargin, .maxXMargin]
+            button.addSubview(dot)
+            dueDot = dot
         }
         statusItem = item
+        updateStatusItem()
+        // $library 在赋值前发出，排到下一轮再读
+        libraryChanges = store.$library.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateStatusItem() }
+        }
+    }
+
+    private func updateStatusItem() {
+        let count = store.dueTaskCount()
+        dueDot?.isHidden = count == 0
+        let due = "\(count) 件待办到期"
+        statusItem?.button?.toolTip = count == 0 ? "拾页 · 随手记" : due
+        statusItem?.button?.setAccessibilityLabel(count == 0 ? "拾页随手记" : "拾页，" + due)
+    }
+
+    /// 菜单「记录」作用的对象：主窗口正在显示的那一条。
+    private var menuRecord: Entry? {
+        guard let window = mainWindow, window.isKeyWindow, window.attachedSheet == nil, !store.composing,
+              store.route != .review, !store.showSeekOverlay, !store.showSettingsOverlay else { return nil }
+        return store.current
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(archiveRecord):
+            item.title = menuRecord?.archived == true ? "移回收件箱" : "归档"
+            return menuRecord != nil
+        case #selector(toggleRecordRead):
+            item.title = menuRecord?.read == false ? "标为已读" : "标为未读"
+            return menuRecord?.canToggleRead == true
+        default: return true
+        }
+    }
+
+    @objc func archiveRecord() {
+        guard let entry = menuRecord else { return }
+        store.archive(entry)
+        Task { await store.sync() }
+    }
+
+    @objc func toggleRecordRead() {
+        guard let entry = menuRecord else { return }
+        store.setRead(entry, entry.read == false)
+        Task { await store.sync() }
     }
 
     func installMenu() {
@@ -333,8 +397,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         add("索问", action: #selector(openSearch), key: "f", to: view, target: self)
         add("今日回顾", action: #selector(openReview), key: "2", to: view, target: self)
         add("已归档记录", action: #selector(openArchive), key: "3", to: view, target: self)
+        add("书签", action: #selector(openBookmarks), key: "4", to: view, target: self)
         viewItem.submenu = view
         menu.addItem(viewItem)
+
+        let recordItem = NSMenuItem()
+        let record = NSMenu(title: "记录")
+        add("归档", action: #selector(archiveRecord), key: "e", to: record, target: self)
+        add("标为未读", action: #selector(toggleRecordRead), key: "u", to: record, target: self)
+        record.items.last?.keyEquivalentModifierMask = [.command, .shift]
+        recordItem.submenu = record
+        menu.addItem(recordItem)
 
         let windowItem = NSMenuItem()
         let windows = NSMenu(title: "窗口")
@@ -356,6 +429,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func openSearch() { showMain(); store.navigate(.search) }
     @objc func openReview() { showMain(); store.navigate(.review) }
     @objc func openArchive() { showMain(); store.navigate(.archive) }
+    @objc func openBookmarks() { showMain(); store.navigate(.bookmarks) }
 
     private func runNativePairSmokeTest() {
         guard store.fixture, let server = environment["SHIYE_NATIVE_PAIR_SERVER"],
@@ -453,5 +527,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? png.write(to: directory.appendingPathComponent("macos-\(board).png"), options: .atomic)
         }
         if environment["SHIYE_BOARD_EXIT"] == "1" { NSApp.terminate(nil) }
+    }
+}
+
+/// 菜单栏图标右上角的小橙点。底图仍是模板图，深浅色菜单栏各自着色。
+final class DueDotView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        Palette.nsDue.setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 0.75, dy: 0.75)).fill()
     }
 }
