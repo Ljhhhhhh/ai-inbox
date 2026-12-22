@@ -97,6 +97,10 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         imgs > 0 && files > 0 -> "图片 ×$imgs · 文件 ×$files"
                         imgs > 0 -> if (imgs == 1) "图片附件" else "图片 ×$imgs"
                         files > 0 -> if (files == 1) atts.first { it.str("kind") == "file" }.str("filename") else "文件 ×$files"
+                        item.str("audio_id").isNotBlank() -> {
+                            val dur = item.optLong("voice_duration")
+                            if (dur > 0L) "语音 · ${formatVoiceDuration(dur)}" else "语音录音"
+                        }
                         else -> ""
                     }
                 }
@@ -142,8 +146,9 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         } else {
                             val state = recordState(item)
                             if (state.isNotBlank() && state != "仅保存") {
+                                val isFailed = item.str("extraction_state") == "failed" || item.str("transcript_state") == "failed"
                                 Text("· $state", fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                                    color = if (item.str("extraction_state") == "failed") colors.rust else colors.pine)
+                                    color = if (isFailed) colors.rust else colors.pine)
                             }
                         }
                     }
@@ -157,6 +162,9 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
 /** 非待办记录在列表里的处理状态。 */
 fun recordState(item: JSONObject): String = when {
     item.str("extraction_state") == "failed" -> "提取失败"
+    item.str("transcript_state") == "failed" -> "转写失败"
+    item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() &&
+        item.str("transcript_state") in listOf("", "queued", "running", "pending") -> "转写中…"
     item.str("verdict").isNotBlank() -> item.str("verdict")
     item.str("type") == "article" && item.str("summary").isNotBlank() -> "已提炼"
     item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running") -> "思考中…"

@@ -349,6 +349,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     val conflicts = remember(revision) { store.conflictIds() }
     val pendingById = remember(queue) { queue.groupBy { it.target } }
     val paired = remember(revision) { network.paired }
+    val voiceAvailable = remember(revision, paired) { voiceTranscriptionAvailable(store, paired) }
     var route by rememberSaveable { mutableStateOf("inbox") }
     var root by rememberSaveable { mutableStateOf("inbox") }
     var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -390,6 +391,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         stack = stack.dropLast(1)
     }
     val show: (String) -> Unit = { banner = it }
+    val voiceCapture = rememberVoiceCaptureController(voice, store, show)
     val updater = remember(context, store) { UpdateController(context, store, updateScope, show) }
     val sync: () -> Unit = { SyncWorker.enqueue(context) }
     // 确认过时间但手机还不会弹通知时，说明一次。
@@ -459,6 +461,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     }
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
+    LaunchedEffect(route) { voiceCapture.abortIfActive() }
 
     LaunchedEffect(quick.receipt) {
         val receipt = quick.receipt ?: return@LaunchedEffect
@@ -514,7 +517,6 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         "inbox" -> "收件箱"
         "archive" -> "归档"
         "review" -> "今日回顾"
-        "capture", "voice" -> if (head == "voice") "语音收录" else "随手记"
         "search" -> "搜索与问答"
         "sync", "settings" -> "设置"
         "scan" -> "连接服务器"
@@ -647,10 +649,6 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                 }
                             }
                         }
-                        "capture", "voice" -> CapturePage(store, voice, targetHead == "voice", targetRoute == route, show) { newId ->
-                            sync()
-                            if (route == targetRoute) go("detail:$newId")
-                        }
                         "review" -> ReviewPage(store, network, records, show, go, sync, scheduled)
                         "search" -> SearchPage(store, network, records, revision, show, go, back, sync, searchPrefill) { searchPrefill = "" }
                         "sync", "settings" -> SettingsPage(store, network, updater, records, queue, conflicts, paired, show, go, sync)
@@ -662,7 +660,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                 ScrollPage { Meta("这条记录已删除，或尚未同步到本机。") }
                             }
                         "snapshot" -> if (targetRecord != null) SnapshotPage(store, network, targetRecord, targetRoute.substringAfter('/', ""), show)
-                        "conversation" -> if (targetRecord != null) ConversationPage(store, network, targetRecord, queue, revision, show, go, back, sync)
+                        "conversation" -> if (targetRecord != null) ConversationPage(store, network, voice, targetRecord, queue, revision,
+                                voiceAvailable, voiceCapture, show, go, back, sync)
                             else Column(Modifier.fillMaxSize()) {
                                 Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) { Header(label, route, false, back, go) }
                                 ScrollPage { Meta("这条记录已删除，或尚未同步到本机。") }
@@ -677,6 +676,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                 HomeComposer(
                     model = quick,
                     store = store,
+                    voiceAvailable = voiceAvailable,
+                    voiceCapture = voiceCapture,
                     show = show,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 ) { query ->
@@ -705,6 +706,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
             )
         }
     }
+    VoiceRecordingOverlay(voiceCapture)
     UpdateDialog(updater)
     records.firstOrNull { it.str("id") == retiming }?.let { task ->
         TimeSheet(recordZone(task).id, task.str("proposed_at"), confirm = { value ->

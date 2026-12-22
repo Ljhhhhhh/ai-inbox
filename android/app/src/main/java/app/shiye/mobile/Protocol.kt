@@ -129,6 +129,7 @@ object Protocol {
             put("source_type", src.str("kind"))
             put("audio_id", audio?.str("id").orEmpty())
             put("audio_state", audio?.str("state").orEmpty())
+            audio?.optLong("duration_ms")?.takeIf { it > 0L }?.let { put("voice_duration", it) }
             put("transcript", transcript.str("text"))
             put("transcript_state", transcript.str("state"))
             put("transcript_error", transcript.optJSONObject("error")?.str("message").orEmpty())

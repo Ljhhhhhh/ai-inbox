@@ -25,10 +25,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.*
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.foundation.text.KeyboardActions
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -63,9 +65,23 @@ fun startSkill(store: Store, network: Network, record: JSONObject, skill: String
 }
 
 @Composable
-fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: List<Pending>, revision: Long,
-                     show: (String) -> Unit, go: (String) -> Unit, back: () -> Unit, sync: () -> Unit) {
+internal fun ConversationPage(
+    store: Store,
+    network: Network,
+    voice: Voice,
+    record: JSONObject,
+    queue: List<Pending>,
+    revision: Long,
+    voiceAvailable: Boolean,
+    voiceCapture: VoiceCaptureController,
+    show: (String) -> Unit,
+    go: (String) -> Unit,
+    back: () -> Unit,
+    sync: () -> Unit
+) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val palette = ShiyePalette
     val id = record.str("id")
     val kind = Kind.from(record.str("type"))
@@ -75,6 +91,8 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
     var attachMenuOpen by remember(id) { mutableStateOf(false) }
     var contextExpanded by rememberSaveable(id) { mutableStateOf(false) }
     var problem by rememberSaveable(id) { mutableStateOf("") }
+    var playingAudioId by remember(id) { mutableStateOf("") }
+    var loadingAudioId by remember(id) { mutableStateOf("") }
     val selection = record.str("read_paragraph_id")
     val rows = remember(id, revision) {
         val remote = store.readPrefix("message:$id:")
@@ -89,6 +107,33 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
     val hasAssistantQuestion = rows.any { it.str("role") == "assistant" && it.str("text").isNotBlank() }
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    DisposableEffect(id) { onDispose { voice.closePlayback() } }
+
+    LaunchedEffect(id, generating) {
+        while (generating) {
+            delay(2500L)
+            sync()
+        }
+    }
+
+    fun toggleAudioPlayback(attId: String) {
+        if (playingAudioId == attId) {
+            voice.closePlayback()
+            playingAudioId = ""
+            return
+        }
+        loadingAudioId = attId
+        scope.launch {
+            runCatching {
+                val local = store.attachmentFile(attId)
+                val file = if (local.isFile) local else network.downloadAudio(attId)
+                voice.play(file) { playingAudioId = "" }
+                playingAudioId = attId
+            }.onFailure { show(it.message ?: "语音无法播放。") }
+            loadingAudioId = ""
+        }
+    }
 
     fun appendUris(uris: List<android.net.Uri>, forceImage: Boolean) {
         if (uris.isEmpty()) return
@@ -162,6 +207,45 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
         attachMenuOpen = false
         store.set("reply_draft:$id", "")
         sync()
+    }
+
+    fun sendVoiceReply(audioId: String, durationMs: Long) {
+        if (generating || audioId.isBlank()) return
+        scope.launch {
+            val att = runCatching {
+                withContext(Dispatchers.IO) {
+                    val file = store.audio(audioId)
+                    require(file.isFile && file.length() > 0L) { "录音文件不可读。" }
+                    DraftAttachment(
+                        id = audioId,
+                        kind = "audio",
+                        filename = "$audioId.m4a",
+                        mimeType = "audio/mp4",
+                        byteSize = file.length(),
+                        sha256 = MediaImport.sha256(file),
+                        durationMs = durationMs
+                    )
+                }
+            }.onFailure {
+                show(it.message ?: "语音准备失败，请重试。")
+            }.getOrNull() ?: return@launch
+            val input = message("user", "").apply {
+                put("attachments", JSONArray().put(att.encode()))
+            }
+            val replyId = uuid()
+            network.queue("POST", "/items/$id/messages", json(
+                "id" to input.str("id"), "text" to "", "reply_id" to replyId,
+                "skill_id" to skill.ifBlank { null },
+                "selection" to selection.takeIf { it.isNotBlank() && record.str("snapshot_id").isNotBlank() }?.let {
+                    json("snapshot_id" to record.str("snapshot_id"), "paragraph_ids" to JSONArray().put(it))
+                },
+                "attachments" to JSONArray().put(att.toWireJson())
+            ), id, "message")
+            store.set("local_message:$id:${input.str("id")}", input.toString())
+            store.set("local_message:$id:$replyId", message("assistant", "").put("id", replyId).put("status", "queued").toString())
+            attachMenuOpen = false
+            sync()
+        }
     }
 
     val mode = when (skill) {
@@ -262,6 +346,7 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                 val rowAtts = row.objects("attachments")
 
                 if (own) {
+                    val audioAtts = rowAtts.filter { it.str("kind") == "audio" }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                         Surface(
                             color = palette.pine,
@@ -269,10 +354,20 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                             modifier = Modifier.widthIn(max = 296.dp)
                         ) {
                             Column(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                audioAtts.forEach { att ->
+                                    VoiceAttachmentRow(
+                                        attachment = att,
+                                        messageText = text,
+                                        paired = paired,
+                                        playingId = playingAudioId,
+                                        loadingId = loadingAudioId,
+                                        onTogglePlay = ::toggleAudioPlayback
+                                    )
+                                }
                                 if (text.isNotBlank()) {
                                     Text(text, fontSize = 15.sp, lineHeight = 23.sp, color = palette.onPine)
                                 }
-                                if (rowAtts.isNotEmpty()) {
+                                if (rowAtts.any { it.str("kind") != "audio" }) {
                                     AttachmentsGallery(rowAtts, store, network, show)
                                 }
                             }
@@ -488,38 +583,58 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                         }
 
                         val inputHint = when {
-                            skill == "grill_me" && hasAssistantQuestion -> "回答这个问题…"
-                            skill == "grill_me" -> "补充背景，或等待第一个问题…"
-                            rows.isEmpty() -> "问点什么…"
-                            else -> "继续这条对话…"
+                            skill == "grill_me" && hasAssistantQuestion ->
+                                if (voiceAvailable) "回答这个问题，或长按说话…" else "回答这个问题…"
+                            skill == "grill_me" ->
+                                if (voiceAvailable) "补充背景，或长按说话…" else "补充背景，或等待第一个问题…"
+                            rows.isEmpty() ->
+                                if (voiceAvailable) "问点什么，或长按说话…" else "问点什么…"
+                            else ->
+                                if (voiceAvailable) "继续这条对话，或长按说话…" else "继续这条对话…"
                         }
-                        BasicTextField(
-                            value = draft,
-                            onValueChange = { if (!generating) { draft = it; store.set("reply_draft:$id", it) } },
-                            enabled = !generating,
-                            singleLine = false,
-                            minLines = 1,
-                            maxLines = 5,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink, lineHeight = 22.sp),
-                            cursorBrush = SolidColor(palette.orange),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                            modifier = Modifier
+                        Box(
+                            Modifier
                                 .weight(1f)
-                                .padding(vertical = 6.dp)
-                                .semantics { contentDescription = inputHint.removeSuffix("…") },
-                            decorationBox = { inner ->
-                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                                    if (draft.isEmpty()) {
-                                        Text(
-                                            inputHint,
-                                            color = palette.quiet.copy(alpha = 0.72f),
-                                            style = MaterialTheme.typography.bodyMedium
-                                        )
+                                .holdToRecord(
+                                    enabled = voiceAvailable && !generating && draft.isEmpty(),
+                                    controller = voiceCapture,
+                                    holdDelayMs = INPUT_HOLD_DELAY_MS,
+                                    onBeforeStart = {
+                                        attachMenuOpen = false
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                    },
+                                    onRecorded = ::sendVoiceReply
+                                )
+                        ) {
+                            BasicTextField(
+                                value = draft,
+                                onValueChange = { if (!generating && !voiceCapture.recording) { draft = it; store.set("reply_draft:$id", it) } },
+                                enabled = !generating && !voiceCapture.recording,
+                                singleLine = false,
+                                minLines = 1,
+                                maxLines = 5,
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.ink, lineHeight = 22.sp),
+                                cursorBrush = SolidColor(palette.orange),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp)
+                                    .semantics { contentDescription = inputHint.removeSuffix("…") },
+                                decorationBox = { inner ->
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                        if (draft.isEmpty()) {
+                                            Text(
+                                                inputHint,
+                                                color = palette.quiet.copy(alpha = 0.72f),
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                        inner()
                                     }
-                                    inner()
                                 }
-                            }
-                        )
+                            )
+                        }
 
                         if (canCancel) {
                             Surface(
@@ -537,6 +652,17 @@ fun ConversationPage(store: Store, network: Network, record: JSONObject, queue: 
                                     Text("停止", color = palette.rust, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                                 }
                             }
+                        } else if (voiceAvailable && draft.isBlank() && replyAttachments.isEmpty() && !generating) {
+                            VoiceHoldButton(
+                                enabled = !generating,
+                                controller = voiceCapture,
+                                onBeforeStart = {
+                                    attachMenuOpen = false
+                                    focusManager.clearFocus()
+                                    keyboard?.hide()
+                                },
+                                onRecorded = ::sendVoiceReply
+                            )
                         } else {
                             CircularSendButton(
                                 enabled = (draft.isNotBlank() || replyAttachments.isNotEmpty()) && !generating,
