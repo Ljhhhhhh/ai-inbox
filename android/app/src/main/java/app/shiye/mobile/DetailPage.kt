@@ -526,7 +526,8 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
     if (picking) TimeSheet(
         taskZone, if (taskState == "proposed") record.str("proposed_at") else record.str("remind_at"),
         confirm = { picking = false; updateTask(if (taskState == "scheduled") "rescheduled" else "confirmed", it) },
-        dismiss = { picking = false }
+        dismiss = { picking = false },
+        clear = if (taskState == "scheduled") ({ picking = false; updateTask("unscheduled") }) else null
     )
     if (cancelPrompt) AlertDialog(onDismissRequest = { cancelPrompt = false },
         title = { Text("取消事项？") }, text = { Text("取消后停止提醒，原话和变更记录会保留。") },

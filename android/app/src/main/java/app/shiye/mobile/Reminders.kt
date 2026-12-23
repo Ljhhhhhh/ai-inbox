@@ -41,6 +41,21 @@ object Reminders {
             putExtra("revision", revision)
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    /** 按记录栏里选的时间定下或不设提醒，返回定下的时间。失败时记录保持「待确认」。 */
+    internal fun applyDraft(context: Context, id: String, draft: QuickDraft): String {
+        val record = Store.of(context).record(id)?.takeIf { it.str("type") == Kind.task.name } ?: return ""
+        val zone = recordZone(record).id
+        return runCatching {
+            if (draft.remindAt.isNotEmpty()) {
+                update(context, record, "confirmed", draft.remindAt, zone)
+                draft.remindAt
+            } else {
+                if (draft.remindOff && record.str("reminder_state") == "proposed") update(context, record, "unscheduled")
+                ""
+            }
+        }.getOrDefault("")
+    }
+
     fun update(context: Context, record: JSONObject, action: String, date: String = "",
                timezone: String = record.str("timezone")) {
         val store = Store.of(context)

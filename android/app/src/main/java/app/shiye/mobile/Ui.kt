@@ -576,6 +576,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     LaunchedEffect(quick.receipt) {
         val receipt = quick.receipt ?: return@LaunchedEffect
         quick.acknowledge()
+        if (receipt.remindAt.isNotEmpty()) scheduled(receipt.remindAt)
         if (receipt.needsRepair) show("已保留本机原文。内容含 U+0000，需修正同步稿后上传。")
         else if (receipt.duplicate) show("已有这条记录，本次备注已保留。")
         if (!receipt.duplicate) {
@@ -880,7 +881,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         TimeSheet(recordZone(task).id, task.str("proposed_at"), confirm = { value ->
             retiming = ""
             schedule(task.str("id"), value, "confirmed")
-        }) { retiming = "" }
+        }, dismiss = { retiming = "" })
     }
     if (shareGuide) ShareGuide { shareGuide = false }
     if (primer.isNotBlank()) NotifyPrimer(store, primer) { primer = "" }

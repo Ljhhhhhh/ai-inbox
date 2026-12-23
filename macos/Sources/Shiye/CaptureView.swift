@@ -10,6 +10,16 @@ final class CaptureDraft: ObservableObject {
     @Published var chosenKind: Kind?
     @Published var attachments: [Attachment] = []
     @Published private(set) var clearedBlank = false
+    /// 待办的提醒时间：默认按文字识别，手动选过后以手动为准。
+    @Published var reminder = ReminderChoice.auto
+
+    func reminderDate(now: Date, calendar: Calendar) -> Date? {
+        switch reminder {
+        case .auto: Entry.proposedDate(in: text, now: now, calendar: calendar)
+        case .off: nil
+        case .manual(let date): date
+        }
+    }
 
     /// 现在发出会存成的类型。
     var kind: Kind { chosenKind ?? Entry.defaultKind(for: text) }
@@ -64,7 +74,13 @@ final class CaptureDraft: ObservableObject {
         chosenKind = nil
         attachments = []
         clearedBlank = false
+        reminder = .auto
     }
+}
+
+enum ReminderChoice: Equatable {
+    case auto, off
+    case manual(Date)
 }
 
 private struct CaptureEditorBridge: NSViewRepresentable {
@@ -333,6 +349,7 @@ struct CaptureView: View {
     @State private var dropTargeted = false
     /// 书写页里正文的排版高度：有录音或附件时让它们紧跟文字。
     @State private var textHeight: CGFloat = 0
+    @State private var pickingReminder = false
 
     private var canSend: Bool {
         !voice.recording && !voice.transcribing &&
@@ -387,6 +404,12 @@ struct CaptureView: View {
 
             if !draft.attachments.isEmpty {
                 DraftAttachmentsStrip(attachments: $draft.attachments, store: store)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+            }
+
+            if draft.kind == .task {
+                reminderChip
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
             }
@@ -464,9 +487,9 @@ struct CaptureView: View {
                     .font(Palette.sans(11.5))
                     .foregroundStyle(Palette.muted)
             }
-            .frame(maxWidth: 640)
+            .frame(maxWidth: draft.kind == .task ? 880 : 640)
             .padding(.horizontal, 24)
-            .padding(.top, 40)
+            .padding(.top, draft.kind == .task ? 24 : 40)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
@@ -512,7 +535,10 @@ struct CaptureView: View {
 
     private var sheet: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return VStack(alignment: .leading, spacing: 14) {
+        let task = draft.kind == .task
+        // 布局切换不换掉输入框所在的视图，选类型时不丢焦点和光标。
+        return HStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 14) {
             editor
             if voice.recording || voice.audioId != nil { audioStrip }
             if !draft.attachments.isEmpty {
@@ -521,7 +547,14 @@ struct CaptureView: View {
             voiceMessages
         }
         .padding(EdgeInsets(top: 22, leading: 21, bottom: 22, trailing: 26))
-        .frame(maxWidth: .infinity, minHeight: 200, maxHeight: 452, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        if task {
+            Rectangle().fill(Palette.line).frame(width: 1)
+            dial(scrolls: true)
+                .frame(width: 316)
+        }
+        }
+        .frame(maxWidth: .infinity, minHeight: 200, maxHeight: task ? 540 : 452, alignment: .top)
         .background {
             ZStack {
                 shape.fill(Palette.card)
@@ -625,6 +658,48 @@ struct CaptureView: View {
         .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
         .contentShape(Rectangle())
         .overlay(WindowDragRegion())
+    }
+
+    // MARK: 提醒时间
+
+    private var reminderCalendar: Calendar { TodoTime.calendar(TimeZone.current.identifier) }
+
+    /// 文字里的时间随输入更新，过期与否随钟点更新。
+    private func dial(scrolls: Bool) -> some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let dial = ReminderDial(value: draft.reminderDate(now: context.date, calendar: reminderCalendar),
+                                    fromText: draft.reminder == .auto, now: context.date, calendar: reminderCalendar,
+                                    set: { draft.reminder = .manual($0) }, clear: { draft.reminder = .off })
+                .padding(18)
+            if scrolls { ScrollView { dial }.scrollIndicators(.never) } else { dial }
+        }
+    }
+
+    private var reminderChip: some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let date = draft.reminderDate(now: context.date, calendar: reminderCalendar)
+            Button { pickingReminder = true } label: {
+                HStack(spacing: 6) {
+                    Circle().fill(date == nil ? Palette.line : Palette.orange).frame(width: 6, height: 6)
+                    Text(date.map { TodoTime.headline($0, now: context.date, calendar: reminderCalendar) } ?? "定提醒时间")
+                        .font(Palette.sans(12).weight(.semibold))
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                }
+                .foregroundStyle(Palette.green)
+                .padding(.horizontal, 10)
+                .frame(height: 28)
+                .background(Palette.selected, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .pointer()
+            .popover(isPresented: $pickingReminder, arrowEdge: .bottom) {
+                dial(scrolls: false)
+                    .frame(width: 320)
+                    .background(Palette.paper)
+                    .foregroundStyle(Palette.ink)
+            }
+        }
     }
 
     private var editorLimit: CGFloat {
@@ -801,9 +876,21 @@ struct CaptureView: View {
     }
 
     private func send() {
+        var remind: Date??
+        if draft.kind == .task {
+            let now = Date()
+            let calendar = reminderCalendar
+            // 手动选的时间在停留期间过去了：挪到之后让用户看一眼，这次先不记。
+            if case .manual(let date) = draft.reminder, date <= now {
+                draft.reminder = .manual(ReminderPick.bump(date, now: now, calendar: calendar))
+                return
+            }
+            remind = .some(draft.reminderDate(now: now, calendar: calendar))
+        }
         if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
                          thoughtful: draft.thoughtful && offersThinking,
-                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page) {
+                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page,
+                         remind: remind) {
             draft.reset()
             voice.clear(removeRecording: false)
             close()

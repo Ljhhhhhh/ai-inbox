@@ -56,15 +56,8 @@ final class TodoDetailTests: XCTestCase {
         XCTAssertTrue(card(.completed, nil).done)
     }
 
-    func testPickerPresetsAndMonthGrid() {
+    func testMonthGridAndPickedTimeStaysInFuture() {
         let now = date(12, 22, 14, 13, 20)
-        let presets = ReminderPick.presets(now: now, calendar: calendar)
-        XCTAssertEqual(presets.map(\.title), ["一小时后", "今晚", "明早", "下周一"])
-        XCTAssertEqual(presets.map(\.date), [date(12, 22, 15, 14), date(12, 22, 20, 0), date(12, 23, 9, 0), date(12, 28, 9, 0)])
-        XCTAssertEqual(ReminderPick.presets(now: date(12, 22, 20, 0), calendar: calendar).map(\.title), ["一小时后", "明早", "下周一"])
-        // 周一当天的「下周一」是七天后。
-        XCTAssertEqual(ReminderPick.presets(now: date(12, 28, 8, 0), calendar: calendar).last?.date, date(1, 4, 9, 0, year: 2027))
-
         let weeks = ReminderPick.weeks(month: date(12, 22, 0, 0), calendar: calendar)
         XCTAssertEqual(weeks.count, 5)
         XCTAssertTrue(weeks.allSatisfy { $0.count == 7 })
@@ -78,12 +71,58 @@ final class TodoDetailTests: XCTestCase {
         XCTAssertEqual(ReminderPick.initial(existing: date(12, 22, 20, 50), now: now), date(12, 22, 20, 50))
         XCTAssertEqual(ReminderPick.initial(existing: date(12, 22, 9, 0), now: now), date(12, 22, 15, 14))
         XCTAssertEqual(ReminderPick.initial(existing: nil, now: now), date(12, 22, 15, 14))
-        XCTAssertEqual(ReminderPick.step(50, by: 1, step: 5, modulo: 60), 55)
-        XCTAssertEqual(ReminderPick.step(52, by: 1, step: 5, modulo: 60), 55)
-        XCTAssertEqual(ReminderPick.step(52, by: -1, step: 5, modulo: 60), 50)
-        XCTAssertEqual(ReminderPick.step(55, by: 1, step: 5, modulo: 60), 0)
-        XCTAssertEqual(ReminderPick.step(0, by: -1, step: 5, modulo: 60), 55)
-        XCTAssertEqual(ReminderPick.step(23, by: 1, step: 1, modulo: 24), 0)
-        XCTAssertEqual(ReminderPick.step(0, by: -1, step: 1, modulo: 24), 23)
+        XCTAssertEqual(ReminderPick.bump(date(12, 22, 9, 0), now: now, calendar: calendar), date(12, 22, 18, 0))
+        XCTAssertEqual(ReminderPick.bump(date(12, 22, 9, 0), now: date(12, 22, 20, 30), calendar: calendar), date(12, 22, 21, 0))
+        XCTAssertEqual(ReminderPick.bump(date(12, 22, 9, 0), now: date(12, 22, 23, 30, 20), calendar: calendar), date(12, 22, 23, 41))
+        XCTAssertEqual(ReminderPick.on(day: date(12, 23, 0, 0), keeping: nil, now: now, calendar: calendar), date(12, 23, 9, 0))
+        XCTAssertEqual(ReminderPick.on(day: date(12, 22, 0, 0), keeping: date(12, 23, 15, 0), now: now, calendar: calendar), date(12, 22, 15, 0))
+        XCTAssertEqual(ReminderPick.nudge(date(12, 22, 15, 2), by: 1, now: now), date(12, 22, 15, 5))
+        XCTAssertEqual(ReminderPick.nudge(date(12, 22, 15, 2), by: -1, now: now), date(12, 22, 15, 0))
+        XCTAssertEqual(ReminderPick.nudge(date(12, 22, 14, 15), by: -1, now: now), date(12, 22, 14, 15))
+        XCTAssertEqual(ReminderPick.ruler(0.5, day: date(12, 23, 8, 0), now: now, calendar: calendar), date(12, 23, 15, 0))
+        XCTAssertEqual(ReminderPick.ruler(1, day: date(12, 23, 8, 0), now: now, calendar: calendar), date(12, 23, 23, 45))
+        XCTAssertEqual(ReminderPick.ruler(0, day: now, now: now, calendar: calendar), date(12, 22, 14, 15))
+    }
+
+    func testTimeWrittenInTextIsRecognised() {
+        let now = date(12, 22, 14, 13)
+        func read(_ text: String) -> Date? { Entry.proposedDate(in: text, now: now, calendar: calendar) }
+        XCTAssertEqual(read("明天下午三点交清单"), date(12, 23, 15, 0))
+        XCTAssertEqual(read("明天下午五点半开会"), date(12, 23, 17, 30))
+        XCTAssertEqual(read("今晚8点打电话"), date(12, 22, 20, 0))
+        XCTAssertEqual(read("2分钟后提醒我"), now.addingTimeInterval(120))
+        XCTAssertNil(read("还有三点要改"))
+        XCTAssertNil(read("明天 25:00 提醒我整理"))
+    }
+
+    @MainActor
+    func testCaptureDraftTimeFollowsTextUntilPickedByHand() {
+        let draft = CaptureDraft()
+        draft.updateText("明天下午三点交清单")
+        let now = date(12, 22, 14, 13)
+        XCTAssertEqual(draft.reminderDate(now: now, calendar: calendar), date(12, 23, 15, 0))
+        draft.reminder = .manual(date(12, 24, 9, 0))
+        XCTAssertEqual(draft.reminderDate(now: now, calendar: calendar), date(12, 24, 9, 0))
+        draft.reminder = .off
+        XCTAssertNil(draft.reminderDate(now: now, calendar: calendar))
+        draft.reset()
+        XCTAssertEqual(draft.reminder, .auto)
+    }
+
+    @MainActor
+    func testCaptureSchedulesOrSkipsTheShownTime() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-test-\(UUID().wire)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory)
+        let later = ReminderPick.minute(Date().addingTimeInterval(86_400))
+
+        XCTAssertTrue(store.capture("交清单", kind: .task, audioId: nil, thoughtful: false, remind: .some(later)))
+        XCTAssertEqual(store.library.entries.last?.reminder?.status, .scheduled)
+        XCTAssertEqual(store.library.entries.last?.reminder?.date, later)
+
+        XCTAssertTrue(store.capture("明天下午三点交清单", kind: .task, audioId: nil, thoughtful: false, remind: .some(nil)))
+        XCTAssertEqual(store.library.entries.last?.reminder?.status, .undated)
+        XCTAssertNil(store.library.entries.last?.reminder?.date)
     }
 }

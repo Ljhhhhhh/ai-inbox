@@ -549,11 +549,6 @@ struct DetailView: View {
         .task(id: entry.snapshotId) { await store.loadDetails(entry.id) }
         .sheet(isPresented: $showSupplement) { manualSheet }
         .sheet(isPresented: $showCaptureCorrection) { correctionSheet }
-        .sheet(isPresented: $showDate) {
-            ReminderPickerSheet(title: entry.displayTitle, existing: entry.reminder?.date,
-                                confirm: { updateReminder(.scheduled, date: $0); showDate = false },
-                                cancel: { showDate = false })
-        }
         .confirmationDialog("删除这条记录？", isPresented: $showDelete, titleVisibility: .visible) {
             Button("删除记录", role: .destructive) { store.delete(entry); Task { await store.sync() } }
             Button("取消", role: .cancel) {}
@@ -1208,6 +1203,12 @@ struct DetailView: View {
             let card = reminderPresentation(now: context.date)
             VStack(alignment: .leading, spacing: 20) {
                 ReminderCard(card: card, confirmEnabled: (entry.reminder?.date ?? .distantPast) > context.date, perform: perform)
+                    .popover(isPresented: $showDate, arrowEdge: .trailing) {
+                        ReminderPickerSheet(title: entry.displayTitle, existing: entry.reminder?.date,
+                                            confirm: { updateReminder(.scheduled, date: $0); showDate = false },
+                                            remove: entry.reminder?.status == .scheduled
+                                                ? { updateReminder(.undated); showDate = false } : nil)
+                    }
                 if let history = entry.reminder?.history, !history.isEmpty {
                     ReminderHistory(lines: history)
                 }
