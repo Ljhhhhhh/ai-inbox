@@ -814,15 +814,9 @@ internal fun ConversationPage(
 
 @Composable
 fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revision: Long, show: (String) -> Unit,
-               go: (String) -> Unit, back: () -> Unit, sync: () -> Unit, initialQuery: String = "", onConsumedInitialQuery: () -> Unit = {}) {
+               go: (String) -> Unit, back: () -> Unit, sync: () -> Unit) {
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(initialQuery) {
-        if (initialQuery.isNotBlank()) {
-            query = initialQuery
-            onConsumedInitialQuery()
-        }
-    }
     var includeKnowledge by rememberSaveable { mutableStateOf(false) }
     var remoteHits by remember { mutableStateOf(listOf<JSONObject>()) }
     var remoteError by rememberSaveable { mutableStateOf("") }
@@ -892,8 +886,8 @@ fun SearchPage(store: Store, network: Network, records: List<JSONObject>, revisi
     val colors = ShiyePalette
     val focus = remember { FocusRequester() }
     val manager = LocalFocusManager.current
-    // 进来就能打字；带着问题进来时不抢焦点。
-    LaunchedEffect(Unit) { if (query.isBlank() && initialQuery.isBlank()) focus.requestFocus() }
+    // 进来就能打字；已经有问题时不抢焦点。
+    LaunchedEffect(Unit) { if (query.isBlank()) focus.requestFocus() }
 
     Column(Modifier.fillMaxSize().background(colors.paper)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 8.dp),

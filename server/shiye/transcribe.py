@@ -62,7 +62,7 @@ def probe_streams(path: Path, cancelled=None) -> tuple[bool, bool] | None:
         return None
     except proc.ProcCancelled:
         raise Superseded from None
-    if streams is None:
+    if not streams:
         return None
     return (any(x.get("codec_type") == "video" and not (x.get("disposition") or {}).get("attached_pic") for x in streams),
             any(x.get("codec_type") == "audio" for x in streams))

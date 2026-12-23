@@ -29,6 +29,16 @@ def _item(conn, job) -> dict:
     return it
 
 
+def think_when_ready(conn, item_id) -> None:
+    """收录时要求主动思考的，等资料齐了再开始：链接要先提炼成功，图片和文件要先识别完。只自动思考一次。"""
+    if conn.execute(
+        "SELECT 1 FROM items WHERE id = %s AND deleted_at IS NULL AND capture_mode = 'think' "
+        "AND (url IS NULL OR analysis IS NOT NULL) AND NOT EXISTS ("
+        "SELECT 1 FROM attachments WHERE item_id = items.id AND message_id IS NULL AND kind IN ('image','file') "
+        "AND (state <> 'ready' OR extract_state = 'pending'))", (item_id,)).fetchone():
+        start_think(conn, item_id)
+
+
 def mark_running(job: dict) -> None:
     """让客户端看到处理已开始。"""
     with write() as conn:
@@ -158,14 +168,8 @@ def run_extract_attachment(job: dict, cancelled) -> None:
                     conn.execute("UPDATE messages SET text = %s, updated_at = now() WHERE id = %s", (text, a["message_id"]))
             touch(conn, "message", a["message_id"])
             _advance_message_reply(conn, it["id"], a["message_id"], err)
-        elif it["capture_mode"] == "think":
-            still_pending = conn.execute(
-                "SELECT 1 FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind IN ('image','file') "
-                "AND (state <> 'ready' OR extract_state = 'pending')",
-                (it["id"],),
-            ).fetchone()
-            if not still_pending:
-                start_think(conn, it["id"])
+        else:
+            think_when_ready(conn, it["id"])
         reindex(conn, it["id"])
         finish(conn, job)
         touch_item(conn, it["id"])
@@ -201,8 +205,8 @@ def run_transcribe(job: dict, cancelled) -> None:
                 _, _, task = classify("提醒我" + text, it["captured_at"], it["timezone"])
                 conn.execute("UPDATE items SET task = %s WHERE id = %s", (J({**it["task"], "candidate": task["candidate"]}), it["id"]))
         set_processing(conn, it["id"], None, "idle")
-        if fill and it["capture_mode"] == "think":
-            start_think(conn, it["id"])
+        if fill:
+            think_when_ready(conn, it["id"])
         reindex(conn, it["id"])
         finish(conn, job)
         touch_item(conn, it["id"])
@@ -581,6 +585,7 @@ def run_analyze(job: dict, cancelled) -> None:
         conn.execute("UPDATE items SET analysis = %s WHERE id = %s", (J(a), cur["id"]))
         purge_original(conn, cur["id"])
         set_processing(conn, cur["id"], None, "idle")
+        think_when_ready(conn, cur["id"])
         reindex(conn, cur["id"])
         finish(conn, job)
         touch_item(conn, cur["id"])
@@ -691,7 +696,7 @@ def run_reply(job: dict, cancelled) -> None:
             if p.is_file():
                 vision_images.append(media.prepare_image_for_vision(p, a["mime_type"]))
     paras: dict[str, dict] = {}
-    if snap:
+    if snap and snap["paragraphs"]:  # 提炼后正文已丢弃，不能给模型一段标着“完整”的空正文
         allp = snap["paragraphs"]
         if sel:
             use = [p for p in allp if p["id"] in sel["paragraph_ids"]]
@@ -1073,15 +1078,7 @@ def record_failure(conn, job: dict, err: dict, retry_at: str | None) -> None:
                 touch(conn, "message", a["message_id"])
                 _advance_message_reply(conn, a["item_id"], a["message_id"], err)
             else:
-                it = conn.execute("SELECT id, capture_mode FROM items WHERE id = %s AND deleted_at IS NULL", (a["item_id"],)).fetchone()
-                if it and it["capture_mode"] == "think":
-                    still_pending = conn.execute(
-                        "SELECT 1 FROM attachments WHERE item_id = %s AND message_id IS NULL AND kind IN ('image','file') "
-                        "AND (state <> 'ready' OR extract_state = 'pending')",
-                        (it["id"],),
-                    ).fetchone()
-                    if not still_pending:
-                        start_think(conn, it["id"])
+                think_when_ready(conn, a["item_id"])
             touch_item(conn, a["item_id"])
     elif k in ("knowledge_write", "knowledge_withdraw") and not retry_at:
         d = conn.execute("UPDATE knowledge_drafts SET status = 'failed', updated_at = now() WHERE id = %s RETURNING version",

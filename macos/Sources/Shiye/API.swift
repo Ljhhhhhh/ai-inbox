@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Foundation
 
@@ -151,9 +152,15 @@ struct API {
         guard (200..<300).contains(http.statusCode) else {
             let envelope = (try? JSONSerialization.jsonObject(with: errorData())) as? JSON ?? [:]
             let failure = envelope.object("error")
+            let retryable: Bool
+            if let flag = failure["retryable"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
+                retryable = flag.boolValue
+            } else {
+                retryable = [502, 503, 504].contains(http.statusCode)
+            }
             throw ServerFailure(status: http.statusCode, code: failure.string("code") ?? "",
                                 message: failure.string("message") ?? "服务器返回 HTTP \(http.statusCode)。",
-                                retryable: failure.flag("retryable"),
+                                retryable: retryable,
                                 retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init),
                                 details: failure.object("details"))
         }
@@ -248,6 +255,10 @@ enum WireMapping {
         if entry.snapshotId != snapshotId, !entry.paragraphs.isEmpty { entry.paragraphs = [] }
         entry.snapshotId = snapshotId
         entry.coverage = extraction.string("coverage")
+        let extractionState = extraction.string("state")
+        let extractionMessage = extraction.string("message")
+        entry.extractionState = extractionState
+        entry.extractionMessage = extractionMessage
         let analysis = json.object("analysis")
         entry.reading = analysis.isEmpty ? nil : Reading(judgment: analysis.string("verdict_label") ?? "内容提炼",
             reason: analysis.string("reason") ?? "", summary: analysis.string("summary") ?? "",
@@ -265,8 +276,18 @@ enum WireMapping {
                                   higherIsBetter: $0["higher_is_better"] as? Bool)
             })
         let processing = json.object("processing")
-        entry.processingPending = ["queued", "running", "retrying"].contains(processing.string("state") ?? "")
-        entry.processingError = processing.object("error").string("message") ?? extraction.string("message")
+        let processingState = processing.string("state") ?? ""
+        entry.processingPending = ["queued", "running", "retrying"].contains(processingState)
+        let processingMessage = processing.object("error").string("message")
+        if processingState == "failed" {
+            entry.processingError = processingMessage ?? (extractionState == "failed" ? extractionMessage : "处理失败")
+        } else if !entry.processingPending, let processingMessage {
+            entry.processingError = processingMessage
+        } else if extractionState == "failed" {
+            entry.processingError = processingMessage ?? extractionMessage
+        } else {
+            entry.processingError = nil
+        }
         entry.skill = json.object("conversation").string("active_skill").flatMap(Skill.init(rawValue:)) ?? .general
         let task = json.object("task")
         entry.taskStatus = entry.kind == .task ? task.string("status") : nil

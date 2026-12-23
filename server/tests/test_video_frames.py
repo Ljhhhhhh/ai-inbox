@@ -95,14 +95,81 @@ def test_video_speech_and_frames_give_full_coverage(phone, capture, drain, media
 
 
 @needs_ffmpeg
-def test_silent_video_is_partial_from_frames(phone, capture, drain, media_stub, videos, monkeypatch):
+def test_silent_video_is_full_from_frames(phone, capture, drain, media_stub, videos, monkeypatch):
     base, stub = media_stub
     use_stt(monkeypatch, base)
     serve(stub, "/v.mp4", videos["silent"])
     douyin(stub, base)
     got = run(phone, capture, drain)
-    assert got["extraction"]["state"] == "partial" and "依据画面提炼" in got["extraction"]["message"]
-    assert not stt_calls(stub) and "画面内容" in article_input() and got["analysis"]
+    assert got["extraction"]["state"] == "succeeded" and got["extraction"]["coverage"] == "full"
+    assert got["extraction"]["message"] == "视频无音轨，以下依据画面提炼。"
+    assert not stt_calls(stub) and "画面内容" in article_input()
+    assert got["analysis"]["coverage"] == "full" and got["analysis"]["reason"] == ""
+
+
+@needs_ffmpeg
+def test_silent_video_without_stt_or_with_base_note(phone, capture, drain, media_stub, videos, monkeypatch):
+    base, stub = media_stub
+    serve(stub, "/v.mp4", videos["silent"])
+    douyin(stub, base)
+    # 确定无音轨且画面成功，即使未开启语音转写也按完整处理
+    got = run(phone, capture, drain, 1)
+    assert got["extraction"]["state"] == "succeeded" and got["extraction"]["coverage"] == "full"
+    assert got["extraction"]["message"] == "视频无音轨，以下依据画面提炼。"
+    # 若存在其他缺失（base_note），仍保留 partial 与原有说明
+    fetched = fetch.Fetched(
+        paragraphs=[], resolved_kind="douyin", base_markdown="# 视频简介\n\n简介",
+        base_note="帖文附带的其他部分未取得。",
+        media_audio=base + "/v.mp4", media_video=base + "/v.mp4",
+    )
+    res = social.enrich_fetched(fetched)
+    assert res.coverage == "partial"
+    assert "帖文附带的其他部分未取得。" in (res.note or "")
+    assert "视频无音轨，以下依据画面提炼。" in (res.note or "")
+
+
+@needs_ffmpeg
+def test_audio_track_empty_stt_is_partial_and_never_claims_no_audio_track(
+    phone, capture, drain, media_stub, videos, monkeypatch
+):
+    base, stub = media_stub
+    use_stt(monkeypatch, base)
+    serve(stub, "/v.mp4", videos["sound"])
+    douyin(stub, base)
+    stub.stt_reply = {"text": "[BLANK_AUDIO]"}
+    got = run(phone, capture, drain, 1)
+    assert got["extraction"]["state"] == "partial" and got["extraction"]["coverage"] == "partial"
+    assert got["extraction"]["message"] == "未识别到有效人声，以下依据画面提炼。"
+    assert "无音轨" not in got["extraction"]["message"]
+    assert got["analysis"]["coverage"] == "partial" and "未识别到有效人声" in got["analysis"]["reason"]
+    assert len(stt_calls(stub)) == 1 and "画面内容" in article_input()
+    # ffprobe 无法确认流信息时，转写空结果也必须保守提示，不可断言无音轨
+    from shiye import transcribe as tr_mod
+    monkeypatch.setattr(tr_mod, "probe_streams", lambda path, cancelled=None: None)
+    got2 = run(phone, capture, drain, 2)
+    assert got2["extraction"]["state"] == "partial" and got2["extraction"]["coverage"] == "partial"
+    assert got2["extraction"]["message"] == "未识别到有效人声，以下依据画面提炼。"
+    assert "无音轨" not in got2["extraction"]["message"]
+
+
+@needs_ffmpeg
+def test_silent_video_without_frames_stays_partial_or_fails(phone, capture, drain, media_stub, videos, monkeypatch):
+    base, stub = media_stub
+    use_stt(monkeypatch, base)
+    monkeypatch.setenv("SHIYE_VISION_PROVIDER", "none")
+    config.get_settings.cache_clear()
+    serve(stub, "/v.mp4", videos["silent"])
+    douyin(stub, base)
+    got = run(phone, capture, drain, 1)
+    assert got["extraction"]["state"] == "partial" and got["extraction"]["coverage"] == "partial"
+    assert "视频无音轨" in got["extraction"]["message"] and "未开启识图" in got["extraction"]["message"]
+    fetched_no_text = fetch.Fetched(
+        paragraphs=[], resolved_kind="douyin", base_markdown="",
+        media_audio=base + "/v.mp4", media_video=base + "/v.mp4",
+    )
+    with pytest.raises(JobError) as exc:
+        social.enrich_fetched(fetched_no_text)
+    assert exc.value.code == "unsupported_content" and "视频无音轨" in exc.value.message
 
 
 @needs_ffmpeg

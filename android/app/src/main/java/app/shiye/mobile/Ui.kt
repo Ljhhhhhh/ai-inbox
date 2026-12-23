@@ -11,6 +11,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,8 +28,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -36,13 +37,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -264,8 +272,9 @@ fun ShiyeMark(modifier: Modifier = Modifier, fold: () -> Float = { 0f }) {
 }
 
 @Composable
-fun Title(text: String, modifier: Modifier = Modifier, big: Boolean = true) = Text(
+fun Title(text: String, modifier: Modifier = Modifier, big: Boolean = true, oneLine: Boolean = false) = Text(
     text, modifier.semantics { heading() }, color = ShiyePalette.pine,
+    maxLines = if (oneLine) 1 else Int.MAX_VALUE, softWrap = !oneLine, overflow = TextOverflow.Ellipsis,
     style = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium,
         fontSize = if (big) 28.sp else 21.sp, lineHeight = if (big) 40.sp else 30.sp)
 )
@@ -329,29 +338,64 @@ fun ScrollPage(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 private fun Header(title: String, route: String, root: Boolean, back: () -> Unit, go: (String) -> Unit,
-                   badge: SyncBadge = SyncBadge.None, welcome: Boolean = false, fold: () -> Float = { 0f }) {
+                   badge: SyncBadge = SyncBadge.None, welcome: Boolean = false, filter: String = "",
+                   counts: Map<String, Int> = emptyMap(), pick: (String) -> Unit = {}, fold: () -> Float = { 0f }) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         if (root) {
+            // 窄屏放不下同步小标签，改成设置按钮上的小圆点。
+            val narrow = cramped()
+            val chip = !narrow && badge != SyncBadge.None
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 // 还没有记录时没有分区可切换，只放品牌。
                 if (welcome) Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ShiyeMark(Modifier.size(28.dp), fold)
-                    Title("拾页", big = false)
-                } else SectionMenu(route, go, fold)
-                Spacer(Modifier.width(4.dp))
-                SyncChip(badge) { go("sync") }
+                    Title("拾页", big = false, oneLine = true)
+                } else SectionMenu(route, go, fold,
+                    count = if (route == "inbox" && !chip) counts[filter] ?: 0 else null)
+                if (chip) {
+                    Spacer(Modifier.width(4.dp))
+                    SyncChip(badge, short = true) { go("sync") }
+                }
             }
-            IconButton({ go("search") }) { Icon(Icons.Outlined.Search, "搜索与问答") }
-            IconButton({ go("sync") }) { Icon(Icons.Outlined.Settings, "设置") }
+            if (route == "inbox" && !welcome) FilterMenu(filter, counts, pick)
+            HeaderButton(R.drawable.shiye_search, "搜索与问答") { go("search") }
+            val dot = narrow && badge != SyncBadge.None
+            Box {
+                HeaderButton(R.drawable.shiye_settings, "设置", state = badge.label.takeIf { dot }) { go("sync") }
+                if (dot) Box(
+                    Modifier.align(Alignment.TopEnd).padding(4.dp).size(12.dp)
+                        .background(ShiyePalette.paper, CircleShape).padding(2.dp)
+                        .background(if (badge.warning) ShiyePalette.rust else ShiyePalette.orange, CircleShape)
+                )
+            }
         } else {
             IconButton(back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
             Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 17.sp,
                 fontWeight = FontWeight.SemiBold, color = ShiyePalette.ink)
         }
     }
-    Line()
+    if (!root) Line()
+}
+
+/** 顶栏右侧的圆底图标按钮：点击区域 48dp，圆底 40dp。[active] 表示筛选生效。 */
+@Composable
+internal fun HeaderButton(icon: Int, label: String, active: Boolean = false, state: String? = null, onClick: () -> Unit) {
+    val colors = ShiyePalette
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = label
+                if (state != null) stateDescription = state
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(Modifier.size(40.dp).background(if (active) colors.pine else colors.composerChip, CircleShape),
+            contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(21.dp), tint = if (active) colors.onPine else colors.pine)
+        }
+    }
 }
 
 fun displayTime(value: String, zone: String = "", pattern: String = "M 月 d 日 HH:mm"): String = runCatching {
@@ -383,7 +427,8 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     var stack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     var returning by remember { mutableStateOf(false) }
     var filter by rememberSaveable { mutableStateOf("") }
-    var searchPrefill by rememberSaveable { mutableStateOf("") }
+    // 首页输入框收起时点开了类型行。
+    var pickingKind by rememberSaveable { mutableStateOf(false) }
     var banner by rememberSaveable { mutableStateOf("") }
     val inboxListState = rememberLazyListState()
     // 在待办列表里点了完成、还在撤销期内的那一条；提示条消失后才真正提交。
@@ -421,6 +466,13 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
         }
     }
     val go: (String) -> Unit = { navigate(it) }
+    // 换了筛选条件就回到列表顶部。
+    val pick: (String) -> Unit = {
+        if (filter != it) {
+            filter = it
+            inboxListState.requestScrollToItem(0)
+        }
+    }
     val back: () -> Unit = {
         returning = true
         route = stack.lastOrNull() ?: root
@@ -516,6 +568,9 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     val badge = syncBadge(paired, everPaired, rejected, syncError, queue.isNotEmpty(), online)
     val basePage = route.isSection()
     BackHandler(route != "inbox") { if (basePage) go("inbox") else back() }
+    // 收件箱根页面上筛选生效时，返回键先回到「全部」。输入区和录音的返回处理注册得更晚，仍然优先。
+    BackHandler(route == "inbox" && hasRecords && filter.isNotBlank()) { pick("") }
+    val counts = remember(records) { inboxCounts(records) }
     LaunchedEffect(route) { voiceCapture.abortIfActive() }
 
     LaunchedEffect(quick.receipt) {
@@ -590,8 +645,9 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     Scaffold(containerColor = if (route == "scan") DarkShiyeColors.paper else ShiyePalette.paper,
         topBar = {
             if (!customTopBar) {
-                Column(Modifier.background(ShiyePalette.paper).statusBarsPadding()) {
-                    Header(label, route, basePage, back, go, badge, welcome = route == "inbox" && !hasRecords) { fold.value }
+                Column(Modifier.background(ShiyePalette.paper).statusBarsPadding().onTouchDown { pickingKind = false }) {
+                    Header(label, route, basePage, back, go, badge, welcome = route == "inbox" && !hasRecords,
+                        filter = filter, counts = counts, pick = pick) { fold.value }
                 }
             }
         }
@@ -613,7 +669,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                 targetState = pageLayer(route),
                 transitionSpec = { pageTransition(pageMotion(initialState, targetState, returning)) },
                 label = "page-transition",
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().onTouchDown { pickingKind = false }
             ) { layer ->
                 val targetRoute = if (layer == SectionLayer) root else layer
                 val targetHead = targetRoute.substringBefore(':')
@@ -687,8 +743,10 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                     }
                                 }
                                 if (inbox && !first) {
-                                    item(key = "filters") {
-                                        Box(side) { FilterStrip(filter, active.size) { filter = it } }
+                                    // 顶部锚点常驻，后来插到最上面的内容才不会被滚出屏幕；未筛选时只有 1dp。
+                                    item(key = "filter-chip") {
+                                        if (filter.isBlank()) Spacer(Modifier.height(1.dp))
+                                        else Box(side) { ActiveFilterChip(Kind.from(filter)) { pick("") } }
                                     }
                                     if (attention.rows.isNotEmpty()) {
                                         item(key = "attention-heading") {
@@ -702,10 +760,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                                         }
                                         items(attention.rows, key = { it.str("id") }, itemContent = renderRow)
                                         if (attention.overflow > 0) item(key = "attention-more") {
-                                            TextButton(onClick = {
-                                                filter = Kind.task.name
-                                                inboxListState.requestScrollToItem(0)
-                                            }, modifier = side) {
+                                            TextButton(onClick = { pick(Kind.task.name) }, modifier = side) {
                                                 Text("还有 ${attention.overflow} 件")
                                             }
                                         }
@@ -761,7 +816,7 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                             complete = complete, snooze = { item ->
                                 schedule(item.str("id"), Instant.now().plusSeconds(3600).toString(), "rescheduled")
                             })
-                        "search" -> SearchPage(store, network, records, revision, show, go, back, sync, searchPrefill) { searchPrefill = "" }
+                        "search" -> SearchPage(store, network, records, revision, show, go, back, sync)
                         "sync", "settings" -> SettingsPage(store, network, updater, records, queue, conflicts, paired, everPaired, show, go, sync)
                         "scan" -> ScanPage(network, show, back = back, manual = { back(); go("sync") }) { sync(); back() }
                         "detail" -> if (targetRecord != null) DetailPage(store, network, voice, targetRecord, queue, revision, show, go, back, sync,
@@ -793,11 +848,10 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
                     voiceAvailable = voiceAvailable,
                     voiceCapture = voiceCapture,
                     show = show,
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                ) { query ->
-                    searchPrefill = query
-                    go("search")
-                }
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    picking = pickingKind,
+                    setPicking = { pickingKind = it }
+                )
             }
 
             SnackbarHost(
@@ -833,6 +887,14 @@ internal fun ShiyeApp(store: Store, network: Network, voice: Voice, quick: Quick
     }
 }
 
+/** 只旁观手指按下，不消费事件，点击和滚动照常。 */
+private fun Modifier.onTouchDown(action: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        action()
+    }
+}
+
 @Composable
 private fun ReviewEntry(due: Int, total: Int, compact: Boolean, open: () -> Unit) {
     val colors = ShiyePalette
@@ -858,11 +920,6 @@ private fun ReviewEntry(due: Int, total: Int, compact: Boolean, open: () -> Unit
         }
     }
 }
-
-@Composable
-fun FilterStrip(selected: String, total: Int, change: (String) -> Unit) =
-    FilterTabs(listOf(FilterTab("", "全部 $total")) +
-        listOf(Kind.article, Kind.idea, Kind.task, Kind.note).map { FilterTab(it.name, it.label, it) }, selected, change)
 
 fun cached(store: Store, key: String): JSONObject =
     runCatching { JSONObject(store.get(key)) }.getOrDefault(JSONObject())

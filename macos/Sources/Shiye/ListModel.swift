@@ -146,7 +146,7 @@ struct RowMeta: Equatable {
                 return RowMeta(parts: [Part(text: category.isEmpty ? entry.source.label : category)]
                     + reading.highlights(2).map { Part(text: $0.levelLabel, tone: $0.tone < 0 ? .rust : .green) })
             }
-            let failed = syncFailed || entry.processingError != nil
+            let failed = syncFailed || entry.hasProcessingFailure
             return RowMeta(parts: [Part(text: entry.source.label),
                                    Part(text: syncFailed ? "同步失败" : status, tone: failed ? .rust : .muted)],
                            failed: failed)
@@ -207,7 +207,7 @@ struct RowMeta: Equatable {
 extension Entry {
     /// 服务端给过 `read` 且为假，并且提炼结果确实能看，才算未读。
     var isUnread: Bool {
-        kind == .article && read == false && reading != nil && !processingPending && processingError == nil && !archived
+        kind == .article && read == false && reading != nil && !processingPending && !hasProcessingFailure && !archived
     }
 
     var canToggleRead: Bool { kind == .article && read != nil && reading != nil && !archived }

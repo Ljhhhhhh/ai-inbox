@@ -29,6 +29,15 @@ internal fun groupByDay(records: List<JSONObject>, now: Instant, zone: ZoneId): 
     return groups.map { it.key to it.value }
 }
 
+/** 收件箱（未归档、未删除）的条数：键 "" 是全部，其余是类型名。口径与收件箱列表一致。 */
+internal fun inboxCounts(records: List<JSONObject>): Map<String, Int> {
+    val inbox = records.filter { it.str("deleted_at").isBlank() && !it.optBoolean("archived") }
+    val byType = inbox.groupingBy { it.str("type") }.eachCount()
+    return mapOf("" to inbox.size) + Kind.entries.associate { it.name to (byType[it.name] ?: 0) }
+}
+
+internal fun countLabel(count: Int): String = if (count > 999) "999+" else count.toString()
+
 internal data class InboxAttention(val rows: List<JSONObject>, val overflow: Int, val dated: List<JSONObject>)
 
 internal fun inboxAttention(records: List<JSONObject>, now: Instant, completing: String = ""): InboxAttention {
@@ -41,6 +50,23 @@ internal fun inboxAttention(records: List<JSONObject>, now: Instant, completing:
     return InboxAttention(needsAction.take(3), (needsAction.size - 3).coerceAtLeast(0),
         records.filterNot { it.str("id") in ids })
 }
+
+internal const val DEFAULT_PARTIAL_NOTICE = "仅读到部分正文，以下基于已取得的片段。"
+
+/** 非失败状态下的提取说明（含 succeeded 的说明与 partial 的实际原因），兼容旧本地记录。 */
+internal fun JSONObject.extractionMessage(): String {
+    if (str("extraction_state") == "failed") return ""
+    return str("extraction_message").trim()
+        .ifEmpty { optJSONObject("extraction")?.str("message").orEmpty().trim() }
+        .ifEmpty { str("extraction_error").trim() }
+}
+
+/** coverage == "partial" 时的展示原因；优先用服务端实际原因，缺失时回退默认文案。 */
+internal fun JSONObject.partialCoverageNotice(): String =
+    extractionMessage()
+        .ifEmpty { str("reading_reason").trim() }
+        .ifEmpty { optJSONObject("analysis")?.str("reason").orEmpty().trim() }
+        .ifEmpty { DEFAULT_PARTIAL_NOTICE }
 
 internal fun JSONObject.hasReadingAnalysis(): Boolean =
     str("type") == Kind.article.name && str("summary").isNotBlank() && str("coverage") != "none" &&

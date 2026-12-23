@@ -5,4 +5,5 @@
     <cache-path name="camera" path="camera/" />
     <cache-path name="open_attachments" path="open_attachments/" />
     <cache-path name="updates" path="updates/" />
+    <cache-path name="share" path="share/" />
 </paths>

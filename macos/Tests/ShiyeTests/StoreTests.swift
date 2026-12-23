@@ -449,6 +449,208 @@ final class StoreTests: XCTestCase {
     }
 
     @MainActor
+    func testSyncHTTPRetryClassification() async throws {
+        let cases: [(label: String, response: SyncHTTPReply, delay: TimeInterval?)] = try [
+            ("HTML 502", .html(502), 2),
+            ("503 missing flag", .json(503, ["error": ["code": "gateway"]]), 2),
+            ("504 numeric 0 is not false", .json(504, ["error": ["retryable": 0]]), 2),
+            ("504 HTML", .html(504), 2),
+            ("503 explicit false", .json(503, ["error": ["code": "capability_unavailable",
+                                                          "message": "能力未配置", "retryable": false]]), nil),
+            ("501 explicit true", .json(501, ["error": ["retryable": true]]), 2),
+            ("501 with no flag", .html(501), nil),
+            ("404 with no flag", .html(404), nil),
+            ("401 even with true", .json(401, ["error": ["retryable": true]]), nil),
+            ("429 with Retry-After", .html(429, retryAfter: 7), 7),
+            ("429 without Retry-After", .html(429), 2),
+        ]
+        for test in cases {
+            let server = try SyncHTTPFixture(in: profile(), replies: [test.response])
+            let store = try syncHTTPStore(server)
+            let lastSync = store.library.settings.lastSync
+            let started = Date()
+            await store.sync(automatic: true)
+            let finished = Date()
+
+            XCTAssertEqual(store.library.settings.cursor, "e.42", test.label)
+            XCTAssertEqual(store.library.settings.lastSync, lastSync, test.label)
+            XCTAssertNotNil(store.syncStatus, test.label)
+            if test.response.status == 401 {
+                XCTAssertTrue(store.authBlocked)
+                XCTAssertTrue(store.syncStatus?.contains("请重新配对") == true)
+            } else if let delay = test.delay {
+                XCTAssertGreaterThanOrEqual(store.nextAutomaticSync, started.addingTimeInterval(delay), test.label)
+                let jitter = test.response.retryAfter == nil ? 0.5 : 0
+                XCTAssertLessThanOrEqual(store.nextAutomaticSync, finished.addingTimeInterval(delay + jitter), test.label)
+                XCTAssertEqual(store.retryDelay, 4, test.label)
+            } else {
+                XCTAssertEqual(store.nextAutomaticSync, .distantFuture, test.label)
+            }
+            if test.label == "503 explicit false" {
+                XCTAssertTrue(store.syncStatus?.hasPrefix("能力未配置") == true)
+            }
+            await store.sync(automatic: true)
+            XCTAssertEqual(try server.requests().count, 1, test.label)
+        }
+    }
+
+    @MainActor
+    func testSyncHTTPPullRecoversAfterGatewayBackoff() async throws {
+        let server = try SyncHTTPFixture(in: profile(), replies: [.html(502), .page("e.99")])
+        let store = try syncHTTPStore(server)
+        // An unresolvable local create and a subsequent edit exercise both queues during the pull.
+        XCTAssertTrue(store.capture("原文\0保留", kind: .note, audioId: nil, thoughtful: false))
+        var edited = try XCTUnwrap(store.entries.first)
+        edited.title = "本地修改"
+        XCTAssertTrue(store.put(edited))
+        let pending = store.library.intents.map(\.id)
+        let failed = store.library.failedIntents.map(\.id)
+        let lastSync = store.library.settings.lastSync
+        await store.sync(automatic: true)
+
+        XCTAssertEqual(store.syncStatus, "服务器返回 HTTP 502。 本机资料和队列已保留。")
+        XCTAssertEqual(store.library.settings.cursor, "e.42")
+        XCTAssertEqual(store.library.settings.lastSync, lastSync)
+        XCTAssertEqual(store.library.intents.map(\.id), pending)
+        XCTAssertEqual(store.library.failedIntents.map(\.id), failed)
+        XCTAssertEqual(store.entries.first?.originalText, "原文\0保留")
+        await store.sync(automatic: true)
+        XCTAssertEqual(try server.requests().count, 1)
+
+        let remaining = store.nextAutomaticSync.timeIntervalSinceNow
+        try await Task.sleep(for: .seconds(max(0, remaining) + 0.01))
+        await store.sync(automatic: true)
+        XCTAssertEqual(try server.requests().map(\.path), [syncPath("e.42"), syncPath("e.42")])
+        XCTAssertEqual(store.library.settings.cursor, "e.99")
+        XCTAssertGreaterThan(try XCTUnwrap(store.library.settings.lastSync), try XCTUnwrap(lastSync))
+        XCTAssertNil(store.syncStatus)
+        XCTAssertEqual(store.retryDelay, 2)
+        XCTAssertEqual(store.library.intents.map(\.id), pending)
+        XCTAssertEqual(store.library.failedIntents.map(\.id), failed)
+    }
+
+    @MainActor
+    func testSyncHTTPPushReplaysGatewayFailureWithSameIDAndBody() async throws {
+        let entryID = UUID()
+        let original = "待传原文"
+        let ack = try SyncHTTPReply.json(201, ["item": ["id": entryID.wire, "type": "note", "title": original,
+                                                 "raw_text": original, "version": 1]])
+        let server = try SyncHTTPFixture(in: profile(), replies: [.html(502), ack, .page("e.99")])
+        let store = try syncHTTPStore(server)
+        var entry = Entry.capture(original, kind: .note, audioId: nil, attachments: [])
+        entry.id = entryID
+        XCTAssertTrue(store.put(entry))
+        let operation = try XCTUnwrap(store.library.intents.first)
+        await store.sync(automatic: true)
+
+        let retained = try XCTUnwrap(store.library.intents.first)
+        XCTAssertEqual(retained.id, operation.id)
+        XCTAssertNotNil(retained.wire)
+        XCTAssertTrue(store.library.failedIntents.isEmpty)
+        XCTAssertEqual(store.entries.first?.originalText, original)
+        XCTAssertEqual(store.library.settings.cursor, "e.42")
+        await store.sync(automatic: true)
+        XCTAssertEqual(try server.requests().count, 1)
+
+        store.nextAutomaticSync = .distantPast
+        await store.sync(automatic: true)
+        let requests = try server.requests()
+        XCTAssertEqual(requests.map(\.path), ["/v1/items", "/v1/items", syncPath("e.42")])
+        XCTAssertEqual(requests.prefix(2).map(\.operation), [operation.id.wire, operation.id.wire])
+        XCTAssertEqual(requests.prefix(2).map(\.body), Array(repeating: retained.wire?.body?.base64EncodedString(), count: 2))
+        XCTAssertTrue(store.library.intents.isEmpty)
+        XCTAssertTrue(store.library.failedIntents.isEmpty)
+        XCTAssertEqual(store.entries.first?.version, 1)
+        XCTAssertNil(store.syncStatus)
+    }
+
+    @MainActor
+    func testSyncHTTPOldLibraryBackfillCommitsCursorAfterSuccess() async throws {
+        let itemID = UUID()
+        let item: JSON = ["id": itemID.wire, "type": "article", "title": "合成文章", "version": 3, "read": true]
+        let reminder: JSON = ["entity_type": "reminder", "op": "upsert",
+                              "data": ["item_id": itemID.wire, "status": "scheduled"]]
+        let server = try SyncHTTPFixture(in: profile(), replies: [
+            .html(502), .page("e.99", changes: [reminder]), .html(502),
+            .page("e.99", changes: [reminder]), .json(200, item), .page("e.101"),
+        ])
+        let store = try syncHTTPStore(server, backfilled: nil)
+        let lastSync = store.library.settings.lastSync
+        for _ in 0..<2 {
+            store.nextAutomaticSync = .distantPast
+            await store.sync(automatic: true)
+            let reopened = Store(directory: store.directory)
+            XCTAssertNil(reopened.library.settings.readBackfilled)
+            XCTAssertEqual(reopened.library.settings.cursor, "e.42")
+            XCTAssertEqual(reopened.library.settings.lastSync, lastSync)
+            XCTAssertTrue(reopened.entries.isEmpty)
+        }
+
+        store.nextAutomaticSync = .distantPast
+        await store.sync(automatic: true)
+        let reopened = Store(directory: store.directory)
+        XCTAssertEqual(reopened.library.settings.readBackfilled, true)
+        XCTAssertEqual(reopened.library.settings.cursor, "e.99")
+        XCTAssertEqual(reopened.entries.first?.read, true)
+        store.nextAutomaticSync = .distantPast
+        await store.sync(automatic: true)
+        let itemPath = "/v1/items/\(itemID.wire)"
+        XCTAssertEqual(try server.requests().map(\.path),
+                       [syncPath(""), syncPath(""), itemPath, syncPath(""), itemPath, syncPath("e.99")])
+        XCTAssertEqual(store.library.settings.cursor, "e.101")
+    }
+
+    @MainActor
+    func testSyncHTTPTransportFailuresUseBackoff() async throws {
+        for fault in ["reset", "refuse", "timeout"] {
+            let server = try SyncHTTPFixture(in: profile(), replies: [.fault(fault)])
+            let store = try syncHTTPStore(server)
+            if fault != "timeout" {
+                do {
+                    _ = try await XCTUnwrap(store.api).request("GET", "/probe")
+                    XCTFail("Expected transport error for \(fault)")
+                } catch let error as URLError {
+                    XCTAssertEqual(error.code, fault == "reset" ? .networkConnectionLost : .cannotConnectToHost)
+                }
+            }
+            let lastSync = store.library.settings.lastSync
+            let started = Date()
+            await store.sync(automatic: true)
+            if fault == "timeout" {
+                // The fixture accepts the request and sends no bytes. URLSession times it out.
+                XCTAssertGreaterThan(Date().timeIntervalSince(started), 20)
+                XCTAssertFalse(try server.requests().isEmpty)
+            }
+            XCTAssertTrue(store.syncStatus?.hasPrefix("同步中断。") == true, fault)
+            XCTAssertEqual(store.retryDelay, 4, fault)
+            XCTAssertGreaterThan(store.nextAutomaticSync, Date(), fault)
+            XCTAssertEqual(store.library.settings.cursor, "e.42", fault)
+            XCTAssertEqual(store.library.settings.lastSync, lastSync, fault)
+            let requestCount = try server.requests().count
+            await store.sync(automatic: true)
+            XCTAssertEqual(try server.requests().count, requestCount, fault)
+        }
+    }
+
+    private func syncPath(_ cursor: String) -> String {
+        "/v1/sync/changes?cursor=\(cursor)&limit=200&wait_seconds=0"
+    }
+
+    @MainActor
+    private func syncHTTPStore(_ server: SyncHTTPFixture, backfilled: Bool? = true) throws -> Store {
+        let store = Store(directory: try profile())
+        XCTAssertTrue(store.transaction {
+            $0.settings.server = server.url
+            $0.settings.cursor = "e.42"
+            $0.settings.lastSync = Date(timeIntervalSince1970: 1000)
+            $0.settings.readBackfilled = backfilled
+        })
+        store.credentials = Credentials(token: "loopback-only", server: server.url)
+        store.capabilities = ServerCapabilities([:])
+        return store
+    }
+
+    @MainActor
     func testLiveTwoProfiles() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let url = env["SHIYE_LIVE_URL"], let codeFile = env["SHIYE_LIVE_CODE_FILE"] else {
@@ -1253,4 +1455,135 @@ private final class TestNotificationCenter: NotificationScheduling {
     func remove(_ identifiers: [String]) {
         for id in identifiers { requests.removeValue(forKey: id) }
     }
+}
+
+private struct SyncHTTPReply: Encodable {
+    var status: Int = 200
+    var contentType = "application/json"
+    var body = ""
+    var retryAfter: Int?
+    var fault: String?
+
+    static func html(_ status: Int, retryAfter: Int? = nil) -> Self {
+        Self(status: status, contentType: "text/html", body: "<html><h1>\(status)</h1></html>", retryAfter: retryAfter)
+    }
+
+    static func json(_ status: Int, _ body: JSON) throws -> Self {
+        Self(status: status, body: String(decoding: try API.json(body), as: UTF8.self))
+    }
+
+    static func page(_ cursor: String, changes: [JSON] = []) throws -> Self {
+        try json(200, ["next_cursor": cursor, "changes": changes, "has_more": false])
+    }
+
+    static func fault(_ name: String) -> Self {
+        Self(fault: name)
+    }
+}
+
+private final class SyncHTTPFixture {
+    struct Request: Decodable {
+        let path: String
+        let operation: String?
+        let body: String?
+    }
+
+    let url: String
+    private let log: URL
+    private let process: Process
+
+    init(in directory: URL, replies: [SyncHTTPReply]) throws {
+        let config = directory.appendingPathComponent("replies.json")
+        try JSONEncoder().encode(replies).write(to: config)
+        log = directory.appendingPathComponent("requests.jsonl")
+        try Data().write(to: log)
+        process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", Self.script, config.path, log.path]
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        let port = String(decoding: output.fileHandleForReading.availableData, as: UTF8.self)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UInt16(port) != nil else {
+            if process.isRunning { process.terminate() }
+            throw ClientFailure(message: "Could not start loopback sync fixture.")
+        }
+        url = "http://127.0.0.1:\(port)"
+    }
+
+    deinit {
+        if process.isRunning { process.terminate() }
+        process.waitUntilExit()
+    }
+
+    func requests() throws -> [Request] {
+        try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map {
+            try JSONDecoder().decode(Request.self, from: Data($0.utf8))
+        }
+    }
+
+    private static let script = """
+    import base64
+    import errno
+    import json
+    import signal
+    import socket
+    import struct
+    import sys
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from pathlib import Path
+    from threading import Lock
+
+    replies = json.loads(Path(sys.argv[1]).read_text())
+    log = Path(sys.argv[2])
+    lock = Lock()
+    count = 0
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def handle_request(self):
+            global count
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            with lock, log.open("a") as out:
+                out.write(json.dumps(dict(path=self.path, operation=self.headers.get("Idempotency-Key"),
+                                          body=base64.b64encode(body).decode() if body else None)) + "\\n")
+                reply = replies[min(count, len(replies) - 1)]
+                count += 1
+            if reply.get("fault") == "reset":
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                self.connection.close()
+                return
+            if reply.get("fault") == "timeout":
+                time.sleep(60)
+                return
+            body = reply["body"].encode()
+            self.send_response(reply["status"])
+            self.send_header("Content-Type", reply["contentType"])
+            self.send_header("Content-Length", str(len(body)))
+            if "retryAfter" in reply:
+                self.send_header("Retry-After", str(reply["retryAfter"]))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = handle_request
+
+    if replies[0].get("fault") == "refuse":
+        # An unbound port refuses connections. A bound socket may drop them on macOS.
+        with socket.socket() as candidate:
+            candidate.bind(("127.0.0.1", 0))
+            address = candidate.getsockname()
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            assert probe.connect_ex(address) == errno.ECONNREFUSED
+        print(address[1], flush=True)
+        signal.pause()
+    else:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        print(server.server_port, flush=True)
+        server.serve_forever()
+    """
 }

@@ -410,7 +410,7 @@ class Store private constructor(private val context: Context) :
                 }
             }
             if (dirty.any { it.kind == "manual" }) {
-                for (field in listOf("paragraphs", "snapshot", "extraction_state", "coverage", "processing_state")) {
+                for (field in listOf("paragraphs", "snapshot", "extraction_state", "extraction_message", "extraction_error", "coverage", "processing_state")) {
                     if (local.has(field)) merged.put(field, local.opt(field))
                 }
             }
@@ -644,6 +644,10 @@ class Store private constructor(private val context: Context) :
         }
         return result
     }
+
+    /** 存一条只有录音的记录，首页和桌面小组件共用。 */
+    internal fun captureVoice(audioId: String, duration: Long, kind: Kind, think: Boolean): Pair<String, Boolean> =
+        capture(Capture.record("", "", audioId, think, kind).put("voice_duration", duration))
 
     @Synchronized
     fun delivered(id: String, revision: String): Boolean = readableDatabase.rawQuery(

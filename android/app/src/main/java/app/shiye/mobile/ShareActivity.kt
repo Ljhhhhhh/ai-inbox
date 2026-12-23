@@ -293,7 +293,7 @@ private fun ShareSheet(
     val scope = rememberCoroutineScope()
     var kind by remember { mutableStateOf(input.defaultKind) }
     var remark by remember { mutableStateOf("") }
-    var think by remember { mutableStateOf(false) }
+    var think by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
 
@@ -302,7 +302,7 @@ private fun ShareSheet(
         saving = true
         error = ""
         scope.launch {
-            runCatching { onSave(remark, kind, think && canThink && kind != Kind.article, openAfter) }.onFailure { err ->
+            runCatching { onSave(remark, kind, think && canThink, openAfter) }.onFailure { err ->
                 if (err is CancellationException) throw err
                 saving = false
                 error = err.message ?: "保存失败，请重试。"
@@ -450,7 +450,7 @@ private fun ShareSheet(
                     WarningText(error)
                 }
 
-                if (canThink && kind != Kind.article) Row(
+                if (canThink) Row(
                     Modifier.fillMaxWidth().toggleable(think, enabled = !saving, role = Role.Switch) { think = it }
                         .heightIn(min = 48.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -458,7 +458,8 @@ private fun ShareSheet(
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("保存后思考", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = ShiyePalette.ink)
-                        Text("给出价值判断和一个要验证的问题", fontSize = 12.sp, color = ShiyePalette.quiet)
+                        Text(if (kind == Kind.article) "提炼之后，再给出价值判断和一个要验证的问题" else "给出价值判断和一个要验证的问题",
+                            fontSize = 12.sp, color = ShiyePalette.quiet)
                     }
                     ShiyeSwitch(think)
                 }

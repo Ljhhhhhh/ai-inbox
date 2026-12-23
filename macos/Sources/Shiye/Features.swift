@@ -25,6 +25,10 @@ extension Store {
                             if let site = data.string("site_name"), !site.isEmpty {
                                 db.entries[row].siteName = site
                             }
+                            if db.entries[row].extractionMessage == nil,
+                               let note = data.string("coverage_note"), !note.isEmpty {
+                                db.entries[row].extractionMessage = note
+                            }
                         }
                     }
                 }

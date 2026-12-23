@@ -15,7 +15,7 @@
 3. **禁止复用用户 `attachments` 表存抓取媒体**：`server/shiye/store.py` 对 `attachments` 使用 `SELECT *`，且 `server/shiye/models.py` 中 `Attachment(Out)` 启用 `extra="forbid"`；同时 `run_reply`、删除、导出与客户端详情页都把 `attachments` 视为用户上传附件。社媒多模态提取只在 `/tmp` 临时目录处理，提取结果写入 `Snapshot` 后立即清理临时文件。若未来需要长期展示社媒原图，必须新建独立表（如 `extracted_assets`）与显式字段投影接口，不得改动用户附件契约。
 4. **枚举演进先双端后服务端**：在服务端输出 `xiaohongshu`、`douyin`、`bilibili` 之前，必须先为 macOS（`macos/Sources/Shiye/Models.swift`）和 Android（`android/app/src/main/java/app/shiye/mobile/Models.kt`、`RecordRow.kt`）补齐新平台定义与未知枚举回退（回退 `.web` / 通用链接），避免旧客户端整条记录解码失败。
 5. **全链路 SSRF 防护与子进程隔离**：所有外发 HTTP 请求（短链重定向、第三方 API、媒体 CDN 下载、由 `yt-dlp` 解析出的媒体直链）都必须在 Python 侧通过公网 IP 固定校验、域名白名单、重定向次数上限与流式字节限额。`ffmpeg` 只能读取已落地在 `/tmp` 临时目录的本地文件（`-protocol_whitelist file,pipe`），严禁把任意远端 URL 直接传给 `ffmpeg` 下载。
-6. **原文可溯源与诚实范围**：图文 OCR、平台字幕、口播转写统一按结构化小标题写入 `Snapshot.paragraphs`，不改写作者原文，保证 `run_analyze` 的 `ground()` 逐字核对。**原文用后即弃**：`run_analyze` 写入提炼结果（或 analyze 彻底失败）后调用 `purge_original()` 清空 `Snapshot.paragraphs`，原文不进入检索，也不随提炼保存引文；重新提炼时 `reprocess` 自动改走 `extract` 重新获取（可命中 `social_fetch_cache` 短期缓存，默认 24 小时后由 worker 清理）。任一多模态环节未开启、超限或失败时，明确标为 `coverage="partial"` 并在 `extraction.message` 说明原因（唯一例外：识图未开启的视频，口播转写成功时仍为 `full`，但 `message` 说明未读取画面）。**识别结果加密暂存 24 小时**（`server/shiye/reccache.py`，表 `recognition_cache`）：成功的配图识别、画面识别和语音转写以 Fernet 密文保存，仅供重新提炼时免去重复调用。缓存键含媒体标识（URL 中不随签名变化的部分）、种类、图片序号、模型、提示词版本，转写还含语言；按 `item_id` 隔离，删除记录时立即清除，到期由 worker 清理且读取时也检查到期。密钥取 `SHIYE_CACHE_KEY`，未设置时在 `/data/cache.key` 生成（0600），不进数据库、日志、导出和备份脚本。密钥丢失或密文损坏按未命中处理并删除该行。命中时不调用模型、不计入调用上限；转写和画面都命中时不再下载视频。暂存不进检索、接口和导出，`purge_original()` 行为不变。
+6. **原文可溯源与诚实范围**：图文 OCR、平台字幕、口播转写统一按结构化小标题写入 `Snapshot.paragraphs`，不改写作者原文，保证 `run_analyze` 的 `ground()` 逐字核对。**原文用后即弃**：`run_analyze` 写入提炼结果（或 analyze 彻底失败）后调用 `purge_original()` 清空 `Snapshot.paragraphs`，原文不进入检索，也不随提炼保存引文；重新提炼时 `reprocess` 自动改走 `extract` 重新获取（可命中 `social_fetch_cache` 短期缓存，默认 24 小时后由 worker 清理）。任一多模态环节未开启、超限或失败时，明确标为 `coverage="partial"` 并在 `extraction.message` 说明原因（例外：识图未开启的视频，口播转写成功时仍为 `full`，但 `message` 说明未读取画面；`ffprobe` 确认无音轨的视频，画面识别成功且无其他缺失时按 `full` 处理，并在 `message` 说明依据画面提炼）。**识别结果加密暂存 24 小时**（`server/shiye/reccache.py`，表 `recognition_cache`）：成功的配图识别、画面识别和语音转写以 Fernet 密文保存，仅供重新提炼时免去重复调用。缓存键含媒体标识（URL 中不随签名变化的部分）、种类、图片序号、模型、提示词版本，转写还含语言；按 `item_id` 隔离，删除记录时立即清除，到期由 worker 清理且读取时也检查到期。密钥取 `SHIYE_CACHE_KEY`，未设置时在 `/data/cache.key` 生成（0600），不进数据库、日志、导出和备份脚本。密钥丢失或密文损坏按未命中处理并删除该行。命中时不调用模型、不计入调用上限；转写和画面都命中时不再下载视频。暂存不进检索、接口和导出，`purge_original()` 行为不变。
 
 ## 3. 单 `extract` Job 执行流水线
 
@@ -83,7 +83,7 @@ worker: run_extract(job, cancelled)
 
 - **音源与画面源分开传递**（`Fetched.media_audio` / `media_video`）。抖音的 `audio_url` 取自 `music.play_url`，是配乐而不是口播，有视频时转写一律用视频里的声音。B站转写用独立音频流，抽帧另选视频流（360p 以上中最小的 H.264）。
 - **抽帧**（`server/shiye/frames.py`）：在本地文件上均匀取最多 36 个候选帧，按时间分段优先取变化最大处，去掉几乎相同的帧，最多保留 6 帧。`ffmpeg` 只读本地文件（`-protocol_whitelist file,pipe`），支持取消与超时。
-- **覆盖规则**：口播与画面都成功为 `full`；只有画面为 `partial`（依据画面提炼）；只有口播而画面识别失败为 `partial`；识图未开启时只转写，仍按 `full` 并在 `message` 说明。纯音频没有画面可取，不算失败。超时长、超体积规则与原来一致。
+- **覆盖规则**：口播与画面都成功为 `full`；`ffprobe` 确认无音轨、画面识别成功且无其他缺失时按 `full` 处理，并在 `message` 说明「视频无音轨，以下依据画面提炼。」；有音轨（或无法确认无音轨）但识别结果为空时不得断言无音轨，标为 `partial` 并保守提示「未识别到有效人声，以下依据画面提炼。」；未开启语音转写或转写失败、仅取得画面时标为 `partial` 并写明具体原因；只有口播而画面识别失败为 `partial`；识图未开启时只转写，仍按 `full` 并在 `message` 说明。纯音频没有画面可取，不算失败。超时长、超体积规则与原来一致。
 
 ## 4. 五大平台分层路由规则
 

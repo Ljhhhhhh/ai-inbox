@@ -182,6 +182,11 @@ struct EntryRow: View {
                 Button("标为完成") { act { store.setReminder(entry, status: .completed) } }
             }
         }
+        if entry.isShareable {
+            Button("分享海报…") { SharePoster.preview(entry) }
+            ShareLink("分享文字…", item: entry.shareText())
+            Button("复制为 Markdown") { ShareOut.copy(entry.shareText(markdown: true)) }
+        }
         Button(entry.archived ? "移回收件箱" : "归档") { act { store.archive(entry) } }
         Button(entry.bookmarked == true ? "取消书签" : "添加书签") { act { store.toggleBookmark(entry) } }
         if entry.canToggleRead {

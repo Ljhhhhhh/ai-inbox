@@ -1,5 +1,7 @@
 package app.shiye.mobile
 
+import android.content.Intent
+import android.content.ComponentName
 import android.content.Context
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
@@ -12,6 +14,7 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.ui.platform.LocalView
 import android.view.HapticFeedbackConstants
@@ -81,6 +84,8 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
     var loadingAudio by remember(id) { mutableStateOf(false) }
     var edit by rememberSaveable(id) { mutableStateOf(false) }
     var menuOpen by remember(id) { mutableStateOf(false) }
+    var poster by rememberSaveable(id) { mutableStateOf(false) }
+    if (poster) PosterDialog(record, show) { poster = false }
     var draftTitle by rememberSaveable(id) { mutableStateOf(record.str("title")) }
     var draftType by rememberSaveable(id) { mutableStateOf(kind.name) }
     val transcript = record.str("transcript")
@@ -168,6 +173,14 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
                             )
                         item(if (edit) "取消编辑" else "编辑",
                             { Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp), tint = colors.ink) }) { toggleEdit() }
+                        if (record.shareable()) {
+                            item("分享海报",
+                                { Icon(Icons.Outlined.Share, null, Modifier.size(18.dp), tint = colors.ink) }) { poster = true }
+                            item("分享文字",
+                                { Icon(Icons.Outlined.Share, null, Modifier.size(18.dp), tint = colors.ink) }) {
+                                if (!shareOut(context, record)) show("无法打开分享面板。")
+                            }
+                        }
                         val bookmarked = record.optBoolean("bookmarked")
                         item(if (bookmarked) "取消书签" else "加书签",
                             { Icon(painterResource(if (bookmarked) R.drawable.shiye_bookmark_filled else R.drawable.shiye_bookmark),
@@ -397,8 +410,12 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         }
         val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
-            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync,
-                retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
+            Kind.article -> {
+                ReadingCard(record, marks, judgment, show, go, network, sync,
+                    retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
+                // 服务端在提炼成功后才写入思考；提炼期间的进度由上面的卡片说明。
+                if (latestAnalysis != null) ThoughtPanel(latestAnalysis, analyses.size, "提炼已完成，正在思考。")
+            }
             Kind.task -> {
                 val now = rememberNow()
                 val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
@@ -412,15 +429,10 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
             }
             Kind.idea, Kind.note -> {
                 val thinking = record.str("processing_mode") == "think" || record.str("capture_mode") == "think"
-                if (thinking || latestAnalysis != null) Panel(latestAnalysis?.str("status") == "failed") {
-                    Text(if (analyses.size > 1) "拾页的最新想法" else "拾页的第一轮想法",
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine)
-                    val answer = latestAnalysis?.str("text").orEmpty()
-                    if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
-                    else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
-                        .ifBlank { record.str("processing_error") }
-                        .ifBlank { if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。" })
-                }
+                if (thinking || latestAnalysis != null) ThoughtPanel(latestAnalysis, analyses.size,
+                    record.str("processing_error").ifBlank {
+                        if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。"
+                    })
             }
         }
         if (record.str("note").isNotBlank() && !edit) {
@@ -580,6 +592,19 @@ internal fun readingRetryStage(record: JSONObject, legacyAnalysis: Boolean = fal
     }
 }
 
+/** 主动思考或价值判断的最新一条；还没有结果时显示 [waiting]。 */
+@Composable
+private fun ThoughtPanel(latest: JSONObject?, count: Int, waiting: String) {
+    val colors = ShiyePalette
+    Panel(latest?.str("status") == "failed") {
+        Text(if (count > 1) "拾页的最新想法" else "拾页的第一轮想法",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine)
+        val answer = latest?.str("text").orEmpty()
+        if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
+        else Meta(latest?.optJSONObject("error")?.str("message").orEmpty().ifBlank { waiting })
+    }
+}
+
 @Composable
 private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: BringIntoViewRequester,
                         show: (String) -> Unit, go: (String) -> Unit, network: Network, sync: () -> Unit,
@@ -612,7 +637,13 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
             val hasSnapshot = record.str("snapshot_id").isNotBlank()
             WarningText(if (extractionFailed && !hasSnapshot) "正文提取失败" else "提炼失败",
                 style = MaterialTheme.typography.titleMedium)
-            val error = if (extractionFailed && !hasSnapshot) record.str("extraction_error") else record.str("processing_error")
+            val error = if (extractionFailed && !hasSnapshot) {
+                record.str("extraction_error")
+                    .ifBlank { record.str("extraction_message") }
+                    .ifBlank { record.optJSONObject("extraction")?.str("message").orEmpty() }
+            } else {
+                record.str("processing_error")
+            }
             Text(error.ifBlank { if (hasSnapshot) "暂时无法生成内容提炼。" else "暂时读不到正文。" })
         }
         cancelled -> Panel {
@@ -620,10 +651,17 @@ private fun ReadingCard(record: JSONObject, marks: List<JSONObject>, judgment: B
             Meta(record.str("processing_error").ifBlank { "可以重新提炼。" })
         }
         record.str("summary").isNotBlank() && coverage != "none" -> {
-            if (coverage == "partial") Meta("仅读到部分正文，以下基于已取得的片段。", true)
+            if (coverage == "partial") {
+                Meta(record.partialCoverageNotice(), true)
+            } else {
+                val note = record.extractionMessage()
+                if (note.isNotBlank()) Meta(note, false)
+            }
         }
         ready -> Panel {
-            Section(if (coverage == "partial") "仅读到部分正文" else "正文已取得")
+            Section(if (coverage == "partial") "部分内容已取得" else "正文已取得")
+            val note = if (coverage == "partial") record.partialCoverageNotice() else record.extractionMessage()
+            if (note.isNotBlank()) Meta(note, coverage == "partial")
             // 重试期间服务端仍带着上一次的错误，不能说成已经失败。
             val working = record.str("processing_state") in listOf("queued", "running", "retrying")
             Meta(record.str("processing_error").takeIf { it.isNotBlank() && !working } ?: "正在提炼要点与内容判断。")
@@ -889,6 +927,10 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val snapCoverage = cachedSnapshot.str("coverage").ifBlank { record.str("coverage") }
+                val snapNote = cachedSnapshot.str("coverage_note").trim()
+                    .ifEmpty { record.extractionMessage() }
+                    .ifEmpty { if (snapCoverage == "partial") record.str("reading_reason").trim() else "" }
                 if (titleDuplicatedInBody) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
@@ -908,11 +950,23 @@ fun SnapshotPage(store: Store, network: Network, record: JSONObject, location: S
                             Meta(sourceMeta)
                         }
                     }
+                    if (snapCoverage == "partial") {
+                        Meta(snapNote.ifBlank { "部分原文快照" }, true)
+                    } else if (snapNote.isNotBlank()) {
+                        Meta(snapNote, false)
+                    }
                     Line()
                 } else {
                     Meta(sourceMeta)
                     Title(displayTitle)
-                    Meta(if (cachedSnapshot.str("coverage").ifBlank { record.str("coverage") } == "partial") "部分原文快照" else "原文单独保存")
+                    Meta(
+                        when {
+                            snapCoverage == "partial" -> snapNote.ifBlank { "部分原文快照" }
+                            snapNote.isNotBlank() -> snapNote
+                            else -> "原文单独保存"
+                        },
+                        snapCoverage == "partial"
+                    )
                 }
                 Reveal(busy) { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 if (error.isNotBlank() && paragraphs.isEmpty()) {
@@ -1088,7 +1142,10 @@ fun ManualPage(store: Store, record: JSONObject, show: (String) -> Unit, saved: 
             val coverage = if (partial) "partial" else "full"
             val local = record.copy().put("paragraphs", paragraphs).put("snapshot_id", "")
                 .put("coverage", coverage).put("summary", "").put("verdict", "")
+                .put("extraction_message", if (partial) "由你补充的部分正文。" else "")
+                .put("extraction_error", "").put("reading_reason", "")
                 .put("recommended_sections", JSONArray()).put("extraction_state", "pending").put("processing_state", "queued")
+            local.remove("extraction")
             store.action("manual", record.str("id"), json("text" to text.trim(), "coverage" to coverage), local)
             show("原文已存本机。")
             saved()
@@ -1123,3 +1180,12 @@ private fun TaskMasthead(record: JSONObject, recordText: String, showBody: Boole
         }
     }
 }
+
+/** 系统分享面板里去掉拾页自己，免得同一条又收进来一次。 */
+private fun shareOut(context: Context, record: JSONObject): Boolean = runCatching {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, record.shareText())
+        .putExtra(Intent.EXTRA_SUBJECT, record.str("title"))
+    context.startActivity(Intent.createChooser(send, "分享").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS,
+        arrayOf(ComponentName(context, ShareActivity::class.java))))
+}.isSuccess

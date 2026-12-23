@@ -167,6 +167,43 @@ def test_ai_disabled(phone, capture, drain, web):
     assert len(ms) == 2 and ms[1]["status"] == "succeeded"  # 原文不保存，对话依据提炼结果，没有段落引文
 
 
+def _thoughts(phone, i):
+    return [m for m in phone("GET", f"/v1/items/{i}/messages")["messages"] if m["skill_id"] == "think"]
+
+
+def _think_prompts():
+    return [c["messages"][1]["content"] for c in stubs.Llm.calls
+            if "hypothesis" in c["response_format"]["json_schema"]["schema"]["properties"]]
+
+
+def test_article_thinks_once_after_analysis(phone, capture, drain, web):
+    plain = link(capture, web, "/article", allow_duplicate=True)
+    drain()
+    assert _thoughts(phone, plain) == [] and _think_prompts() == []
+    i = link(capture, web, "/article", capture_mode="think", type="article", allow_duplicate=True)
+    assert _thoughts(phone, i) == []  # 提炼完成前不排队
+    drain()
+    assert phone("GET", f"/v1/items/{i}")["analysis"]
+    ms = _thoughts(phone, i)
+    assert len(ms) == 1 and ms[0]["status"] == "succeeded" and ms[0]["structured"]["question"]
+    p = _think_prompts()
+    assert len(p) == 1 and "交接单只写未闭环事项。" in p[0] and "文章正文" not in p[0]
+    phone("POST", f"/v1/items/{i}/reprocess", {"stage": "analyze"}, expect=202)
+    drain()
+    assert len(_thoughts(phone, i)) == 1 and len(_think_prompts()) == 1
+
+
+def test_article_think_waits_for_successful_analysis(phone, capture, drain, web):
+    i = link(capture, web, "/login", capture_mode="think", type="article")
+    drain()
+    assert _thoughts(phone, i) == [] and stubs.Llm.calls == []
+    phone("PUT", f"/v1/items/{i}/manual-content", {"text": "交接单只写未闭环事项。\n\n每条写明负责人和复查点。", "coverage": "full"})
+    drain()
+    it = phone("GET", f"/v1/items/{i}")
+    assert len(_thoughts(phone, i)) == (1 if it["analysis"] else 0)
+    assert it["analysis"], it["processing"]
+
+
 # ---------- 想法与对话 ----------
 def test_save_only_idea_is_silent(phone, capture, drain):
     i = capture("能不能让班长说一段话")["id"]

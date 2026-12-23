@@ -334,9 +334,10 @@
               "applies_to": [
                 "idea",
                 "task",
-                "note"
+                "note",
+                "article"
               ],
-              "version": 1
+              "version": 2
             },
             {
               "id": "value_feasibility",

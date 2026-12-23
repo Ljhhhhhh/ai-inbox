@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        quickCapture.reload()
         Reminders.refresh(this)
         SyncWorker.enqueue(this)
     }
