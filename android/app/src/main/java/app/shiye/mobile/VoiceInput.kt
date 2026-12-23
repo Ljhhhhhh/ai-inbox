@@ -77,6 +77,10 @@ internal fun canHoldToRecord(
 internal fun shouldShowHomeSendButton(canSubmit: Boolean, busy: Boolean): Boolean =
     canSubmit || busy
 
+/** 首页输入框的类型行何时展开；都不满足时是收起态，只留「当前类型」按钮。 */
+internal fun showKindRow(focused: Boolean, imeVisible: Boolean, hasContent: Boolean, drawerOpen: Boolean,
+                         picking: Boolean): Boolean = focused || imeVisible || hasContent || drawerOpen || picking
+
 internal fun homeComposerHint(
     voiceAvailable: Boolean,
     imeVisible: Boolean,
@@ -84,7 +88,7 @@ internal fun homeComposerHint(
     chosen: Kind?
 ): String = when {
     voiceAvailable && !imeVisible ->
-        if (thinkActive) "按住说话，保存后思考" else "点一下打字，按住说话"
+        if (thinkActive) "按住说话，并思考" else "打字，或按住说话"
     thinkActive -> "写下来，保存后自动思考…"
     chosen == Kind.article -> "粘贴一个链接…"
     chosen == Kind.idea -> "写下想法，一句话就够…"

@@ -1,8 +1,10 @@
 package app.shiye.mobile
 
 import android.Manifest
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +48,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -72,14 +75,74 @@ private val sections = listOf(
 private val orderedKinds = listOf(Kind.idea, Kind.article, Kind.task, Kind.note)
 
 @Composable
-internal fun SectionMenu(route: String, go: (String) -> Unit, fold: () -> Float) {
-    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, fold = fold, select = go) }
+internal fun SectionMenu(route: String, go: (String) -> Unit, fold: () -> Float, count: Int? = null) {
+    key(route) { ChoiceMenu(sections, route, "切换页面", header = true, fold = fold, count = count, select = go) }
+}
+
+private val filters = listOf(Choice("", "全部", R.drawable.shiye_inbox)) +
+    listOf(Kind.article, Kind.idea, Kind.task, Kind.note).map { kind ->
+        Choice(kind.name, kind.label, kind.icon) { kind.tint(it) }
+    }
+
+/** 顶栏的筛选按钮和下拉菜单。[selected] 为空表示全部。 */
+@Composable
+internal fun FilterMenu(selected: String, counts: Map<String, Int>, select: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val colors = ShiyePalette
+    Box {
+        HeaderButton(R.drawable.shiye_filter, "筛选", active = selected.isNotBlank(),
+            state = selected.takeIf { it.isNotBlank() }?.let { "只看${Kind.from(it).label}" }) { open = true }
+        DropdownMenu(
+            open, { open = false }, containerColor = colors.elevated,
+            shape = RoundedCornerShape(14.dp), properties = PopupProperties(focusable = true)
+        ) {
+            filters.forEach { option ->
+                val chosen = option.value == selected
+                DropdownMenuItem(
+                    leadingIcon = { Icon(painterResource(option.icon), null, Modifier.size(18.dp), tint = option.tint(colors)) },
+                    text = { Text(option.label, color = if (chosen) colors.pine else colors.ink) },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(countLabel(counts[option.value] ?: 0), fontSize = 13.sp, color = colors.quiet)
+                            Box(Modifier.size(18.dp)) {
+                                if (chosen) Icon(Icons.Outlined.Check, null, Modifier.size(18.dp), tint = colors.pine)
+                            }
+                        }
+                    },
+                    onClick = { open = false; select(option.value) },
+                    modifier = Modifier.semantics { this.selected = chosen }
+                )
+            }
+        }
+    }
+}
+
+/** 列表顶部的当前筛选标签，点掉回到全部。 */
+@Composable
+internal fun ActiveFilterChip(kind: Kind, clear: () -> Unit) {
+    val colors = ShiyePalette
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+            .clickable(role = Role.Button, onClickLabel = "取消筛选，查看全部", onClick = clear),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier.heightIn(min = 32.dp).background(colors.moss, CircleShape).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(painterResource(kind.icon), null, Modifier.size(14.dp), tint = kind.tint(colors))
+            Text(kind.label, style = MaterialTheme.typography.labelLarge, color = colors.pine)
+            Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = colors.pine)
+        }
+    }
 }
 
 @Composable
 private fun <T> ChoiceMenu(
     options: List<Choice<T>>, current: T, label: String, header: Boolean,
-    enabled: Boolean = true, fold: () -> Float = { 0f }, select: (T) -> Unit
+    enabled: Boolean = true, fold: () -> Float = { 0f }, count: Int? = null, select: (T) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
     val active = options.firstOrNull { it.value == current } ?: options.first()
@@ -91,10 +154,14 @@ private fun <T> ChoiceMenu(
                 Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
                     .clickable(enabled, onClickLabel = label, role = Role.DropdownList) { open = true }
                     .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (cramped()) 6.dp else 8.dp)
             ) {
                 ShiyeMark(Modifier.size(28.dp), fold)
-                Title(active.label, big = false)
+                Title(active.label, Modifier.weight(1f, fill = false), big = false, oneLine = true)
+                if (count != null) Text(countLabel(count), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.quiet,
+                    maxLines = 1, softWrap = false,
+                    modifier = Modifier.clearAndSetSemantics { text = AnnotatedString("${countLabel(count)} 条") })
                 Icon(painterResource(R.drawable.shiye_down), null, Modifier.size(16.dp), tint = colors.quiet)
             }
         } else {
@@ -221,7 +288,9 @@ internal fun HomeComposer(
     modifier: Modifier = Modifier,
     voiceAvailable: Boolean = false,
     voiceCapture: VoiceCaptureController? = null,
-    onAskLibrary: (String) -> Unit = {}
+    /** 用户点了收起态的类型按钮。提到外层，点输入卡片以外的地方才能收起。 */
+    picking: Boolean = false,
+    setPicking: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -283,6 +352,14 @@ internal fun HomeComposer(
 
     BackHandler(drawerOpen) { drawerOpen = false }
 
+    val hasContent = draft.text.isNotEmpty() || draft.attachments.isNotEmpty()
+    val kindRow = showKindRow(focused, imeVisible, hasContent, drawerOpen, picking)
+    BackHandler(picking) { setPicking(false) }
+    // 输入框用起来之后类型行自然展开，之前按钮点出的状态不必留着。
+    LaunchedEffect(focused, imeVisible, hasContent, drawerOpen) {
+        if (showKindRow(focused, imeVisible, hasContent, drawerOpen, picking = false)) setPicking(false)
+    }
+
     LaunchedEffect(model.focusRequested) {
         if (model.focusRequested) {
             focusRequester.requestFocus()
@@ -294,7 +371,7 @@ internal fun HomeComposer(
     val cardBorder by animateColorAsState(
         when {
             model.error.isNotEmpty() -> palette.rust
-            focused || drawerOpen -> palette.pine.copy(alpha = 0.72f)
+            focused || drawerOpen || picking -> palette.pine.copy(alpha = 0.72f)
             else -> palette.composerBorder
         },
         tween(FeedbackMillis), label = "composer-border"
@@ -328,7 +405,7 @@ internal fun HomeComposer(
             }
         )
 
-        // Single unified 24dp floating surface (also houses tag row and expanded '+' drawer)
+        // Single unified 24dp floating surface (also houses kind row and expanded '+' drawer)
         val canHoldVoice = voiceCapture != null && canHoldToRecord(
             voiceAvailable = voiceAvailable,
             busy = busy,
@@ -337,17 +414,14 @@ internal fun HomeComposer(
         )
         val recordingVoice = voiceCapture?.recording == true
         val showSend = shouldShowHomeSendButton(canSubmit = draft.canSubmit, busy = busy)
-        val showKindTag = !drawerOpen && (draft.kind != Kind.idea || draft.chosen != null)
-        val showAskLibrary = draft.text.isNotBlank() && Capture.link(draft.text).isBlank() && draft.attachments.isEmpty() && !busy
-        val hasTagRow = showKindTag || showAskLibrary
         val hint = homeComposerHint(
             voiceAvailable = voiceAvailable,
             imeVisible = imeVisible,
             thinkActive = draft.think && offerThink,
             chosen = draft.chosen
         )
-        val buttonTopPad = if (hasTagRow) 2.dp else 6.dp
-        val rowMinHeight = if (hasTagRow) 56.dp else 60.dp
+        val buttonTopPad = if (kindRow) 2.dp else 6.dp
+        val rowMinHeight = if (kindRow) 56.dp else 60.dp
 
         Surface(
             color = palette.composerSurface,
@@ -357,68 +431,20 @@ internal fun HomeComposer(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.fillMaxWidth()) {
-                // 标签行：仅在有内容时出现在输入区上方，不属录音热区。
-                if (hasTagRow) {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 0.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (showKindTag) {
-                            Surface(
-                                color = palette.moss,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(enabled = !busy, role = Role.Button,
-                                        onClickLabel = model.draft.clearKind().let { next ->
-                                            if (next.kind == draft.kind) "取消选定的类型" else "改为${next.kind.label}"
-                                        }) { model.edit(model.draft.clearKind()) }
-                            ) {
-                                Row(
-                                    Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(painterResource(draft.kind.icon), null, Modifier.size(14.dp), tint = draft.kind.tint(palette))
-                                    Text(draft.kind.label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = palette.pine)
-                                    Icon(Icons.Outlined.Close, null, Modifier.size(12.dp), tint = palette.quiet)
-                                }
-                            }
-                        }
-
-                        if (showAskLibrary) {
-                            Surface(
-                                color = palette.composerChip,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable(role = Role.Button) {
-                                        val q = draft.text.trim()
-                                        focusManager.clearFocus()
-                                        keyboard?.hide()
-                                        onAskLibrary(q)
-                                    }
-                            ) {
-                                Box(Modifier.padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        "问资料库",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.pine
-                                    )
-                                }
-                            }
-                        }
+                // 类型行：在输入行上方，不属录音热区。
+                AnimatedVisibility(
+                    visible = kindRow,
+                    enter = expandVertically(tween(ExpandMillis)) + fadeIn(tween(FeedbackMillis)),
+                    exit = shrinkVertically(tween(FeedbackMillis)) + fadeOut(tween(100))
+                ) {
+                    KindRow(draft.kind, enabled = !busy && !recordingVoice) {
+                        // 点已选中的只收起，不改草稿。
+                        if (it != draft.kind) model.edit(model.draft.copy(chosen = it))
+                        setPicking(false)
                     }
                 }
 
-                // 主输入行：[+] [输入区 + 声波提示 / 清空×] [思考图标] [发送]
+                // 主输入行：[+] [输入区] [类型按钮] [思考图标] [发送]
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -466,7 +492,7 @@ internal fun HomeComposer(
                         }
                     }
 
-                    // 整块输入区（含装饰声波提示）均为按住说话热区；键盘弹出或有文字时不接管触摸。
+                    // 整块输入区均为按住说话热区；键盘弹出或有文字时不接管触摸。
                     Row(
                         Modifier
                             .weight(1f)
@@ -482,6 +508,7 @@ internal fun HomeComposer(
                                         keyboard?.show()
                                     },
                                     onBeforeStart = {
+                                        setPicking(false)
                                         drawerOpen = false
                                         focusManager.clearFocus()
                                         keyboard?.hide()
@@ -517,6 +544,7 @@ internal fun HomeComposer(
                                                 if (!vc.hasPermission()) {
                                                     voicePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                                 } else {
+                                                    setPicking(false)
                                                     drawerOpen = false
                                                     focusManager.clearFocus()
                                                     keyboard?.hide()
@@ -549,7 +577,7 @@ internal fun HomeComposer(
                                         .padding(
                                             start = 6.dp,
                                             end = if (draft.text.isNotEmpty() || canHoldVoice) 4.dp else 10.dp,
-                                            top = if (hasTagRow) 10.dp else 14.dp,
+                                            top = if (kindRow) 10.dp else 14.dp,
                                             bottom = 14.dp
                                         ),
                                     contentAlignment = Alignment.CenterStart
@@ -558,7 +586,9 @@ internal fun HomeComposer(
                                         Text(
                                             hint,
                                             color = palette.quiet.copy(alpha = 0.72f),
-                                            style = MaterialTheme.typography.bodyMedium
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                     inner()
@@ -566,46 +596,14 @@ internal fun HomeComposer(
                             }
                         )
 
-                        if (draft.text.isNotEmpty() && !busy) {
-                            Box(
-                                Modifier
-                                    .padding(bottom = 14.dp, end = 2.dp)
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button, onClickLabel = "清空文字") {
-                                        model.edit(model.draft.copy(text = ""))
-                                    }
-                                    .semantics { contentDescription = "清空文字" },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(22.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.composerChip),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Outlined.Close, null, Modifier.size(13.dp), tint = palette.quiet)
-                                }
-                            }
-                        } else if (canHoldVoice) {
-                            Box(
-                                Modifier
-                                    .height(rowMinHeight)
-                                    .padding(
-                                        start = 2.dp,
-                                        end = if (offerThink || showSend) 6.dp else 14.dp
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.shiye_voice),
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = palette.quiet.copy(alpha = 0.72f)
-                                )
-                            }
-                        }
+                    }
+
+                    if (!kindRow) {
+                        KindButton(
+                            draft.kind,
+                            enabled = !busy && !recordingVoice,
+                            modifier = Modifier.padding(top = buttonTopPad, bottom = 6.dp, end = 2.dp)
+                        ) { setPicking(true) }
                     }
 
                     if (offerThink) {
@@ -640,7 +638,7 @@ internal fun HomeComposer(
                     ) {
                         HorizontalDivider(thickness = 0.5.dp, color = palette.composerBorder.copy(alpha = 0.75f))
 
-                        // Row 1: Two equal-width borderless tonal attachment tiles
+                        // Two equal-width borderless tonal attachment tiles
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -662,44 +660,6 @@ internal fun HomeComposer(
                                 onClick = { filePicker.launch(arrayOf("*/*")) }
                             )
                         }
-
-                        // Row 2: Single-row 4-chip borderless tonal type selector
-                        Row(
-                            Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text("类型", fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = palette.quiet)
-                            Row(
-                                Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                orderedKinds.forEach { option ->
-                                    val selected = draft.kind == option
-                                    Surface(
-                                        color = if (selected) palette.pine else palette.composerChip,
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(32.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .clickable(enabled = !busy, role = Role.RadioButton) {
-                                                model.edit(model.draft.copy(chosen = option))
-                                            }
-                                            .semantics { this.selected = selected }
-                                    ) {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            Text(
-                                                option.label,
-                                                fontSize = 12.5.sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (selected) palette.onPine else palette.ink.copy(alpha = 0.88f)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -714,6 +674,61 @@ internal fun HomeComposer(
                 Box(Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }) { WarningText(model.error) }
                 if (draft.canSubmit) TextButton(onClick = model::submit) { Text("重试") }
             }
+        }
+    }
+}
+
+/** 四个等宽的类型胶囊；放不下图标时只留文字，不换行、不截字。 */
+@Composable
+private fun KindRow(selected: Kind, enabled: Boolean, choose: (Kind) -> Unit) {
+    val palette = ShiyePalette
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp)) {
+        // 图标 15 + 间距 4 + 两个 13sp 汉字，两侧各留 4。
+        val icons = (maxWidth - 18.dp) / 4 >= with(LocalDensity.current) { 26.sp.toDp() } + 27.dp
+        Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            orderedKinds.forEach { option ->
+                val chosen = option == selected
+                val tint = if (chosen) palette.onPine else palette.ink
+                Box(
+                    Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                        .selectable(chosen, enabled = enabled, role = Role.RadioButton) { choose(option) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                            .background(if (chosen) palette.pine else palette.composerChip, CircleShape),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
+                    ) {
+                        if (icons) Icon(painterResource(option.icon), null, Modifier.size(15.dp),
+                            tint = if (chosen) palette.onPine else option.tint(palette))
+                        Text(option.label, fontSize = 13.sp, fontWeight = if (chosen) FontWeight.SemiBold else FontWeight.Normal,
+                            color = tint, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 收起态的「当前类型」按钮。 */
+@Composable
+private fun KindButton(kind: Kind, enabled: Boolean, modifier: Modifier = Modifier, open: () -> Unit) {
+    val palette = ShiyePalette
+    Box(
+        modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = open)
+            .semantics { contentDescription = "当前类型：${kind.label}，点按更换" },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            Modifier.heightIn(min = 40.dp).background(palette.composerChip, CircleShape)
+                .padding(horizontal = 12.dp).clearAndSetSemantics {},
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(painterResource(kind.icon), null, Modifier.size(16.dp), tint = kind.tint(palette))
+            Text(kind.label, fontSize = 13.sp, color = palette.ink, maxLines = 1, softWrap = false)
         }
     }
 }

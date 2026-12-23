@@ -397,8 +397,12 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
         }
         val latestAnalysis = analyses.maxByOrNull { it.optLong("seq") }
         when (kind) {
-            Kind.article -> ReadingCard(record, marks, judgment, show, go, network, sync,
-                retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
+            Kind.article -> {
+                ReadingCard(record, marks, judgment, show, go, network, sync,
+                    retryQueued = pending.any { it.kind == "processing" && it.error.isBlank() }) { summaryVisible = it }
+                // 服务端在提炼成功后才写入思考；提炼期间的进度由上面的卡片说明。
+                if (latestAnalysis != null) ThoughtPanel(latestAnalysis, analyses.size, "提炼已完成，正在思考。")
+            }
             Kind.task -> {
                 val now = rememberNow()
                 val planPending = pending.any { it.kind in listOf("reminder", "task") && store.get("pending_error:${it.id}").isBlank() }
@@ -412,15 +416,10 @@ internal fun DetailPage(store: Store, network: Network, voice: Voice, record: JS
             }
             Kind.idea, Kind.note -> {
                 val thinking = record.str("processing_mode") == "think" || record.str("capture_mode") == "think"
-                if (thinking || latestAnalysis != null) Panel(latestAnalysis?.str("status") == "failed") {
-                    Text(if (analyses.size > 1) "拾页的最新想法" else "拾页的第一轮想法",
-                        fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine)
-                    val answer = latestAnalysis?.str("text").orEmpty()
-                    if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
-                    else Meta(latestAnalysis?.optJSONObject("error")?.str("message").orEmpty()
-                        .ifBlank { record.str("processing_error") }
-                        .ifBlank { if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。" })
-                }
+                if (thinking || latestAnalysis != null) ThoughtPanel(latestAnalysis, analyses.size,
+                    record.str("processing_error").ifBlank {
+                        if (network.paired) "已保留原始想法，等待分析结果。" else "已存本机，连接后可思考。"
+                    })
             }
         }
         if (record.str("note").isNotBlank() && !edit) {
@@ -577,6 +576,19 @@ internal fun readingRetryStage(record: JSONObject, legacyAnalysis: Boolean = fal
         record.str("source_url").isNotBlank() &&
             (stopped || (!hasSnapshot && record.objects("paragraphs").isEmpty())) -> "extract"
         else -> null
+    }
+}
+
+/** 主动思考或价值判断的最新一条；还没有结果时显示 [waiting]。 */
+@Composable
+private fun ThoughtPanel(latest: JSONObject?, count: Int, waiting: String) {
+    val colors = ShiyePalette
+    Panel(latest?.str("status") == "failed") {
+        Text(if (count > 1) "拾页的最新想法" else "拾页的第一轮想法",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine)
+        val answer = latest?.str("text").orEmpty()
+        if (answer.isNotBlank()) Text(answer, fontSize = 14.sp, lineHeight = 23.sp, color = colors.ink)
+        else Meta(latest?.optJSONObject("error")?.str("message").orEmpty().ifBlank { waiting })
     }
 }
 

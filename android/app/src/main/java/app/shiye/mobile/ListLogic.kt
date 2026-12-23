@@ -29,6 +29,15 @@ internal fun groupByDay(records: List<JSONObject>, now: Instant, zone: ZoneId): 
     return groups.map { it.key to it.value }
 }
 
+/** 收件箱（未归档、未删除）的条数：键 "" 是全部，其余是类型名。口径与收件箱列表一致。 */
+internal fun inboxCounts(records: List<JSONObject>): Map<String, Int> {
+    val inbox = records.filter { it.str("deleted_at").isBlank() && !it.optBoolean("archived") }
+    val byType = inbox.groupingBy { it.str("type") }.eachCount()
+    return mapOf("" to inbox.size) + Kind.entries.associate { it.name to (byType[it.name] ?: 0) }
+}
+
+internal fun countLabel(count: Int): String = if (count > 999) "999+" else count.toString()
+
 internal data class InboxAttention(val rows: List<JSONObject>, val overflow: Int, val dated: List<JSONObject>)
 
 internal fun inboxAttention(records: List<JSONObject>, now: Instant, completing: String = ""): InboxAttention {

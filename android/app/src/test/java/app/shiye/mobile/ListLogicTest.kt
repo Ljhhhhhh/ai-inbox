@@ -23,6 +23,22 @@ class ListLogicTest {
     }
 
     @Test
+    fun inboxCountsFollowTheInboxList() {
+        val records = listOf("article", "article", "idea", "task", "note", "future").map { json("type" to it) } +
+            json("type" to "idea", "archived" to true) +
+            json("type" to "task", "deleted_at" to now.toString())
+        assertEquals(mapOf("" to 6, "article" to 2, "idea" to 1, "task" to 1, "note" to 1), inboxCounts(records))
+        assertEquals(0, inboxCounts(emptyList())[""])
+    }
+
+    @Test
+    fun countsAboveThreeDigitsAreCapped() {
+        assertEquals("0", countLabel(0))
+        assertEquals("999", countLabel(999))
+        assertEquals("999+", countLabel(1000))
+    }
+
+    @Test
     fun dueTextFollowsReminderState() {
         fun task(state: String, remind: String = "", proposed: String = "") = json(
             "type" to "task", "reminder_state" to state, "timezone" to zone.id, "remind_at" to remind, "proposed_at" to proposed)

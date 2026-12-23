@@ -37,6 +37,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 
 /** 类型图标的淡彩底块。待办未完成是空心圆，完成后才是带勾的实心圆。 */
 @Composable
@@ -162,7 +165,7 @@ internal fun cramped(): Boolean = LocalConfiguration.current.let { it.screenWidt
 
 /** 标题旁的同步小状态；正常已同步时什么都不显示。 */
 @Composable
-internal fun SyncChip(badge: SyncBadge, open: () -> Unit) {
+internal fun SyncChip(badge: SyncBadge, short: Boolean = cramped(), open: () -> Unit) {
     if (badge == SyncBadge.None) return
     val colors = ShiyePalette
     val failed = badge.warning
@@ -175,7 +178,9 @@ internal fun SyncChip(badge: SyncBadge, open: () -> Unit) {
     ) {
         if (badge != SyncBadge.Local) Icon(painterResource(if (failed) R.drawable.shiye_cloud_alert else R.drawable.shiye_cloud_upload), null,
             Modifier.size(12.dp), tint = if (failed) colors.rust else colors.quiet)
-        Text(if (cramped()) badge.short else badge.label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1)
+        // 短文案只给眼睛看，读屏仍读完整说法。
+        Text(if (short) badge.short else badge.label, fontSize = 11.sp, color = if (failed) colors.rust else colors.quiet, maxLines = 1,
+            modifier = if (short) Modifier.clearAndSetSemantics { text = AnnotatedString(badge.label) } else Modifier)
     }
 }
 

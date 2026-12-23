@@ -65,13 +65,6 @@ class QuickDraftTest {
         assertTrue(old("task", "取快递").think)
     }
 
-    @Test fun oneTapOnTheTypeLabelGoesBackToIdea() {
-        val link = QuickDraft("https://example.org")
-        assertEquals(Kind.idea, link.clearKind().kind)
-        assertEquals(Kind.article, link.clearKind().clearKind().kind)
-        assertNull(QuickDraft("交清单", chosen = Kind.task).clearKind().chosen)
-    }
-
     @Test fun hiddenThinkingIsNeverSubmitted() {
         val draft = QuickDraft("一个想法", think = true)
         assertEquals("think", draft.record(canThink = true).str("processing_mode"))

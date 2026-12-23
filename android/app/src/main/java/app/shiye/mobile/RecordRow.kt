@@ -231,8 +231,8 @@ fun recordState(item: JSONObject, paired: Boolean = true): String = when {
     item.str("audio_id").isNotBlank() && item.str("transcript").isBlank() &&
         item.str("transcript_state") in listOf("", "queued", "running", "pending") -> "转写中…"
     !paired && item.str("type") == "article" && item.str("snapshot_id").isBlank() -> "连接后可提炼"
-    !paired && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "连接后可思考"
-    item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "思考中…"
+    !paired && item.str("type") != "article" && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "连接后可思考"
+    item.str("type") != "article" && item.str("processing_mode") == "think" && item.str("processing_state") in listOf("queued", "running", "retrying") -> "思考中…"
     item.str("processing_state") == "failed" -> "处理失败"
     item.str("type") == "article" && item.str("processing_state") == "queued" -> "待提炼"
     item.str("type") == "article" && item.str("processing_state") in listOf("running", "retrying") -> "提炼中…"

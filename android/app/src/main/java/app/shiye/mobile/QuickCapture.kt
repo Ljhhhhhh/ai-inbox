@@ -25,12 +25,10 @@ internal data class QuickDraft(
     /** 现在发送会存成的类型。 */
     val kind: Kind get() = chosen ?: Capture.defaultKind(text)
 
-    /** 点掉类型标识：自动归为阅读的改回想法，其余恢复默认。 */
-    fun clearKind(): QuickDraft = copy(chosen = if (chosen != Kind.idea && Capture.defaultKind(text) != Kind.idea) Kind.idea else null)
-
     fun record(canThink: Boolean = true): JSONObject {
         require(canSubmit)
-        return Capture.record(text, "", "", think && canThink, kind, attachments)
+        // 首页对阅读不提供思考开关，看不到的选项不提交。
+        return Capture.record(text, "", "", think && canThink && kind != Kind.article, kind, attachments)
     }
 
     fun encode() = json(
@@ -81,6 +79,15 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         private set
 
     fun focusHandled() { focusRequested = false }
+
+    /** 回到应用时重读草稿：桌面小组件可能改过或发出去了。 */
+    fun reload() {
+        if (busy) return
+        viewModelScope.launch {
+            val saved = withContext(writes) { store.quickDraft() }
+            if (!busy) draft = saved
+        }
+    }
 
     /** 选好类型并打开输入。已有草稿时只换类型，不改内容。 */
     fun begin(kind: Kind, link: String = "") {
@@ -134,9 +141,9 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         error = ""
         viewModelScope.launch {
             try {
-                val record = Capture.record("", "", audioId, input.think && network.everPaired, input.chosen ?: Kind.idea)
-                    .put("voice_duration", duration)
-                val (id, duplicate) = withContext(writes) { store.capture(record) }
+                val (id, duplicate) = withContext(writes) {
+                    store.captureVoice(audioId, duration, input.chosen ?: Kind.idea, input.think && network.everPaired)
+                }
                 val nextDraft = input.copy(chosen = null, think = false)
                 draft = nextDraft
                 withContext(writes) { store.saveQuickDraft(nextDraft) }

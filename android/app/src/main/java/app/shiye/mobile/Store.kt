@@ -645,6 +645,10 @@ class Store private constructor(private val context: Context) :
         return result
     }
 
+    /** 存一条只有录音的记录，首页和桌面小组件共用。 */
+    internal fun captureVoice(audioId: String, duration: Long, kind: Kind, think: Boolean): Pair<String, Boolean> =
+        capture(Capture.record("", "", audioId, think, kind).put("voice_duration", duration))
+
     @Synchronized
     fun delivered(id: String, revision: String): Boolean = readableDatabase.rawQuery(
         "SELECT 1 FROM delivered WHERE id=? AND revision=?", arrayOf(id, revision)

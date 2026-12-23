@@ -135,8 +135,6 @@ object Capture {
             task.containsMatchIn(text) -> Kind.task
             else -> Kind.idea
         }
-        // 阅读保存后会自动提炼，不再单独思考。
-        val thinks = think && kind != Kind.article
         val zone = ZoneId.systemDefault()
         val stamp = now()
         val candidate = if (kind == Kind.task) suggested(text, ZonedDateTime.now(zone)) else null
@@ -170,8 +168,8 @@ object Capture {
             "timezone" to zone.id, "type_source" to if (chosen != null) "user" else "auto",
             "title_source" to if (suppliedTitle.isNotBlank()) "user" else "auto",
             "captured_at" to stamp, "created_at" to stamp, "updated_at" to stamp,
-            "processing_mode" to if (thinks) "think" else "save",
-            "processing_state" to if (kind == Kind.article || thinks) "queued" else "idle",
+            "processing_mode" to if (think) "think" else "save",
+            "processing_state" to if (kind == Kind.article || think) "queued" else "idle",
             "reminder_state" to if (candidate != null) "proposed" else "unscheduled",
             "proposed_at" to candidate?.toInstant()?.truncatedTo(java.time.temporal.ChronoUnit.SECONDS)?.toString(), "version" to 0
         )

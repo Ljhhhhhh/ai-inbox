@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_surface">#FCFBF6</color>
+    <color name="widget_chip">#EFF3EE</color>
+    <color name="widget_pine">#143E35</color>
+    <color name="widget_on_pine">#FCFBF6</color>
+    <color name="widget_ink">#1C302A</color>
+    <color name="widget_quiet">#52665E</color>
+    <color name="widget_orange">#DA532B</color>
+</resources>

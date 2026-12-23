@@ -91,21 +91,21 @@ class VoiceInputTest {
     @Test fun homeComposerHintFollowsVoiceKeyboardThinkAndKind() {
         // 语音可用且键盘未弹出：统一展示按住说话提示，选了类型也由标签表达
         assertEquals(
-            "点一下打字，按住说话",
+            "打字，或按住说话",
             homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = false, chosen = null)
         )
         Kind.entries.forEach { kind ->
             assertEquals(
-                "点一下打字，按住说话",
+                "打字，或按住说话",
                 homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = false, chosen = kind)
             )
         }
         assertEquals(
-            "按住说话，保存后思考",
+            "按住说话，并思考",
             homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = true, chosen = null)
         )
         assertEquals(
-            "按住说话，保存后思考",
+            "按住说话，并思考",
             homeComposerHint(voiceAvailable = true, imeVisible = false, thinkActive = true, chosen = Kind.idea)
         )
 
@@ -136,6 +136,15 @@ class VoiceInputTest {
                 homeComposerHint(voiceAvailable = voice, imeVisible = ime, thinkActive = false, chosen = null)
             )
         }
+    }
+
+    @Test fun kindRowShowsOnlyWhenTheComposerIsInUse() {
+        assertFalse(showKindRow(focused = false, imeVisible = false, hasContent = false, drawerOpen = false, picking = false))
+        assertTrue(showKindRow(focused = true, imeVisible = false, hasContent = false, drawerOpen = false, picking = false))
+        assertTrue(showKindRow(focused = false, imeVisible = true, hasContent = false, drawerOpen = false, picking = false))
+        assertTrue(showKindRow(focused = false, imeVisible = false, hasContent = true, drawerOpen = false, picking = false))
+        assertTrue(showKindRow(focused = false, imeVisible = false, hasContent = false, drawerOpen = true, picking = false))
+        assertTrue(showKindRow(focused = false, imeVisible = false, hasContent = false, drawerOpen = false, picking = true))
     }
 
     @Test fun conversationComposerHintSwitchesBetweenHoldAndKeyboard() {

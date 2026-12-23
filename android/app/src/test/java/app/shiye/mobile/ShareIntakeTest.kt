@@ -57,7 +57,9 @@ class ShareIntakeTest {
         assertEquals("https://x.com/ML_Philosophy/status/2132107354107707436", record.str("source_url"))
         assertEquals("Sun Tzu Notes", record.str("title"))
         assertEquals("周末精读这 10 页图", record.str("note"))
-        assertEquals("save", record.str("processing_mode"))
+        assertEquals("think", record.str("processing_mode"))
+        assertEquals("think", Protocol.create(record, null).str("capture_mode"))
+        assertEquals("待提炼", recordState(record))
         assertTrue(record.str("original_text").contains("周末精读这 10 页图"))
     }
 }
