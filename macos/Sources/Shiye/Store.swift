@@ -612,6 +612,8 @@ final class Store: ObservableObject {
         guard !edited.paragraphs.isEmpty else { return false }
         edited.reading = nil
         edited.processingError = nil
+        edited.extractionState = "pending"
+        edited.extractionMessage = partial ? "由你补充的部分正文。" : nil
         edited.processingPending = true
         edited.supplementalText = text
         edited.coverage = partial ? "partial" : "full"

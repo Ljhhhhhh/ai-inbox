@@ -410,7 +410,7 @@ class Store private constructor(private val context: Context) :
                 }
             }
             if (dirty.any { it.kind == "manual" }) {
-                for (field in listOf("paragraphs", "snapshot", "extraction_state", "coverage", "processing_state")) {
+                for (field in listOf("paragraphs", "snapshot", "extraction_state", "extraction_message", "extraction_error", "coverage", "processing_state")) {
                     if (local.has(field)) merged.put(field, local.opt(field))
                 }
             }

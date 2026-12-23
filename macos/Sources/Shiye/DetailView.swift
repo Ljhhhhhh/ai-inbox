@@ -188,6 +188,20 @@ private struct RecordActionsPopover: View {
         .help("记录操作")
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
+                if entry.isShareable {
+                    DetailPopoverRow(icon: "photo", title: "分享海报…") {
+                        open = false
+                        SharePoster.preview(entry)
+                    }
+                    DetailPopoverRow(icon: "square.and.arrow.up", title: "分享文字…") {
+                        open = false
+                        ShareOut.present(entry.shareText())
+                    }
+                    DetailPopoverRow(icon: "doc.on.doc", title: "复制为 Markdown") {
+                        open = false
+                        ShareOut.copy(entry.shareText(markdown: true))
+                    }
+                }
                 DetailPopoverRow(
                     icon: entry.archived ? "tray.and.arrow.up" : "archivebox",
                     title: entry.archived ? "移回收件箱" : "归档"
@@ -858,7 +872,9 @@ struct DetailView: View {
     @ViewBuilder private var reading: some View {
         if let reading = entry.reading {
             if entry.coverage == "partial" {
-                Text("仅读到部分正文。以下内容基于已取得的片段。").foregroundStyle(Palette.badgeOrange)
+                Text(entry.partialCoverageNotice).foregroundStyle(Palette.badgeOrange)
+            } else if let note = entry.extractionNote {
+                Text(note).font(Palette.sans(13)).foregroundStyle(Palette.muted)
             }
             readingTags(reading)
             VStack(alignment: .leading, spacing: 10) {
@@ -898,9 +914,14 @@ struct DetailView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                if let error = entry.processingError {
+                if entry.hasProcessingFailure, let error = entry.processingError {
                     FailureLabel(error, size: 15)
                 } else {
+                    if let note = entry.extractionNote {
+                        Text(note)
+                            .font(Palette.sans(14))
+                            .foregroundStyle(entry.coverage == "partial" ? Palette.badgeOrange : Palette.muted)
+                    }
                     Text(!store.connected ? "已存本机，连接服务器后可提炼。"
                          : entry.processingPending ? "等待取得正文与提炼结果。" : "当前只有已保存的原始内容。")
                         .font(Palette.sans(15)).foregroundStyle(Palette.muted)
@@ -962,10 +983,18 @@ struct DetailView: View {
                 HStack(spacing: 7) {
                     Image(systemName: "info.circle")
                         .font(.system(size: 12.5))
-                    Text("以下仅为已取得的部分正文。")
+                    Text(entry.partialCoverageNotice)
                         .font(Palette.sans(12.5))
                 }
                 .foregroundStyle(Palette.badgeOrange)
+            } else if let note = entry.extractionNote {
+                HStack(spacing: 7) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 12.5))
+                    Text(note)
+                        .font(Palette.sans(12.5))
+                }
+                .foregroundStyle(Palette.muted)
             }
             let blocks = buildSnapshotBlocks(entry.paragraphs)
             VStack(alignment: .leading, spacing: 18) {

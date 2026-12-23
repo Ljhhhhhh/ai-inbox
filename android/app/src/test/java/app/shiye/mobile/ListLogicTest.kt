@@ -115,4 +115,22 @@ class ListLogicTest {
         assertEquals("shiye://pair?base_url=https%3A%2F%2Fphone.example&code=A", pairingPayload(local, "A", "https://phone.example/"))
         assertNull(pairingPayload(local, "A", "http://localhost:8000"))
     }
+
+    @Test
+    fun partialCoverageNoticeSupportsLegacyCachedRecordsAndFallback() {
+        val legacyRaw = json("coverage" to "partial", "extraction_state" to "partial",
+            "extraction_error" to "没有识别到口播，以下依据画面提炼。",
+            "extraction" to json("state" to "partial", "message" to "没有识别到口播，以下依据画面提炼。"))
+        assertEquals("没有识别到口播，以下依据画面提炼。", legacyRaw.partialCoverageNotice())
+
+        val legacyOnlyErrorKey = json("coverage" to "partial", "extraction_state" to "partial",
+            "extraction_error" to "没有识别到口播，以下依据画面提炼。")
+        assertEquals("没有识别到口播，以下依据画面提炼。", legacyOnlyErrorKey.partialCoverageNotice())
+
+        val reasonOnly = json("coverage" to "partial", "reading_reason" to "未识别到有效人声，以下依据画面提炼。")
+        assertEquals("未识别到有效人声，以下依据画面提炼。", reasonOnly.partialCoverageNotice())
+
+        val missingReason = json("coverage" to "partial")
+        assertEquals(DEFAULT_PARTIAL_NOTICE, missingReason.partialCoverageNotice())
+    }
 }

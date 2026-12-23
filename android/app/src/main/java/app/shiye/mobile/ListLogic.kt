@@ -51,6 +51,23 @@ internal fun inboxAttention(records: List<JSONObject>, now: Instant, completing:
         records.filterNot { it.str("id") in ids })
 }
 
+internal const val DEFAULT_PARTIAL_NOTICE = "仅读到部分正文，以下基于已取得的片段。"
+
+/** 非失败状态下的提取说明（含 succeeded 的说明与 partial 的实际原因），兼容旧本地记录。 */
+internal fun JSONObject.extractionMessage(): String {
+    if (str("extraction_state") == "failed") return ""
+    return str("extraction_message").trim()
+        .ifEmpty { optJSONObject("extraction")?.str("message").orEmpty().trim() }
+        .ifEmpty { str("extraction_error").trim() }
+}
+
+/** coverage == "partial" 时的展示原因；优先用服务端实际原因，缺失时回退默认文案。 */
+internal fun JSONObject.partialCoverageNotice(): String =
+    extractionMessage()
+        .ifEmpty { str("reading_reason").trim() }
+        .ifEmpty { optJSONObject("analysis")?.str("reason").orEmpty().trim() }
+        .ifEmpty { DEFAULT_PARTIAL_NOTICE }
+
 internal fun JSONObject.hasReadingAnalysis(): Boolean =
     str("type") == Kind.article.name && str("summary").isNotBlank() && str("coverage") != "none" &&
         str("extraction_state") != "failed" && str("processing_state") !in listOf("queued", "running", "retrying", "failed")

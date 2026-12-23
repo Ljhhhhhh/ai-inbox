@@ -165,6 +165,8 @@ struct Entry: Codable, Identifiable, Equatable {
     var processingPending = false
     var snapshotId: String?
     var coverage: String?
+    var extractionState: String?
+    var extractionMessage: String?
     var bodyText: String?
     var originalBeforeCorrection: String?
     var author: String?
@@ -291,6 +293,46 @@ struct Entry: Codable, Identifiable, Equatable {
         return originalText.isEmpty ? "已保留录音" : nil
     }
 
+    static let defaultPartialNotice = "仅读到部分正文，以下基于已取得的片段。"
+
+    /// 旧版缓存会把非失败的 extraction.message 写入 processingError；与 partial 的 reading.reason 一致时不是错误。
+    private var legacyPartialMessageInError: String? {
+        guard extractionState == nil, extractionMessage == nil, coverage == "partial",
+              let err = processingError?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty,
+              let reason = reading?.reason.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else {
+            return nil
+        }
+        let stem = err.trimmingCharacters(in: CharacterSet(charactersIn: "。"))
+        return !stem.isEmpty && reason.hasPrefix(stem) ? err : nil
+    }
+
+    /// 真正的提取或提炼失败，不含 succeeded / partial 的正常说明。
+    var hasProcessingFailure: Bool {
+        guard let err = processingError?.trimmingCharacters(in: .whitespacesAndNewlines), !err.isEmpty else {
+            return false
+        }
+        return legacyPartialMessageInError == nil
+    }
+
+    /// 非失败状态下的提取说明（包括 succeeded 时的说明与 partial 时的实际原因）。
+    var extractionNote: String? {
+        guard extractionState != "failed" else { return nil }
+        if let msg = extractionMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+            return msg
+        }
+        if let legacy = legacyPartialMessageInError { return legacy }
+        return nil
+    }
+
+    /// coverage == "partial" 时的展示原因；优先使用服务端实际原因，缺失时回退默认文案。
+    var partialCoverageNotice: String {
+        if let note = extractionNote { return note }
+        if let reason = reading?.reason.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
+            return reason
+        }
+        return Self.defaultPartialNotice
+    }
+
     var statusLabel: String { statusLabel(connected: true) }
 
     /// 未连接服务器时，等待服务器处理的状态改说连接后能做什么。
@@ -298,7 +340,7 @@ struct Entry: Codable, Identifiable, Equatable {
         switch kind {
         case .article:
             if let reading { return reading.judgment }
-            if processingError != nil { return "提取失败" }
+            if hasProcessingFailure { return extractionState == "failed" || snapshotId == nil ? "提取失败" : "提炼失败" }
             if processingPending || paragraphs.isEmpty {
                 return !connected ? "连接后可提炼" : processingPending ? "待提炼" : "待提取"
             }

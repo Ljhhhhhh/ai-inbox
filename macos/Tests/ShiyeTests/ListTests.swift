@@ -331,4 +331,77 @@ final class ListTests: XCTestCase {
         XCTAssertNil(ListArrowKeys.step(keyCode: 125, modifiers: .command, editingText: false))
         XCTAssertNil(ListArrowKeys.step(keyCode: 36, modifiers: [], editingText: false))
     }
+
+    func testExtractionInfoMessagesAreNotErrorsAndPartialUsesActualReason() throws {
+        let id = UUID().wire
+        // 1. 确定无音轨视频：succeeded + full + message，绝不当成错误，列表不报失败且保留未读状态
+        let silentPending = try XCTUnwrap(WireMapping.entry([
+            "id": id, "type": "article", "title": "演示视频", "read": false, "version": 1,
+            "source": ["kind": "x", "url": "https://x.com/u/status/1"],
+            "extraction": ["state": "succeeded", "coverage": "full", "snapshot_id": "s1",
+                           "message": "视频无音轨，以下依据画面提炼。"],
+            "processing": ["state": "running", "error": NSNull()]
+        ], existing: nil))
+        XCTAssertNil(silentPending.processingError)
+        XCTAssertFalse(silentPending.hasProcessingFailure)
+        XCTAssertEqual(silentPending.extractionNote, "视频无音轨，以下依据画面提炼。")
+        let pendingMeta = RowMeta.make(silentPending, connected: true, syncFailed: false, now: now)
+        XCTAssertFalse(pendingMeta.failed)
+        XCTAssertEqual(pendingMeta.parts.last?.text, "待提炼")
+
+        let silentDone = try XCTUnwrap(WireMapping.entry([
+            "id": id, "type": "article", "title": "演示视频", "read": false, "version": 1,
+            "source": ["kind": "x", "url": "https://x.com/u/status/1"],
+            "extraction": ["state": "succeeded", "coverage": "full", "snapshot_id": "s1",
+                           "message": "视频无音轨，以下依据画面提炼。"],
+            "processing": ["state": "idle", "error": NSNull()],
+            "analysis": ["summary": "演示画面提炼", "reason": "", "category": "技术"]
+        ], existing: nil))
+        XCTAssertNil(silentDone.processingError)
+        XCTAssertFalse(silentDone.hasProcessingFailure)
+        XCTAssertTrue(silentDone.isUnread)
+
+        // 2. partial 记录（含历史 X 记录）使用实际原因，且不标成失败、不影响未读
+        let partialEntry = try XCTUnwrap(WireMapping.entry([
+            "id": id, "type": "article", "title": "历史 X 视频", "read": false, "version": 1,
+            "source": ["kind": "x", "url": "https://x.com/u/status/2"],
+            "extraction": ["state": "partial", "coverage": "partial", "snapshot_id": "s2",
+                           "message": "没有识别到口播，以下依据画面提炼。"],
+            "processing": ["state": "idle", "error": NSNull()],
+            "analysis": ["summary": "画面摘要", "reason": "没有识别到口播，以下依据画面提炼。提炼只基于已取得的部分。"]
+        ], existing: nil))
+        XCTAssertNil(partialEntry.processingError)
+        XCTAssertFalse(partialEntry.hasProcessingFailure)
+        XCTAssertTrue(partialEntry.isUnread)
+        XCTAssertEqual(partialEntry.partialCoverageNotice, "没有识别到口播，以下依据画面提炼。")
+
+        // 3. 兼容升级前本地缓存的旧记录（extractionState/extractionMessage 缺失，processingError 被误填入说明）
+        var legacyCached = article(read: false)
+        legacyCached.coverage = "partial"
+        legacyCached.processingError = "没有识别到口播，以下依据画面提炼。"
+        legacyCached.reading?.reason = "没有识别到口播，以下依据画面提炼。提炼只基于已取得的部分。"
+        XCTAssertFalse(legacyCached.hasProcessingFailure)
+        XCTAssertTrue(legacyCached.isUnread)
+        XCTAssertEqual(legacyCached.partialCoverageNotice, "没有识别到口播，以下依据画面提炼。")
+
+        // 4. 缺少原因时回退默认文案
+        var noReason = article(read: false)
+        noReason.coverage = "partial"
+        XCTAssertEqual(noReason.partialCoverageNotice, Entry.defaultPartialNotice)
+
+        // 5. 真正失败仍保持失败态与红标
+        let failedEntry = try XCTUnwrap(WireMapping.entry([
+            "id": id, "type": "article", "title": "失败文章", "read": false, "version": 1,
+            "source": ["kind": "web", "url": "https://example.com/404"],
+            "extraction": ["state": "failed", "coverage": "none", "snapshot_id": NSNull(),
+                           "message": "页面不存在。"],
+            "processing": ["state": "failed", "error": ["code": "not_found", "message": "页面不存在。"]]
+        ], existing: nil))
+        XCTAssertEqual(failedEntry.processingError, "页面不存在。")
+        XCTAssertTrue(failedEntry.hasProcessingFailure)
+        XCTAssertNil(failedEntry.extractionNote)
+        let failedMeta = RowMeta.make(failedEntry, connected: true, syncFailed: false, now: now)
+        XCTAssertTrue(failedMeta.failed)
+        XCTAssertEqual(failedMeta.parts.last, RowMeta.Part(text: "提取失败", tone: .rust))
+    }
 }

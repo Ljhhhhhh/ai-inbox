@@ -208,4 +208,46 @@ class ProtocolTest {
         assertFalse(canRebaseRecordPatch(0L, 1L, setOf("body_text"), setOf("body_text")))
         assertFalse(canRebaseRecordPatch(2L, 2L, setOf("body_text"), setOf("body_text")))
     }
+
+    @Test fun extractionMessageIsSeparatedFromFailureError() {
+        val silent = Protocol.item(json(
+            "id" to uuid(), "type" to "article", "title" to "演示视频", "read" to false,
+            "source" to json("kind" to "x", "url" to "https://x.com/u/status/1"),
+            "extraction" to json("state" to "succeeded", "coverage" to "full", "snapshot_id" to "s1",
+                "message" to "视频无音轨，以下依据画面提炼。"),
+            "processing" to json("state" to "idle"),
+            "analysis" to json("summary" to "摘要", "reason" to "")
+        ))
+        assertEquals("视频无音轨，以下依据画面提炼。", silent.str("extraction_message"))
+        assertEquals("", silent.str("extraction_error"))
+        assertEquals("视频无音轨，以下依据画面提炼。", silent.extractionMessage())
+        assertEquals("", recordState(silent))
+        assertTrue(silent.hasReadingAnalysis())
+        assertTrue(silent.unread())
+
+        val partial = Protocol.item(json(
+            "id" to uuid(), "type" to "article", "title" to "旧 X 视频", "read" to false,
+            "source" to json("kind" to "x", "url" to "https://x.com/u/status/2"),
+            "extraction" to json("state" to "partial", "coverage" to "partial", "snapshot_id" to "s2",
+                "message" to "没有识别到口播，以下依据画面提炼。"),
+            "processing" to json("state" to "idle"),
+            "analysis" to json("summary" to "摘要", "reason" to "没有识别到口播，以下依据画面提炼。提炼只基于已取得的部分。")
+        ))
+        assertEquals("没有识别到口播，以下依据画面提炼。", partial.str("extraction_message"))
+        assertEquals("", partial.str("extraction_error"))
+        assertEquals("没有识别到口播，以下依据画面提炼。", partial.partialCoverageNotice())
+        assertEquals("", recordState(partial))
+        assertTrue(partial.unread())
+
+        val failed = Protocol.item(json(
+            "id" to uuid(), "type" to "article", "title" to "失败",
+            "source" to json("kind" to "web", "url" to "https://example.com/404"),
+            "extraction" to json("state" to "failed", "coverage" to "none", "message" to "页面不存在。"),
+            "processing" to json("state" to "failed", "error" to json("message" to "页面不存在。"))
+        ))
+        assertEquals("页面不存在。", failed.str("extraction_error"))
+        assertEquals("", failed.extractionMessage())
+        assertEquals("提取失败", recordState(failed))
+        assertFalse(failed.hasReadingAnalysis())
+    }
 }
