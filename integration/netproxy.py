@@ -2,12 +2,13 @@
 
 Control file (JSON, re-read on every request):
   {"mac": {"cut": false, "page_limit": null, "drop_once": [["POST", "/v1/items"]],
-           "truncate_upload_once": null, "cut_on": null}, "android": {...}}
+           "truncate_upload_once": null, "cut_on": null, "sync_502_once": true}, "android": {...}}
 cut_on ([method, path regex]) takes this client offline just before the first matching request
 reaches the server, and keeps it offline until the control file is rewritten.
 pages_then_cut (N) lets N sync pages through and then takes the client offline.
 drop_once forwards the request to the server and then loses the response.
 truncate_upload_once forwards only N bytes of one attachment chunk and loses the response.
+sync_502_once returns an HTML 502 for the next GET /v1/sync/changes without forwarding it.
 The JSONL log never contains headers other than the operation ID and replay flag, or any body.
 """
 import argparse
@@ -20,6 +21,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 LOCK = threading.Lock()
 
@@ -95,6 +97,20 @@ def make_handler(name, upstream_port, control, log):
                 self.record(fault="cut", **meta)
                 return self.sever()
             path = self.path
+            if (self.command == "GET" and path.partition("?")[0] == "/v1/sync/changes"
+                    and rules.get("sync_502_once") is True and self.consume("sync_502_once", match=True)):
+                payload = b"<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>"
+                cursor = parse_qs(urlsplit(path).query, keep_blank_values=True).get("cursor", [""])[0]
+                self.record(status=502, cursor=cursor, fault="sync_502_once", **meta)
+                self.send_response(502)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                try:
+                    self.wfile.write(payload)
+                except OSError:
+                    pass
+                return
             if rules.get("page_limit") and path.startswith("/v1/sync/changes"):
                 path = re.sub(r"limit=\d+", f"limit={rules['page_limit']}", path)
             headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "content-length")}

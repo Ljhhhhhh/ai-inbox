@@ -1,3 +1,4 @@
+import CoreFoundation
 import CryptoKit
 import Foundation
 
@@ -151,9 +152,15 @@ struct API {
         guard (200..<300).contains(http.statusCode) else {
             let envelope = (try? JSONSerialization.jsonObject(with: errorData())) as? JSON ?? [:]
             let failure = envelope.object("error")
+            let retryable: Bool
+            if let flag = failure["retryable"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
+                retryable = flag.boolValue
+            } else {
+                retryable = [502, 503, 504].contains(http.statusCode)
+            }
             throw ServerFailure(status: http.statusCode, code: failure.string("code") ?? "",
                                 message: failure.string("message") ?? "服务器返回 HTTP \(http.statusCode)。",
-                                retryable: failure.flag("retryable"),
+                                retryable: retryable,
                                 retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init),
                                 details: failure.object("details"))
         }

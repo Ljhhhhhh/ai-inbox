@@ -194,19 +194,14 @@ final class ListTests: XCTestCase {
         synced.version = 3
         let store = try store([synced])
         XCTAssertTrue(store.transaction { $0.remoteEntries = [synced]; $0.settings.cursor = "e.42" })
-        store.prepareReadBackfill()
-        XCTAssertNil(store.library.settings.cursor)
         XCTAssertFalse(store.entries[0].canToggleRead)
         XCTAssertTrue(store.transaction {
             XCTAssertTrue(Store.apply(["entity_type": "item", "op": "upsert", "data": [
                 "id": synced.id.wire, "type": "article", "title": "文章", "version": 3, "read": true,
                 "analysis": ["summary": "摘要"]
             ] as JSON], to: &$0))
-            $0.settings.cursor = "e.99"
         })
         XCTAssertTrue(store.entries[0].canToggleRead)
-        store.prepareReadBackfill()
-        XCTAssertEqual(store.library.settings.cursor, "e.99", "只从头拉一次")
         store.setRead(store.entries[0], false)
         XCTAssertTrue(store.entries[0].isUnread)
     }

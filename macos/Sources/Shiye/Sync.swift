@@ -87,7 +87,6 @@ extension Store {
                     guard holdFailed(intent, error: error.localizedDescription) else { throw error }
                 }
             }
-            prepareReadBackfill()
             try await pull(api)
             updateSettings { $0.lastSync = Date() }
             syncStatus = nil
@@ -121,23 +120,17 @@ extension Store {
         return !blocked
     }
 
-    /// 服务端升级后下发的 `read` 可能已被旧版应用拉走并丢弃，升级后从头拉取一次补齐。本机记录和队列不动。
-    func prepareReadBackfill() {
-        guard library.settings.readBackfilled != true else { return }
-        updateSettings {
-            $0.cursor = nil
-            $0.readBackfilled = true
-        }
-    }
-
     private func pull(_ api: API) async throws {
         var hasMore = true
         var reset = false
         var orphaned: [JSON] = []
         while hasMore {
             do {
+                // Older builds dropped `read` flags. Start from the beginning and mark the
+                // backfill only when its first page and cursor are committed.
+                let requestCursor = library.settings.readBackfilled == true ? library.settings.cursor ?? "" : ""
                 let path = API.query("/sync/changes", [
-                    URLQueryItem(name: "cursor", value: library.settings.cursor ?? ""),
+                    URLQueryItem(name: "cursor", value: requestCursor),
                     URLQueryItem(name: "limit", value: "200"), URLQueryItem(name: "wait_seconds", value: "0")
                 ])
                 let page = try await api.request("GET", path)
@@ -151,7 +144,10 @@ extension Store {
                     for change in ordered {
                         if !Self.apply(change, to: &db) { orphaned.append(change) }
                     }
-                    if orphaned.isEmpty { db.settings.cursor = cursor }
+                    if orphaned.isEmpty {
+                        db.settings.cursor = cursor
+                        db.settings.readBackfilled = true
+                    }
                 }) else { throw ClientFailure(message: "同步数据未能落盘，游标已保留。") }
                 hasMore = page.flag("has_more")
                 // If a parent occurs on a later page, use the server cursor in memory until all have landed.
@@ -193,6 +189,7 @@ extension Store {
         guard transaction({ db in
             for change in changes { _ = Self.apply(change, to: &db) }
             db.settings.cursor = cursor
+            db.settings.readBackfilled = true
         }) else { throw ClientFailure(message: "同步游标未能落盘。") }
     }
 
