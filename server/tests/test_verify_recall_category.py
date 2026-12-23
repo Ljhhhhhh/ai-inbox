@@ -339,9 +339,10 @@ def test_migration_from_empty_and_from_0007(tmp_path, monkeypatch, custom):
                 assert len(db.migrate()) == 7
             with psycopg.connect(url, autocommit=True) as c:
                 c.execute("""UPDATE settings SET categories = '["健康", "我的项目", "其他"]'::jsonb""")
-            assert db.migrate() == ["0008_category_notes_usage_cache.sql", "0009_item_read.sql"]
+            assert db.migrate() == ["0008_category_notes_usage_cache.sql", "0009_item_read.sql",
+                                    "0010_cleared_body_index.sql"]
         else:
-            assert len(db.migrate()) == 9
+            assert len(db.migrate()) == 10
         assert db.migrate() == []
         with psycopg.connect(url) as c:
             cats, notes = c.execute("SELECT categories, category_notes FROM settings").fetchone()

@@ -207,11 +207,11 @@ def reindex(conn, item_id) -> None:
     add("title", it["title"])
     if it["body_text"].strip() != it["title"].strip():
         add("body", it["body_text"])
-    if it["raw_text"].strip() and it["raw_text"].strip() != it["body_text"].strip():
+    cleared = it["body_edited"] and not it["body_text"].strip()  # 用户主动留空，原文和转写只保留在字段里，不供检索
+    if it["raw_text"].strip() and not cleared and it["raw_text"].strip() != it["body_text"].strip():
         add("body", it["raw_text"])
     add("note", "\n".join([it["note"], *(n["text"] for n in it["capture_notes"])]))
     tr = (it["transcription"] or {}).get("text")
-    cleared = it["body_edited"] and not it["body_text"].strip()  # 用户主动留空，机器原文只保留在字段里，不供检索
     if tr and not cleared and tr.strip() != it["body_text"].strip():
         add("transcript", tr)
     if it["analysis"]:
