@@ -12,6 +12,19 @@ import java.io.File
 
 data class Pending(val id: String, val target: String, val kind: String, val payload: JSONObject, val error: String)
 
+internal fun recordConflictPatches(edits: List<Pending>, baseVersion: Long): Map<String, JSONObject> = buildMap {
+    val covered = hashSetOf("base_version")
+    // Keep each field at its last edit's queue position, around any independent operations.
+    for (edit in edits.asReversed()) {
+        val body = edit.payload.optJSONObject("body") ?: edit.payload
+        val patch = json("base_version" to baseVersion)
+        for (field in body.keys()) {
+            if (covered.add(field)) patch.put(field, body.get(field))
+        }
+        if (patch.length() > 1) put(edit.id, patch)
+    }
+}
+
 class Store private constructor(private val context: Context) :
     SQLiteOpenHelper(context, "shiye.db", null, 2) {
     val changes = MutableStateFlow(0L)
@@ -281,6 +294,7 @@ class Store private constructor(private val context: Context) :
                 }
             }
             val local = record(id)
+            db.refreshRecordConflict(remote)
             db.store(mergeRemote(remote, local, remaining))
         }
     }
@@ -439,7 +453,9 @@ class Store private constructor(private val context: Context) :
                 "item" -> {
                     val local = record(id)
                     if (id.isNotBlank() && (local == null || local.optLong("version") <= data.optLong("version"))) {
-                        db.store(mergeRemote(Protocol.item(data), local, dirty[id].orEmpty()))
+                        val remote = Protocol.item(data)
+                        db.refreshRecordConflict(remote)
+                        db.store(mergeRemote(remote, local, dirty[id].orEmpty()))
                     }
                 }
                 "message" -> {
@@ -500,6 +516,14 @@ class Store private constructor(private val context: Context) :
         "SELECT payload FROM conflicts WHERE id=?", arrayOf(id)
     ).use { if (it.moveToFirst()) JSONObject(it.getString(0)) else null }
 
+    private fun SQLiteDatabase.refreshRecordConflict(remote: JSONObject) {
+        val id = remote.str("id")
+        val previous = conflict(id) ?: return
+        if (previous.str("conflict_kind") == "reminder" ||
+            previous.optLong("version") > remote.optLong("version")) return
+        update("conflicts", ContentValues().apply { put("payload", remote.toString()) }, "id=?", arrayOf(id))
+    }
+
     @Synchronized
     fun applyReminderConflict(target: String, remote: JSONObject, draft: JSONObject?) = update { db ->
         val obsolete = pending().filter { it.target == target && it.kind in listOf("reminder", "task", "delivery") }
@@ -519,73 +543,91 @@ class Store private constructor(private val context: Context) :
         }
     }
 
-    @Synchronized
-    fun resolveConflict(id: String, keepLocal: Boolean) {
-        val remote = conflict(id) ?: return
-        val local = record(id) ?: return
+    fun resolveConflict(id: String, keepLocal: Boolean) = update { db ->
+        val remote = conflict(id) ?: return@update
+        val local = record(id) ?: return@update
+        db.delete("conflicts", "id=?", arrayOf(id))
         if (remote.str("conflict_kind") == "reminder") {
-            update { db ->
-                db.delete("conflicts", "id=?", arrayOf(id))
-                if (!keepLocal || local.str("deleted_at").isNotEmpty()) return@update
-                val action = remote.str("draft_action")
-                val updated = local.copy().put("local_plan", uuid())
-                when (action) {
-                    "rescheduled" -> {
-                        val draftTime = remote.str("draft_remind_at")
-                        val draftZone = remote.str("draft_timezone").ifBlank { local.str("timezone") }
-                        if (draftTime.isBlank()) return@update
-                        if (local.str("type") == Kind.task.name &&
-                            local.str("reminder_state") in listOf("completed", "cancelled")) {
-                            db.enqueue("task", id, json("status" to "open"), uuid())
-                        }
-                        val base = local.optLong("reminder_version")
-                        db.enqueue("reminder", id, json(
-                            "base_version" to base, "remind_at" to draftTime, "timezone" to draftZone
+            if (!keepLocal || local.str("deleted_at").isNotEmpty()) return@update
+            val action = remote.str("draft_action")
+            val updated = local.copy().put("local_plan", uuid())
+            when (action) {
+                "rescheduled" -> {
+                    val draftTime = remote.str("draft_remind_at")
+                    val draftZone = remote.str("draft_timezone").ifBlank { local.str("timezone") }
+                    if (draftTime.isBlank()) return@update
+                    if (local.str("type") == Kind.task.name &&
+                        local.str("reminder_state") in listOf("completed", "cancelled")) {
+                        db.enqueue("task", id, json("status" to "open"), uuid())
+                    }
+                    val base = local.optLong("reminder_version")
+                    db.enqueue("reminder", id, json(
+                        "base_version" to base, "remind_at" to draftTime, "timezone" to draftZone
+                    ), uuid())
+                    updated.put("type", Kind.task.name).put("type_source", "user")
+                        .put("reminder_state", "scheduled").put("remind_at", draftTime)
+                        .put("timezone", draftZone).put("review_after", "")
+                    db.store(updated)
+                }
+                "unscheduled" -> {
+                    val base = local.optLong("reminder_version")
+                    if (base > 0) db.enqueue("reminder", id, json("base_version" to base), uuid())
+                    updated.put("reminder_state", "unscheduled").put("remind_at", "").put("review_after", "no-date")
+                    db.store(updated)
+                }
+                "completed", "cancelled" -> {
+                    if (local.str("type") != Kind.task.name) {
+                        db.enqueue("record", id, json(
+                            "base_version" to local.optLong("version"), "type" to Kind.task.name
                         ), uuid())
-                        updated.put("type", Kind.task.name).put("type_source", "user")
-                            .put("reminder_state", "scheduled").put("remind_at", draftTime)
-                            .put("timezone", draftZone).put("review_after", "")
-                        db.store(updated)
                     }
-                    "unscheduled" -> {
-                        val base = local.optLong("reminder_version")
-                        if (base > 0) db.enqueue("reminder", id, json("base_version" to base), uuid())
-                        updated.put("reminder_state", "unscheduled").put("remind_at", "").put("review_after", "no-date")
-                        db.store(updated)
-                    }
-                    "completed", "cancelled" -> {
-                        if (local.str("type") != Kind.task.name) {
-                            db.enqueue("record", id, json(
-                                "base_version" to local.optLong("version"), "type" to Kind.task.name
-                            ), uuid())
-                        }
-                        db.enqueue("task", id, json("status" to if (action == "completed") "done" else "dropped"), uuid())
-                        updated.put("type", Kind.task.name).put("type_source", "user")
-                            .put("reminder_state", action).put("remind_at", "").put("proposed_at", "")
-                        db.store(updated)
-                    }
+                    db.enqueue("task", id, json("status" to if (action == "completed") "done" else "dropped"), uuid())
+                    updated.put("type", Kind.task.name).put("type_source", "user")
+                        .put("reminder_state", action).put("remind_at", "").put("proposed_at", "")
+                    db.store(updated)
                 }
             }
-            return
+            return@update
         }
-        update { db ->
-            db.delete("conflicts", "id=?", arrayOf(id))
-            val blocked = pending().filter { it.target == id && it.kind in listOf("record", "reminder") && it.error.isNotBlank() }
-            blocked.forEach { db.delete("outbox", "id=?", arrayOf(it.id)) }
-            val keep = keepLocal && remote.str("deleted_at").isEmpty() &&
-                !(remote.str("reminder_state") == "completed" && local.active())
-            val selected = if (keep) local.put("version", remote.optLong("version"))
-                else mergeRemote(remote, local, activePending().filter { it.target == id && it.kind == "item_flag" })
-            db.store(selected)
-            if (keep) blocked.forEach { old ->
-                val request = (old.payload.optJSONObject("body") ?: old.payload).copy()
-                val base = if (old.kind == "reminder") remote.optLong("reminder_version") else remote.optLong("version")
-                if (old.kind == "record" || selected.active()) {
-                    db.enqueue(old.kind, id, request.put("base_version", base), uuid())
-                } else if (old.kind == "reminder") {
-                    db.enqueue("reminder", id, json("base_version" to base), uuid())
+
+        val targetOps = pending().filter { it.target == id }
+        val firstFailedEdit = targetOps.indexOfFirst { it.kind == "record" && it.error.isNotBlank() }
+        val edits = if (firstFailedEdit < 0) emptyList()
+            else targetOps.drop(firstFailedEdit).filter { it.kind == "record" }
+        val keep = keepLocal && remote.str("deleted_at").isEmpty() &&
+            !(remote.str("reminder_state") == "completed" && local.active())
+        val baseVersion = remote.optLong("version")
+        val patches = if (keep) recordConflictPatches(edits, baseVersion) else emptyMap()
+        for (edit in edits) {
+            val patch = patches[edit.id]
+            if (patch == null) {
+                db.delete("outbox", "id=?", arrayOf(edit.id))
+                db.delete("metadata", "key=?", arrayOf("pending_error:${edit.id}"))
+            } else {
+                val body = edit.payload.optJSONObject("body") ?: edit.payload
+                if (edit.error.isNotBlank() || body.optLong("base_version") != baseVersion ||
+                    body.length() != patch.length()) {
+                    db.replaceRequest(edit, patch)
                 }
+                // Pull may already have replaced the failed edit in the displayed record.
+                for (field in patch.keys()) {
+                    if (field != "base_version") local.put(field, patch.get(field))
+                }
+                if (patch.has("title")) local.put("title_source", "user")
+                if (patch.has("type")) local.put("type_source", "user")
             }
+        }
+
+        val blockedReminders = targetOps.filter { it.kind == "reminder" && it.error.isNotBlank() }
+        blockedReminders.forEach { db.delete("outbox", "id=?", arrayOf(it.id)) }
+        val selected = if (keep) local.put("version", baseVersion)
+            else mergeRemote(remote, local, activePending().filter { it.target == id && it.kind == "item_flag" })
+        db.store(selected)
+        if (keep) blockedReminders.forEach { old ->
+            val base = remote.optLong("reminder_version")
+            val request = if (selected.active()) (old.payload.optJSONObject("body") ?: old.payload).copy()
+                else JSONObject()
+            db.enqueue("reminder", id, request.put("base_version", base), uuid())
         }
     }
 

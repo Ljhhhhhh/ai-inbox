@@ -653,9 +653,12 @@ class Network(private val context: Context) {
                 val blocked = hashSetOf<String>()
                 store.pending().map { it.id }.forEach { operationId ->
                     // An earlier acknowledgement can rebase a queued reminder in this batch.
-                    val op = store.pending().firstOrNull { it.id == operationId } ?: return@forEach
+                    // Read eligibility together so resolution cannot unblock a discarded edit.
+                    val (op, existingConflict) = store.atomicRead {
+                        val current = store.pending().firstOrNull { it.id == operationId } ?: return@atomicRead null
+                        current to store.conflict(current.target)
+                    } ?: return@forEach
                     val terminal = op.kind in listOf("task", "delete")
-                    val existingConflict = store.conflict(op.target)
                     val blockedByConflict = existingConflict != null && op.kind != "item_flag" &&
                         !(existingConflict.str("conflict_kind") == "reminder" && op.kind == "delivery")
                     if (!terminal && (op.target in blocked || blockedByConflict)) return@forEach
