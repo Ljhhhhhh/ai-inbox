@@ -145,6 +145,21 @@ def test_message_with_multimodal_image_defers_reply_until_upload(phone, drain):
     )
 
 
+def test_link_think_waits_for_analysis_and_image(phone, drain, web):
+    img = _png_bytes((10, 90, 120))
+    att = _att_meta("image", "a.png", "image/png", img)
+    iid = str(uuid.uuid4())
+    phone("POST", "/v1/items", {"id": iid, "type": "article", "url": web + "/article", "capture_mode": "think",
+                                "captured_at": NOW, "timezone": "Asia/Taipei", "attachments": [att]}, expect=201)
+    drain()  # 提炼已完成，图片还没传完
+    assert phone("GET", f"/v1/items/{iid}")["analysis"]
+    assert phone("GET", f"/v1/items/{iid}/messages")["messages"] == []
+    _upload(phone, att["id"], img)
+    drain()
+    ms = phone("GET", f"/v1/items/{iid}/messages")["messages"]
+    assert [m["skill_id"] for m in ms] == ["think"] and ms[0]["status"] == "succeeded"
+
+
 def test_capture_think_with_text_and_image_waits_for_image_upload(phone, drain):
     dev = phone
     img_bytes = _png_bytes((60, 140, 200))
