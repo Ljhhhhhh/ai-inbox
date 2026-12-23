@@ -143,6 +143,26 @@ def test_video_reprocess_skips_download_stt_and_vision(phone, capture, drain, me
     assert len(stt_calls(stub)) == 2 and not frame_calls()
 
 
+@needs_ffmpeg
+def test_silent_video_reprocess_reuses_cache_and_stays_full(phone, capture, drain, media_stub, monkeypatch, tmp_path):
+    base, stub = media_stub
+    use_stt(monkeypatch, base)
+    serve(stub, "/silent.mp4", make_video(tmp_path / "silent.mp4", audio=False))
+    douyin(stub, base, "/silent.mp4")
+    item = capture("https://www.douyin.com/video/7350810998023900099")
+    drain()
+    first = phone("GET", f"/v1/items/{item['id']}")
+    assert first["extraction"]["state"] == "succeeded" and first["extraction"]["coverage"] == "full"
+    assert first["extraction"]["message"] == "视频无音轨，以下依据画面提炼。"
+    assert not stt_calls(stub) and len(frame_calls()) == 1
+    assert len([c for c in stub.calls if c[1] == "/silent.mp4"]) == 1
+    again = reprocess(phone, drain, item)
+    assert again["extraction"]["state"] == "succeeded" and again["extraction"]["coverage"] == "full"
+    assert again["extraction"]["message"] == "视频无音轨，以下依据画面提炼。"
+    assert not stt_calls(stub) and not frame_calls()
+    assert len([c for c in stub.calls if c[1] == "/silent.mp4"]) == 1
+
+
 # ---------- 用量 ----------
 @needs_ffmpeg
 def test_cloud_transcription_is_recorded_and_capped(media_stub, monkeypatch, tmp_path):

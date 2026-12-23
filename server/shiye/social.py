@@ -1520,19 +1520,27 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
         return too_long("视频", fetched.media_duration_seconds)
 
     speech_url, video_url = fetched.media_audio, fetched.media_video
+    same_media = bool(video_url) and (not speech_url or speech_url == video_url)
     stt_ok, stt_why = transcribe.status()
     vis_ok, _, vis_provider, vis_model = llm.vision_status() if video_url else (False, None, None, None)
     tr_key = fr_key = None
-    transcript, shown = None, None  # shown：{"video": 是否有画面, "text": 画面段落}
+    transcript: str | None = None
+    no_audio_track = False  # 仅在 ffprobe 确认音源不含音轨（或命中对应缓存）时为 True
+    shown = None  # shown：{"video": 是否有画面, "text": 画面段落, "audio"?: 同文件是否含音轨}
     if speech_url and stt_ok:
         tr_key = reccache.key_for("transcript", reccache.media_id(speech_url), s.stt_provider,
                                   s.stt_model or str(s.stt_whisper_model), s.stt_language, STT_VERSION)
         if hit := reccache.get(item_id, tr_key):
-            transcript = hit["text"]
+            if hit.get("audio") is False:
+                no_audio_track = True
+            else:
+                transcript = (hit.get("text") or "").strip() or None
     if vis_ok:
         fr_key = reccache.key_for("frames", reccache.media_id(video_url), vis_provider, vis_model, FRAMES_VERSION)
         shown = reccache.get(item_id, fr_key)
-    need_speech = bool(tr_key) and transcript is None
+        if not no_audio_track and same_media and shown and shown.get("audio") is False:
+            no_audio_track = True
+    need_speech = bool(tr_key) and transcript is None and not no_audio_track
     need_frames = bool(fr_key) and shown is None
     speech_err: JobError | None = None
     frames_err: JobError | None = None
@@ -1563,14 +1571,16 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
                     path, dur, streams = load(speech_url)
                     if dur is not None and dur > max_sec:
                         return too_long("音视频", dur)
-                    if streams and not streams[1]:
-                        raise JobError("no_speech", "视频没有声音。")
-                    tr = transcribe.transcribe(path, cancelled=cancelled, max_seconds=max_sec, job_id=job_id)
-                    transcript = _group_subtitle_paragraphs(tr["text"].strip()) or None
-                    if transcript:
-                        reccache.put(job, "transcript", tr_key, {"text": transcript})
+                    if streams is not None and not streams[1]:
+                        no_audio_track = True
+                        reccache.put(job, "transcript", tr_key, {"audio": False, "text": ""})
                     else:
-                        raise JobError("no_speech", "未识别到语音内容。")
+                        tr = transcribe.transcribe(path, cancelled=cancelled, max_seconds=max_sec, job_id=job_id)
+                        transcript = _group_subtitle_paragraphs(tr["text"].strip()) or None
+                        if transcript:
+                            reccache.put(job, "transcript", tr_key, {"audio": True, "text": transcript})
+                        else:
+                            raise JobError("no_speech", "未识别到有效人声。")
                 except JobError as e:
                     speech_err = e
             if need_frames:
@@ -1578,10 +1588,14 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
                     path, dur, streams = load(video_url)
                     if dur is not None and dur > max_sec:
                         return too_long("音视频", dur)
+                    if same_media and streams is not None and not streams[1]:
+                        no_audio_track = True
                     if streams and not streams[0]:  # 纯音频没有画面可取，不算失败
                         shown = {"video": False, "text": ""}
                     else:
                         shown = {"video": True, "text": _recognise_frames(path, tmp, dur, job_id=job_id, cancelled=cancelled)}
+                    if same_media and streams is not None:
+                        shown["audio"] = streams[1]
                     reccache.put(job, "frames", fr_key, shown)
                 except JobError as e:
                     frames_err = e
@@ -1593,20 +1607,37 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
 
     if not transcript and not screen:
         e = speech_err
-        if not speech_url or not stt_ok:
+        if no_audio_track:
+            if not has_picture:
+                note = "音视频没有音轨也没有画面，仅保留视频简介。可以补充正文。"
+            elif not vis_ok:
+                note = "视频无音轨，且服务器未开启识图，仅保留视频简介。可以补充正文。"
+            else:
+                note = "视频无音轨，仅保留视频简介。可以补充正文。"
+        elif not speech_url or not stt_ok:
             note = "服务器未开启语音转写，仅保留视频简介。可以补充正文。"
         elif e and e.code == "blocked_address":
             note = "媒体地址指向内网或不允许访问的地址，未下载；仅保留视频简介。可以补充正文。"
         elif e and e.code == "media_too_large":
             note = "音视频文件超过大小上限，未自动转写；仅保留视频简介。可以补充正文。"
         elif e and e.code == "no_speech":
-            note = "音视频中未识别到有效口播语音，仅保留视频简介。可以补充正文。"
+            note = "音视频中未识别到有效人声，仅保留视频简介。可以补充正文。"
         else:
             note = f"音视频下载或转写未完成（{e.message if e else '未知原因'}），仅保留视频简介。可以补充正文。"
         if frames_err and has_picture:
             note += f"画面识别也未完成（{frames_err.message}）。"
+        if fetched.base_note:
+            note = f"{fetched.base_note} {note}"
         if not has_base_text:
-            raise speech_err or frames_err or JobError("transcription_unavailable", stt_why or note)
+            if speech_err:
+                raise speech_err
+            if frames_err:
+                raise frames_err
+            if no_audio_track:
+                raise JobError("unsupported_content",
+                               "视频无音轨，且服务器未开启识图，无法提取内容。可以补充正文。" if not vis_ok and has_picture
+                               else "视频无音轨，且没有取得可读画面。可以补充正文。")
+            raise JobError("transcription_unavailable", stt_why or note)
         return _rebuild_fetched(fetched, fallback_md, coverage="partial", note=note)
 
     parts = [base_md] if base_md else []
@@ -1616,10 +1647,14 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
         parts.append("# 画面内容\n\n" + screen)
 
     if not transcript:
-        why = ("服务器未开启语音转写" if not stt_ok else
-               "没有识别到口播" if not speech_err or speech_err.code == "no_speech" else speech_err.message.rstrip("。"))
-        notes.append(f"{why}，以下依据画面提炼。")
-        partial = True
+        if no_audio_track:
+            notes.append("视频无音轨，以下依据画面提炼。")
+        else:
+            why = ("服务器未开启语音转写" if not stt_ok else
+                   "未识别到有效人声" if not speech_err or speech_err.code == "no_speech"
+                   else speech_err.message.rstrip("。"))
+            notes.append(f"{why}，以下依据画面提炼。")
+            partial = True
     elif not screen and has_picture:
         if not vis_ok:
             notes.append("服务器未开启识图，未读取画面内容。")
