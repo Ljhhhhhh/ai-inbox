@@ -415,15 +415,49 @@ struct Entry: Codable, Identifiable, Equatable {
         }
     }
 
+    /// 与安卓端 `Capture.suggested` 同一套规则，认不出的再交给系统识别。
     static func proposedDate(in text: String, now: Date, calendar: Calendar) -> Date? {
-        if text.contains("明天下午"),
-           let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) {
-            return calendar.date(bySettingHour: 15, minute: 0, second: 0, of: tomorrow)
+        let sentence = arabicHours(text)
+        if let match = sentence.firstMatch(of: #/(\d{1,4})\s*(分钟|小时)后/#), let amount = Int(match.1), amount > 0 {
+            return now.addingTimeInterval(Double(amount) * (match.2 == "分钟" ? 60 : 3600))
+        }
+        let clock = sentence.firstMatch(of: #/(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2})?)/#)
+        let part = ["凌晨", "早上", "上午", "中午", "下午", "傍晚", "晚上"].first { sentence.contains($0) }
+        var hour: Int? = nil
+        var minute = 0
+        if let clock {
+            hour = Int(clock.2)
+            if let digits = clock.3 ?? clock.4 { minute = digits == "半" ? 30 : Int(digits) ?? 0 }
+        }
+        if let found = hour, let part, (1...11).contains(found), ["中午", "下午", "傍晚", "晚上"].contains(part) { hour = found + 12 }
+        if hour == nil, let part {
+            let defaults: [String: Int] = ["凌晨": 2, "早上": 9, "上午": 9, "中午": 12, "下午": 15, "傍晚": 18, "晚上": 20]
+            hour = defaults[part]
+        }
+        if let hour {
+            let days = sentence.contains("后天") ? 2 : sentence.contains("明天") ? 1 : 0
+            guard (0...23).contains(hour), (0...59).contains(minute),
+                  let day = calendar.date(byAdding: .day, value: days, to: now),
+                  let date = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day),
+                  date > now else { return nil }
+            return date
         }
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
         guard let match = detector?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let date = match.date, date > now else { return nil }
         return date
+    }
+
+    /// 「下午三点」换成「下午3点」。只认跟在日子或时段后面的数字，避免把「三点建议」当成钟点。
+    static func arabicHours(_ text: String) -> String {
+        var result = text.replacingOccurrences(of: "今晚", with: "今天晚上")
+            .replacingOccurrences(of: "明晚", with: "明天晚上").replacingOccurrences(of: "明早", with: "明天早上")
+        let names = ["十二", "十一", "十", "九", "八", "七", "六", "五", "四", "三", "两", "二", "一"]
+        let values = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 2, 1]
+        for (name, value) in zip(names, values) {
+            result = result.replacingOccurrences(of: "(?<=今天|明天|后天|凌晨|早上|上午|中午|下午|傍晚|晚上)\\s*\(name)点", with: "\(value)点", options: .regularExpression)
+        }
+        return result
     }
 }
 
@@ -558,6 +592,8 @@ struct Library: Codable, Equatable {
     var entries: [Entry] = []
     var intents: [Intent] = []
     var conflicts: [String: Entry] = [:]
+    /// 记录冲突里被服务端拒绝的那次请求。旧版本的资料库没有这一项。
+    var conflictPatches: [String: WireRequest]?
     var failedIntents: [Intent] = []
     var excerpts: [Excerpt] = []
     var settings = Settings()

@@ -1,15 +1,14 @@
 package app.shiye.mobile
 
 import org.json.JSONObject
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 /** 待办时间的展示文字。全部是纯函数。 */
@@ -79,10 +78,8 @@ internal object TodoTime {
 
 internal fun instantOf(value: String): Instant? = epoch(value)?.let(Instant::ofEpochMilli)
 
-/** 时间选择面板的数据。 */
+/** 时盘的取值规则，和 macOS 端 `ReminderPick` 一致。 */
 internal object TimePick {
-    data class Preset(val title: String, val at: ZonedDateTime)
-
     private fun ceilMinute(value: ZonedDateTime): ZonedDateTime {
         val floor = value.truncatedTo(ChronoUnit.MINUTES)
         return if (floor == value) floor else floor.plusMinutes(1)
@@ -93,19 +90,39 @@ internal object TimePick {
         return if (known != null && known.isAfter(now)) known else ceilMinute(now.plusHours(1))
     }
 
-    fun presets(now: ZonedDateTime): List<Preset> {
-        val today = now.toLocalDate()
-        fun at(day: LocalDate, hour: Int) = day.atTime(hour, 0).atZone(now.zone)
-        return buildList {
-            add(Preset("一小时后", ceilMinute(now.plusHours(1))))
-            val tonight = at(today, 20).isAfter(now)
-            if (tonight) add(Preset("今晚", at(today, 20)))
-            add(Preset("明早", at(today.plusDays(1), 9)))
-            // 今晚已经过去时补一个后天上午，保持四个常用时间。
-            if (!tonight) add(Preset("后天上午", at(today.plusDays(2), 9)))
-            add(Preset("下周一", at(today.with(TemporalAdjusters.next(DayOfWeek.MONDAY)), 9)))
-        }
+    /** 已经过去的时间挪到下一个合理的钟点：9、14、18、20 点，再晚取下一个整点。 */
+    fun bump(value: ZonedDateTime, now: ZonedDateTime): ZonedDateTime {
+        if (value.isAfter(now)) return value
+        return listOf(9, 14, 18, 20, 21, 22, 23).map { now.toLocalDate().atTime(it, 0).atZone(now.zone) }
+            .firstOrNull { it.isAfter(now) } ?: ceilMinute(now.plusMinutes(10))
     }
+
+    /** 换日期时沿用钟点；还没定过时间就从上午九点起。 */
+    fun on(day: LocalDate, keeping: ZonedDateTime?, now: ZonedDateTime): ZonedDateTime =
+        bump(day.atTime(keeping?.toLocalTime() ?: LocalTime.of(9, 0)).atZone(now.zone), now)
+
+    private fun soonest(now: ZonedDateTime): ZonedDateTime {
+        val floor = now.truncatedTo(ChronoUnit.MINUTES)
+        return floor.plusMinutes(5L - floor.minute % 5)
+    }
+
+    /** 按五分钟对齐前后挪动，不早于现在。 */
+    fun nudge(value: ZonedDateTime, direction: Int, now: ZonedDateTime): ZonedDateTime {
+        val minute = value.truncatedTo(ChronoUnit.MINUTES)
+        val rest = minute.minute % 5
+        val next = if (direction > 0) minute.plusMinutes(5L - rest)
+        else minute.minusMinutes(if (rest == 0) 5L else rest.toLong())
+        return maxOf(next, soonest(now))
+    }
+
+    /** 时刻尺覆盖 06:00 到 24:00，按一刻钟对齐。 */
+    fun ruler(fraction: Float, day: LocalDate, now: ZonedDateTime): ZonedDateTime {
+        val minutes = (360 + Math.round(fraction * 1080 / 15) * 15).coerceIn(360, 1425)
+        return maxOf(day.atTime(minutes / 60, minutes % 60).atZone(now.zone), soonest(now))
+    }
+
+    fun fraction(value: ZonedDateTime): Float =
+        ((value.hour * 60 + value.minute - 360) / 1080f).coerceIn(0f, 1f)
 }
 
 /** 这条待办的提醒时区；待确认的建议时间可能带自己的时区。 */

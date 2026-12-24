@@ -168,11 +168,6 @@ struct ReminderPresentation: Equatable {
 // MARK: - 时间选择的数据
 
 enum ReminderPick {
-    struct Preset: Equatable {
-        let title: String
-        let date: Date
-    }
-
     /// 时间按分钟记，不带秒。
     static func minute(_ date: Date, roundingUp: Bool = false) -> Date {
         let value = date.timeIntervalSinceReferenceDate / 60
@@ -188,19 +183,44 @@ enum ReminderPick {
         calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
     }
 
-    static func presets(now: Date, calendar: Calendar) -> [Preset] {
-        var result = [Preset(title: "一小时后", date: minute(now.addingTimeInterval(3600), roundingUp: true))]
+    /// 已经过去的时间挪到下一个合理的钟点：9、14、18、20 点，再晚取下一个整点。
+    static func bump(_ date: Date, now: Date, calendar: Calendar) -> Date {
+        if date > now { return date }
         let today = calendar.startOfDay(for: now)
-        let tonight = date(day: today, hour: 20, minute: 0, calendar: calendar)
-        if tonight > now { result.append(Preset(title: "今晚", date: tonight)) }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) {
-            result.append(Preset(title: "明早", date: date(day: tomorrow, hour: 9, minute: 0, calendar: calendar)))
+        for hour in [9, 14, 18, 20] + Array(21...23) {
+            let candidate = self.date(day: today, hour: hour, minute: 0, calendar: calendar)
+            if candidate > now { return candidate }
         }
-        if let monday = calendar.nextDate(after: date(day: today, hour: 12, minute: 0, calendar: calendar),
-                                          matching: DateComponents(weekday: 2), matchingPolicy: .nextTime) {
-            result.append(Preset(title: "下周一", date: date(day: monday, hour: 9, minute: 0, calendar: calendar)))
-        }
-        return result
+        return minute(now.addingTimeInterval(600), roundingUp: true)
+    }
+
+    /// 换日期时沿用钟点；还没定过时间就从上午九点起。
+    static func on(day: Date, keeping value: Date?, now: Date, calendar: Calendar) -> Date {
+        let hour = value.map { calendar.component(.hour, from: $0) } ?? 9
+        let min = value.map { calendar.component(.minute, from: $0) } ?? 0
+        return bump(date(day: day, hour: hour, minute: min, calendar: calendar), now: now, calendar: calendar)
+    }
+
+    /// 按五分钟对齐前后挪动，不早于现在。
+    static func nudge(_ value: Date, by direction: Int, now: Date) -> Date {
+        let slot = value.timeIntervalSinceReferenceDate / 300
+        let next = direction > 0 ? slot.rounded(.down) + 1 : slot.rounded(.up) - 1
+        return max(Date(timeIntervalSinceReferenceDate: next * 300), soonest(now))
+    }
+
+    private static func soonest(_ now: Date) -> Date {
+        Date(timeIntervalSinceReferenceDate: ((now.timeIntervalSinceReferenceDate / 300).rounded(.down) + 1) * 300)
+    }
+
+    /// 时刻尺覆盖 06:00 到 24:00，按一刻钟对齐。
+    static func ruler(_ fraction: Double, day: Date, now: Date, calendar: Calendar) -> Date {
+        let minutes = min(1425, max(360, 360 + Int((fraction * 1080 / 15).rounded()) * 15))
+        return max(date(day: day, hour: minutes / 60, minute: minutes % 60, calendar: calendar), soonest(now))
+    }
+
+    static func fraction(_ date: Date, calendar: Calendar) -> Double {
+        let minutes = calendar.component(.hour, from: date) * 60 + calendar.component(.minute, from: date)
+        return min(1, max(0, Double(minutes - 360) / 1080))
     }
 
     static func monthStart(_ date: Date, calendar: Calendar) -> Date {
@@ -215,12 +235,6 @@ enum ReminderPick {
         let total = (lead + count + 6) / 7 * 7
         let days = (0..<total).compactMap { calendar.date(byAdding: .day, value: $0 - lead, to: first) }
         return stride(from: 0, to: days.count, by: 7).map { Array(days[$0..<min($0 + 7, days.count)]) }
-    }
-
-    /// 按步长上下调整并回绕：分钟从 50 加一步到 55，从 52 加一步也到 55。
-    static func step(_ value: Int, by direction: Int, step: Int, modulo: Int) -> Int {
-        let snapped = direction > 0 ? (value / step + 1) * step : ((value + step - 1) / step - 1) * step
-        return (snapped % modulo + modulo) % modulo
     }
 }
 
@@ -329,247 +343,54 @@ struct ReminderHistory: View {
     }
 }
 
-// MARK: - 时间选择弹窗
+// MARK: - 改提醒时间
 
 struct ReminderPickerSheet: View {
     let title: String
+    let existing: Date?
     let confirm: (Date) -> Void
-    let cancel: () -> Void
+    var remove: (() -> Void)?
     private let calendar: Calendar
+    @State private var value: Date
 
-    @State private var day: Date
-    @State private var hour: Int
-    @State private var minute: Int
-    @State private var month: Date
-
-    init(title: String, existing: Date?, confirm: @escaping (Date) -> Void, cancel: @escaping () -> Void) {
+    init(title: String, existing: Date?, confirm: @escaping (Date) -> Void, remove: (() -> Void)? = nil) {
         self.title = title
+        self.existing = existing
         self.confirm = confirm
-        self.cancel = cancel
-        let calendar = TodoTime.calendar(TimeZone.current.identifier)
-        self.calendar = calendar
-        let initial = ReminderPick.initial(existing: existing, now: Date())
-        _day = State(initialValue: calendar.startOfDay(for: initial))
-        _hour = State(initialValue: calendar.component(.hour, from: initial))
-        _minute = State(initialValue: calendar.component(.minute, from: initial))
-        _month = State(initialValue: ReminderPick.monthStart(initial, calendar: calendar))
+        self.remove = remove
+        calendar = TodoTime.calendar(TimeZone.current.identifier)
+        _value = State(initialValue: ReminderPick.initial(existing: existing, now: Date()))
     }
-
-    private var selected: Date { ReminderPick.date(day: day, hour: hour, minute: minute, calendar: calendar) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
-            content(now: context.date)
-        }
-        .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 18)
-        .frame(width: 400)
-        .background(Palette.paper)
-        .foregroundStyle(Palette.ink)
-    }
-
-    private func content(now: Date) -> some View {
-        let past = selected <= now
-        return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("确认提醒时间").font(Palette.title(20).weight(.bold)).foregroundStyle(Palette.green)
-                Text(title).font(Palette.sans(12)).foregroundStyle(Palette.muted).lineLimit(1)
-            }
-            presets(now: now)
-            monthView(now: now)
-            timeRow
-            summary(now: now, past: past)
-            HStack(spacing: 8) {
-                Spacer()
-                ActionButton(title: "取消", face: .quiet, action: cancel).keyboardShortcut(.cancelAction)
-                ActionButton(title: "确认时间", face: .solid) { confirm(selected) }
+            let now = context.date
+            let past = value <= now
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(existing == nil ? "定个时间" : "调整提醒时间")
+                        .font(Palette.title(18).weight(.bold)).foregroundStyle(Palette.green)
+                    Text(title).font(Palette.sans(12)).foregroundStyle(Palette.muted).lineLimit(1)
+                }
+                ReminderDial(value: value, now: now, calendar: calendar, set: { value = $0 },
+                             clearTitle: "取消提醒", clear: remove)
+                HStack(spacing: 8) {
+                    Spacer()
+                    if let existing, existing > now, ReminderPick.minute(existing) != value {
+                        ActionButton(title: "恢复原时间", face: .quiet) { value = ReminderPick.minute(existing) }
+                    }
+                    ActionButton(title: "定在 " + TodoTime.headline(value, now: now, calendar: calendar), face: .solid) {
+                        confirm(value)
+                    }
                     .disabled(past)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("reminder-confirm")
-            }
-        }
-    }
-
-    private func select(_ date: Date) {
-        day = calendar.startOfDay(for: date)
-        hour = calendar.component(.hour, from: date)
-        minute = calendar.component(.minute, from: date)
-        month = ReminderPick.monthStart(date, calendar: calendar)
-    }
-
-    private func presets(now: Date) -> some View {
-        HStack(spacing: 8) {
-            ForEach(ReminderPick.presets(now: now, calendar: calendar), id: \.title) { preset in
-                let on = preset.date == selected
-                Button { select(preset.date) } label: {
-                    VStack(spacing: 1) {
-                        Text(preset.title).font(Palette.sans(12.5).weight(.semibold))
-                            .foregroundStyle(on ? Palette.green : Palette.ink)
-                        Text(TodoTime.format(preset.date, "HH:mm", calendar)).font(Palette.sans(11))
-                            .foregroundStyle(Palette.muted)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(on ? Palette.selected : Palette.card, in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(on ? Palette.green : Palette.line, lineWidth: 1))
-                    .contentShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
-                .pointer()
-                .accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-    }
-
-    private func monthView(now: Date) -> some View {
-        let today = calendar.startOfDay(for: now)
-        let atFirst = month <= ReminderPick.monthStart(now, calendar: calendar)
-        return VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Text(TodoTime.format(month, "yyyy 年 M 月", calendar)).font(Palette.sans(13.5).weight(.semibold))
-                Spacer()
-                stepButton("chevron.left", label: "上个月", disabled: atFirst) { shiftMonth(-1) }
-                stepButton("chevron.right", label: "下个月", disabled: false) { shiftMonth(1) }
-            }
-            .padding(.bottom, 4)
-            HStack(spacing: 0) {
-                ForEach(["一", "二", "三", "四", "五", "六", "日"], id: \.self) { name in
-                    Text(name).font(Palette.sans(11).weight(.medium)).foregroundStyle(Palette.muted)
-                        .frame(maxWidth: .infinity, minHeight: 20)
-                }
-            }
-            ForEach(ReminderPick.weeks(month: month, calendar: calendar), id: \.first) { week in
-                HStack(spacing: 0) {
-                    ForEach(week, id: \.self) { date in dayCell(date, today: today) }
                 }
             }
         }
-    }
-
-    private func dayCell(_ date: Date, today: Date) -> some View {
-        let past = date < today
-        let inMonth = calendar.isDate(date, equalTo: month, toGranularity: .month)
-        let on = date == day && inMonth
-        return Button { day = date; month = ReminderPick.monthStart(date, calendar: calendar) } label: {
-            Text("\(calendar.component(.day, from: date))")
-                .font(Palette.sans(12.5).weight(on ? .semibold : .regular))
-                .foregroundStyle(on ? Palette.onGreen : past || !inMonth ? Palette.muted : Palette.ink)
-                .opacity(on ? 1 : past ? 0.4 : inMonth ? 1 : 0.65)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(on ? Palette.green : .clear))
-                .overlay { if date == today && !on { Circle().strokeBorder(Palette.green, lineWidth: 1) } }
-                .frame(maxWidth: .infinity, minHeight: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointer(disabled: past)
-        .accessibilityLabel(TodoTime.format(date, "M 月 d 日 EEEE", calendar))
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    private func shiftMonth(_ value: Int) {
-        month = calendar.date(byAdding: .month, value: value, to: month) ?? month
-    }
-
-    private func stepButton(_ icon: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(disabled ? Palette.line : Palette.green)
-                .frame(width: 26, height: 26)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line, lineWidth: 1))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointer(disabled: disabled)
-        .accessibilityLabel(label)
-    }
-
-    private var timeRow: some View {
-        HStack(spacing: 6) {
-            TimeField(label: "时", value: $hour, step: 1, modulo: 24)
-            Text(":").font(Palette.sans(15).weight(.semibold)).foregroundStyle(Palette.muted)
-            TimeField(label: "分", value: $minute, step: 5, modulo: 60)
-            Spacer(minLength: 8)
-            ForEach([9, 14, 20], id: \.self) { value in
-                let on = hour == value && minute == 0
-                Button { hour = value; minute = 0 } label: {
-                    Text(String(format: "%02d:00", value)).font(Palette.sans(11.5).weight(.medium))
-                        .foregroundStyle(on ? Palette.green : Palette.muted)
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(Capsule().fill(on ? Palette.selected : .clear))
-                        .overlay { if !on { Capsule().strokeBorder(Palette.line, lineWidth: 1) } }
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .pointer()
-            }
-        }
-    }
-
-    private func summary(now: Date, past: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(TodoTime.format(selected, (calendar.isDate(selected, equalTo: now, toGranularity: .year) ? "" : "yyyy 年 ")
-                                     + "M 月 d 日 EEEE HH:mm", calendar))
-                    .font(Palette.sans(13.5).weight(.semibold))
-                    .foregroundStyle(past ? Palette.rust : Palette.green)
-                Spacer(minLength: 8)
-                if !past {
-                    Text(TodoTime.relative(selected, now: now, calendar: calendar)).font(Palette.sans(12)).foregroundStyle(Palette.muted)
-                }
-            }
-            Text(past ? "这个时间已经过去，请选一个之后的时间。" : TodoTime.zoneName(calendar.timeZone))
-                .font(Palette.sans(11.5))
-                .foregroundStyle(past ? Palette.rust : Palette.muted)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(past ? Palette.warm : Palette.selected, in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-/// 两位数字输入框：可直接键入，也可点上下箭头。
-private struct TimeField: View {
-    let label: String
-    @Binding var value: Int
-    let step: Int
-    let modulo: Int
-    @State private var text = ""
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 2) {
-            TextField("", text: $text)
-                .textFieldStyle(.plain)
-                .font(Palette.sans(15).weight(.semibold))
-                .foregroundStyle(Palette.ink)
-                .focused($focused)
-                .frame(width: 26)
-                .accessibilityLabel(label)
-                .onChange(of: text) { _, new in
-                    let digits = String(new.filter(\.isNumber).suffix(2))
-                    if digits != new { text = digits; return }
-                    if let number = Int(digits), number < modulo { value = number }
-                }
-            VStack(spacing: 0) {
-                arrow("chevron.up", "\(label)加", 1)
-                arrow("chevron.down", "\(label)减", -1)
-            }
-        }
-        .padding(.leading, 10).padding(.trailing, 4)
-        .frame(height: 32)
-        .background(Palette.card, in: RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(focused ? Palette.green : Palette.line, lineWidth: focused ? 2 : 1))
-        .onAppear { text = String(format: "%02d", value) }
-        .onChange(of: value) { _, new in if Int(text) != new { text = String(format: "%02d", new) } }
-        .onChange(of: focused) { _, now in if !now { text = String(format: "%02d", value) } }
-    }
-
-    private func arrow(_ icon: String, _ name: String, _ direction: Int) -> some View {
-        Button { value = ReminderPick.step(value, by: direction, step: step, modulo: modulo) } label: {
-            Image(systemName: icon).font(.system(size: 8, weight: .semibold)).foregroundStyle(Palette.muted)
-                .frame(width: 18, height: 14)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointer()
-        .accessibilityLabel(name)
+        .padding(20)
+        .frame(width: 340)
+        .background(Palette.paper)
+        .foregroundStyle(Palette.ink)
     }
 }

@@ -187,6 +187,27 @@ def test_archive_keeps_searchable(phone, capture):
     assert phone("GET", "/v1/search?q=夜班交接")["hits"][0]["item_id"] == i
 
 
+def test_cleared_body_is_not_searchable_until_rewritten(phone, capture):
+    i = capture("夜班交接\n铜制校验尺放在三号柜", title="夜班交接")["id"]
+    found = lambda q: [h["field"] for h in phone("GET", f"/v1/search?q={q}")["hits"]]  # noqa: E731
+    assert found("铜制校验尺") == ["body"]
+    x = phone("PATCH", f"/v1/items/{i}", {"base_version": 1, "body_text": ""})
+    assert "铜制校验尺" in x["raw_text"]  # 原文按契约保留
+    assert found("铜制校验尺") == [] and found("夜班交接") == ["title"]
+    phone("PATCH", f"/v1/items/{i}", {"base_version": x["version"], "body_text": "改放五号柜"})
+    assert "body" in found("改放五号柜") and found("铜制校验尺") == ["body"]
+
+
+def test_upgrade_drops_indexed_text_of_cleared_bodies(phone, capture):
+    from shiye import db
+    cleared, kept = (capture(f"标题\n铜制校验尺 {n}", title="标题")["id"] for n in range(2))
+    upgrade = (db.MIGRATIONS / "0010_cleared_body_index.sql").read_text("utf-8")
+    with db.tx() as c:  # 旧版本留下的状态：正文已清空，原文片段还在索引里
+        c.execute("UPDATE items SET body_text = E' \\n', body_edited = true WHERE id = %s", (cleared,))
+        c.execute(upgrade)
+    assert {h["item_id"] for h in phone("GET", "/v1/search?q=铜制校验尺")["hits"]} == {kept}
+
+
 def test_list_pagination(phone, capture):
     ids = {capture(f"记录 {n}，也许有用")["id"] for n in range(7)}
     seen, tok = [], ""

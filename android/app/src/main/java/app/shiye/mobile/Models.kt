@@ -43,7 +43,15 @@ enum class Kind(val label: String) {
 object Capture {
     private val links = Regex("""https?://[^\s<>《》“”]+""", RegexOption.IGNORE_CASE)
     private val task = Regex("提醒我|记得|待办|别忘了|要记得")
-    private val time = Regex("""(今天|明天|后天)?\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|点(?:(\d{1,2})分?)?)""")
+    private val time = Regex("""(今天|明天|后天)?\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d{1,2})(?:[:：](\d{2})|点(半|\d{1,2})?)""")
+    private val spokenHour = Regex("(?<=今天|明天|后天|凌晨|早上|上午|中午|下午|傍晚|晚上)\\s*(十二|十一|十|九|八|七|六|五|四|三|两|二|一)点")
+    private val spokenHours = mapOf("十二" to 12, "十一" to 11, "十" to 10, "九" to 9, "八" to 8, "七" to 7, "六" to 6,
+        "五" to 5, "四" to 4, "三" to 3, "两" to 2, "二" to 2, "一" to 1)
+
+    /** 「下午三点」换成「下午3点」。只认跟在日子或时段后面的数字，避免把「三点建议」当成钟点。 */
+    private fun arabicHours(text: String): String = spokenHour.replace(
+        text.replace("今晚", "今天晚上").replace("明晚", "明天晚上").replace("明早", "明天早上")
+    ) { "${spokenHours.getValue(it.groupValues[1])}点" }
 
     fun link(text: String): String = links.find(text)?.value?.trimEnd('。', '，', '！', '？', '.', ',', ')', '）').orEmpty()
 
@@ -88,7 +96,8 @@ object Capture {
             if (query.isEmpty()) "" else "?$query"
     }
 
-    fun suggested(sentence: String, current: ZonedDateTime): ZonedDateTime? {
+    fun suggested(text: String, current: ZonedDateTime): ZonedDateTime? {
+        val sentence = arabicHours(text)
         val relative = Regex("""(\d{1,4})\s*(分钟|小时)后""").find(sentence)
         if (relative != null) {
             val amount = relative.groupValues[1].toLong()
@@ -104,7 +113,8 @@ object Capture {
         val dayPart = listOf("凌晨", "早上", "上午", "中午", "下午", "傍晚", "晚上")
             .firstOrNull { it in sentence }
         val hour = match?.groupValues?.get(3)?.toIntOrNull()
-        val minute = match?.groupValues?.drop(4)?.firstOrNull(String::isNotBlank)?.toIntOrNull() ?: 0
+        val minute = match?.groupValues?.drop(4)?.firstOrNull(String::isNotBlank)
+            ?.let { if (it == "半") 30 else it.toIntOrNull() } ?: 0
         val adjusted = when {
             hour != null && hour in 1..11 && dayPart in listOf("中午", "下午", "傍晚", "晚上") -> hour + 12
             hour != null -> hour

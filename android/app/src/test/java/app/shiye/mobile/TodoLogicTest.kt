@@ -37,16 +37,39 @@ class TodoLogicTest {
     }
 
     @Test
-    fun presetsAndInitialTime() {
-        val presets = TimePick.presets(now.atZone(zone))
-        assertEquals(listOf("一小时后", "今晚", "明早", "下周一"), presets.map { it.title })
-        assertEquals(at(28, 9), presets.last().at.toInstant())
-        val late = TimePick.presets(at(22, 21).atZone(zone))
-        assertEquals(listOf("一小时后", "明早", "后天上午", "下周一"), late.map { it.title })
-        assertEquals(at(24, 9), late[2].at.toInstant())
+    fun pickedTimeStaysInFuture() {
+        val current = now.atZone(zone)
+        fun t(day: Int, hour: Int, minute: Int = 0) = at(day, hour, minute).atZone(zone)
+        assertEquals(at(23, 15), TimePick.initial(at(23, 15), current).toInstant())
+        assertEquals(at(22, 15, 13), TimePick.initial(at(22, 9), current).toInstant())
+        assertEquals(t(22, 18), TimePick.bump(t(22, 9), current))
+        assertEquals(t(22, 21), TimePick.bump(t(22, 9), t(22, 20, 30)))
+        assertEquals(t(23, 9), TimePick.on(t(23, 0).toLocalDate(), null, current))
+        assertEquals(t(22, 15), TimePick.on(current.toLocalDate(), t(23, 15), current))
+        assertEquals(t(22, 15, 5), TimePick.nudge(t(22, 15, 2), 1, current))
+        assertEquals(t(22, 15), TimePick.nudge(t(22, 15, 2), -1, current))
+        assertEquals(t(23, 15), TimePick.ruler(0.5f, t(23, 8).toLocalDate(), current))
+        assertEquals(t(23, 23, 45), TimePick.ruler(1f, t(23, 8).toLocalDate(), current))
+    }
 
-        assertEquals(at(23, 15), TimePick.initial(at(23, 15), now.atZone(zone)).toInstant())
-        assertEquals(at(22, 15, 13), TimePick.initial(at(22, 9), now.atZone(zone)).toInstant())
+    @Test
+    fun timeWrittenInChineseIsRecognised() {
+        val current = at(22, 14, 13).atZone(zone)
+        fun read(text: String) = Capture.suggested(text, current)?.toInstant()
+        assertEquals(at(23, 15), read("明天下午三点交清单"))
+        assertEquals(at(23, 17, 30), read("明天下午五点半开会"))
+        assertEquals(at(22, 20), read("今晚8点打电话"))
+        assertNull(read("还有三点要改"))
+    }
+
+    @Test
+    fun draftTimeFollowsTextUntilPickedByHand() {
+        val current = at(22, 14, 13).atZone(zone)
+        val draft = QuickDraft(text = "明天下午三点交清单", chosen = Kind.task)
+        assertEquals(at(23, 15), draft.reminder(current))
+        assertEquals(at(24, 9), draft.copy(remindAt = at(24, 9).toString()).reminder(current))
+        assertNull(draft.copy(remindOff = true).reminder(current))
+        assertEquals(draft.copy(remindOff = true), QuickDraft.decode(draft.copy(remindOff = true).encode()))
     }
 
     @Test

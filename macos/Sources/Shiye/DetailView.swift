@@ -549,11 +549,6 @@ struct DetailView: View {
         .task(id: entry.snapshotId) { await store.loadDetails(entry.id) }
         .sheet(isPresented: $showSupplement) { manualSheet }
         .sheet(isPresented: $showCaptureCorrection) { correctionSheet }
-        .sheet(isPresented: $showDate) {
-            ReminderPickerSheet(title: entry.displayTitle, existing: entry.reminder?.date,
-                                confirm: { updateReminder(.scheduled, date: $0); showDate = false },
-                                cancel: { showDate = false })
-        }
         .confirmationDialog("删除这条记录？", isPresented: $showDelete, titleVisibility: .visible) {
             Button("删除记录", role: .destructive) { store.delete(entry); Task { await store.sync() } }
             Button("取消", role: .cancel) {}
@@ -1180,9 +1175,16 @@ struct DetailView: View {
     }
 
     private func conflictCard(_ conflict: Entry) -> some View {
-        let reminderDraft = Store.isReminderDraft(conflict, server: entry)
+        let reminderDraft = !store.isRecordConflict(entry.id)
         let summary = Store.reminderDraftSummary(conflict, server: entry)
-        let redo = reminderDraft ? summary.redo : Store.recordDraftDiffers(conflict, server: entry) ? "重做本机修改" : nil
+        let (local, server) = store.conflictSides(entry)
+        let redoRecord = local.kind != server.kind || local.title != server.title || local.bodyText != server.bodyText
+            || local.archived != server.archived || (local.bookmarked ?? false) != (server.bookmarked ?? false)
+        let redo = reminderDraft ? summary.redo : redoRecord ? "重做本机修改" : nil
+        func body(_ text: String?) -> String { text.flatMap { $0.isEmpty ? nil : $0 } ?? "（空）" }
+        // 本机有排队的提醒修改时，当前记录上显示的是它，不能当成服务器状态
+        let reminderPending = store.library.intents.contains { $0.entryId == entry.id && Store.reminderChange($0) }
+        let serverTask = entry.kind == .task && !reminderPending ? entry : server
         return VStack(alignment: .leading, spacing: 9) {
             if reminderDraft {
                 Text("提醒冲突（已按服务器状态更新提醒）")
@@ -1191,11 +1193,20 @@ struct DetailView: View {
                 if let message = conflict.reminderConflict { Text(message).foregroundStyle(Palette.muted) }
             } else {
                 Text("这条记录在另一台设备上改过。")
-                Text("本机修改 · \(conflict.kind.label) · \(conflict.archived ? "归档" : "收件箱")")
-                Text("服务器版本 · \(entry.kind.label) · \(entry.archived ? "归档" : "收件箱")\(entry.kind == .task ? " · " + summary.server : "")")
+                Text("本机修改 · \(local.kind.label) · \(local.archived ? "归档" : "收件箱")")
+                Text("服务器版本 · \(server.kind.label) · \(server.archived ? "归档" : "收件箱")\(server.kind == .task ? " · " + Store.serverState(serverTask) : "")")
+                if local.title != server.title {
+                    Text("本机标题 · \(local.title)").lineLimit(2)
+                    Text("服务器标题 · \(server.title)").lineLimit(2)
+                }
+                if local.bodyText != server.bodyText {
+                    Text("本机正文 · \(body(local.bodyText))").lineLimit(3)
+                    Text("服务器正文 · \(body(server.bodyText))").lineLimit(3)
+                }
+                Text("选好之前，之后改的类型、归档和提醒只存本机。").foregroundStyle(Palette.muted)
             }
             HStack {
-                ActionButton(title: "采用服务器版本") { store.resolve(entry.id, useLocal: false) }
+                ActionButton(title: "采用服务器版本") { store.resolve(entry.id, useLocal: false); Task { await store.sync() } }
                 if let redo {
                     ActionButton(title: redo) { store.resolve(entry.id, useLocal: true); Task { await store.sync() } }
                 }
@@ -1208,6 +1219,12 @@ struct DetailView: View {
             let card = reminderPresentation(now: context.date)
             VStack(alignment: .leading, spacing: 20) {
                 ReminderCard(card: card, confirmEnabled: (entry.reminder?.date ?? .distantPast) > context.date, perform: perform)
+                    .popover(isPresented: $showDate, arrowEdge: .trailing) {
+                        ReminderPickerSheet(title: entry.displayTitle, existing: entry.reminder?.date,
+                                            confirm: { updateReminder(.scheduled, date: $0); showDate = false },
+                                            remove: entry.reminder?.status == .scheduled
+                                                ? { updateReminder(.undated); showDate = false } : nil)
+                    }
                 if let history = entry.reminder?.history, !history.isEmpty {
                     ReminderHistory(lines: history)
                 }

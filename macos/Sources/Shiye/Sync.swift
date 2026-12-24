@@ -74,7 +74,8 @@ extension Store {
             }
             while let intent = library.intents.first(where: isEligibleForPush) {
                 do { try await push(intent, through: api) }
-                catch let error as ServerFailure where error.code == "invalid_state" && isReminderRequest(intent) {
+                catch let error as ServerFailure where error.code == "invalid_state" && isReminderRequest(intent)
+                    && !isRecordConflict(intent.entryId) { // 记录冲突还在时不能顶掉它的副本
                     // 这类拒绝不带现值，先取服务器上的记录再生成冲突说明
                     let current = try await api.request("GET", "/items/\(intent.entryId.wire)")
                     guard applyConflict(error, intent: intent, current: current) else { throw error }
@@ -117,7 +118,28 @@ extension Store {
         let blocked = library.failedIntents.contains {
             $0.entryId == intent.entryId && $0.action == .upsert && $0.previous == nil
         }
-        return !blocked
+        return !blocked && !waitsForResolution(intent)
+    }
+
+    /// 记录冲突还没选版本时，本条的记录修改、分析和提醒先不发，选服务器版本时才撤得回。
+    /// 书签、已读、待办状态和删除照常发送。
+    private func waitsForResolution(_ intent: Intent) -> Bool {
+        guard isRecordConflict(intent.entryId), intent.entry?.deleted != true else { return false }
+        if intent.action == .analyze { return true }
+        if let fields = recordFields(intent) { return !Self.isFlagsOnly(fields) }
+        guard intent.action == .upsert, let path = (intent.wire ?? (try? wire(for: intent)))?.path else { return false }
+        // 服务器还不认为它是待办时（改类型的请求也在等），状态请求会被拒绝
+        if path.hasSuffix("/task-status") {
+            return library.remoteEntries.first { $0.id == intent.entryId }?.kind != .task
+        }
+        return path.contains("/reminder")
+    }
+
+    func isRecordConflict(_ id: UUID) -> Bool {
+        guard let draft = library.conflicts[id.wire] else { return false }
+        if library.conflictPatches?[id.wire] != nil { return true }
+        guard let server = library.entries.first(where: { $0.id == id }) else { return false }
+        return !Self.isReminderDraft(draft, server: server)
     }
 
     private func pull(_ api: API) async throws {
@@ -300,6 +322,7 @@ extension Store {
         db.intents.removeAll { $0.entryId == id }
         db.failedIntents.removeAll { $0.entryId == id }
         db.conflicts.removeValue(forKey: id.wire)
+        db.conflictPatches?[id.wire] = nil
     }
 
     static func onlyReadDiffers(_ entry: Entry?, _ previous: Entry) -> Bool {
@@ -324,6 +347,7 @@ extension Store {
         let reminderRequest = isReminderRequest(intent)
         let remote = library.remoteEntries.first { $0.id == intent.entryId }
         let saved = transaction { db in
+            let sent = db.intents.first { $0.id == intent.id }?.wire ?? intent.wire
             db.intents.removeAll { $0.id == intent.id }
             if error.code == "item_deleted" {
                 Self.tombstone(intent.entryId, in: &db)
@@ -348,6 +372,10 @@ extension Store {
             // 已读标记后写生效，没有需要用户处理的冲突
             if let previous = intent.previous, Self.onlyReadDiffers(intent.entry, previous) { return }
             db.conflicts[intent.entryId.wire] = local
+            if !reminderRequest, let sent, Self.recordFields(sent, of: intent.entryId) != nil {
+                if db.conflictPatches == nil { db.conflictPatches = [:] }
+                db.conflictPatches?[intent.entryId.wire] = sent
+            }
         }
         if saved { notice = error.message }
         return saved
@@ -433,31 +461,187 @@ extension Store {
     }
 
     func resolve(_ id: UUID, useLocal: Bool) {
-        guard let conflict = library.conflicts[id.wire], var current = entries.first(where: { $0.id == id }) else { return }
-        if useLocal {
-            if Self.isReminderDraft(conflict, server: current) {
-                if !redoReminder(conflict, on: current) { return }
-            } else if Self.recordDraftDiffers(conflict, server: current) {
-                current.kind = conflict.kind
-                current.autoKind = false
-                current.archived = conflict.archived
-                current.bookmarked = conflict.bookmarked
-                if current.kind != .task { current.reminder = nil }
-                if !put(current) { return }
+        guard let conflict = library.conflicts[id.wire], let current = entries.first(where: { $0.id == id }) else { return }
+        if isRecordConflict(id) {
+            if useLocal { keepRecordEdits(current) } else { discardRecordEdits(current) }
+        } else if useLocal {
+            redoReminder(conflict, on: current)
+        } else {
+            transaction { $0.conflicts.removeValue(forKey: id.wire) }
+        }
+    }
+
+    // MARK: 记录冲突
+
+    private static func isFlagsOnly(_ fields: JSON) -> Bool { Set(fields.keys).isSubset(of: ["bookmarked", "read"]) }
+
+    /// 记录修改请求改了哪些字段（不含 base_version）；别的请求返回 nil。
+    private static func recordFields(_ wire: WireRequest, of id: UUID) -> JSON? {
+        guard wire.method == "PATCH", wire.path == "/items/\(id.wire)", let body = wire.body,
+              var fields = (try? JSONSerialization.jsonObject(with: body)) as? JSON else { return nil }
+        fields["base_version"] = nil
+        return fields
+    }
+
+    private func recordFields(_ intent: Intent) -> JSON? {
+        guard intent.action == .upsert, intent.previous != nil,
+              let wire = intent.wire ?? (try? wire(for: intent)) else { return nil }
+        return Self.recordFields(wire, of: intent.entryId)
+    }
+
+    private func pendingRecordEdits(_ id: UUID) -> [(intent: Intent, fields: JSON)] {
+        library.intents.filter { $0.entryId == id }.compactMap { intent in
+            recordFields(intent).map { (intent, $0) }
+        }
+    }
+
+    private static func overlay(_ fields: JSON, on entry: inout Entry) {
+        if let kind = fields.string("type").flatMap(Kind.init(rawValue:)) {
+            entry.kind = kind
+            entry.autoKind = false
+            if kind != .task { entry.reminder = nil }
+        }
+        if let title = fields.string("title") { entry.title = title }
+        if let body = fields.string("body_text") { entry.bodyText = body }
+        if let archived = fields["archived"] as? Bool { entry.archived = archived }
+        if let bookmarked = fields["bookmarked"] as? Bool { entry.bookmarked = bookmarked }
+        if let read = fields["read"] as? Bool { entry.read = read }
+    }
+
+    /// 服务器上已知的最新记录字段，不叠加本机待传的修改。
+    private func serverCopy(_ current: Entry) -> Entry {
+        library.remoteEntries.first { $0.id == current.id } ?? current
+    }
+
+    private func rejectedFields(_ id: UUID, server: Entry) -> JSON {
+        if let sent = library.conflictPatches?[id.wire], let fields = Self.recordFields(sent, of: id) { return fields }
+        // 旧版本的副本没记请求，只认卡片上写明的类型和归档
+        guard let draft = library.conflicts[id.wire] else { return [:] }
+        var fields: JSON = [:]
+        if draft.kind != server.kind { fields["type"] = draft.kind.rawValue }
+        if draft.archived != server.archived { fields["archived"] = draft.archived }
+        return fields
+    }
+
+    /// 同一字段只保留本机最后一次编辑。`rejected` 是被拒绝那次仍需重发的部分，`pending` 是排在后面的记录修改。
+    private func keptEdits(_ id: UUID, server: Entry) -> (rejected: JSON, pending: [(intent: Intent, fields: JSON)]) {
+        var covered: Set<String> = []
+        var pending: [(intent: Intent, fields: JSON)] = []
+        for edit in pendingRecordEdits(id).reversed() {
+            let survivors = edit.fields.filter { !covered.contains($0.key) }
+            covered.formUnion(edit.fields.keys)
+            // 单独的书签、已读按自己的顺序原样发送
+            if !Self.isFlagsOnly(edit.fields) { pending.append((edit.intent, survivors)) }
+        }
+        return (rejectedFields(id, server: server).filter { !covered.contains($0.key) }, pending.reversed())
+    }
+
+    /// 冲突卡片的两边。`local` 是重做本机修改后的样子。
+    func conflictSides(_ current: Entry) -> (local: Entry, server: Entry) {
+        let server = serverCopy(current)
+        let kept = keptEdits(current.id, server: server)
+        var local = server
+        Self.overlay(kept.rejected, on: &local)
+        for edit in kept.pending { Self.overlay(edit.fields, on: &local) }
+        return (local, server)
+    }
+
+    /// 每项修改留在原来的队列位置，改成基于最新服务器版本的请求，并换新的操作 ID。
+    private func keepRecordEdits(_ current: Entry) {
+        let id = current.id
+        let server = serverCopy(current)
+        let kept = keptEdits(id, server: server)
+        func request(_ fields: JSON) throws -> Intent? {
+            guard !fields.isEmpty else { return nil }
+            var previous = server
+            previous.reminder = current.reminder
+            var edited = previous
+            Self.overlay(fields, on: &edited)
+            var body = fields
+            body["base_version"] = server.version
+            return Intent(action: .upsert, entryId: id, entry: edited, previous: previous,
+                          wire: try API.wire("PATCH", "/items/\(id.wire)", body))
+        }
+        do {
+            let first = try request(kept.rejected)
+            let later = try kept.pending.map { (old: $0.intent.id, new: try request($0.fields)) }
+            var shown = current
+            Self.overlay(kept.rejected, on: &shown)
+            for edit in kept.pending { Self.overlay(edit.fields, on: &shown) }
+            if shown.kind == .task, shown.reminder == nil {
+                shown.reminder = library.conflicts[id.wire]?.reminder ?? Reminder()
+            }
+            transaction { db in
+                db.conflicts.removeValue(forKey: id.wire)
+                db.conflictPatches?[id.wire] = nil
+                for edit in later {
+                    guard let index = db.intents.firstIndex(where: { $0.id == edit.old }) else { continue }
+                    if let new = edit.new { db.intents[index] = new } else { db.intents.remove(at: index) }
+                }
+                if let first {
+                    db.intents.insert(first, at: db.intents.firstIndex { $0.entryId == id } ?? db.intents.endIndex)
+                }
+                if let row = db.entries.firstIndex(where: { $0.id == id }) { db.entries[row] = shown }
+            }
+        } catch { notice = "保存失败。\(error.localizedDescription)" }
+    }
+
+    /// 放弃被拒绝的修改和排在后面的记录修改；提醒、书签和已读照常发送。
+    private func discardRecordEdits(_ current: Entry) {
+        let id = current.id
+        let server = serverCopy(current)
+        let edits = pendingRecordEdits(id)
+        let dropped = edits.filter { !Self.isFlagsOnly($0.fields) }
+        var keys = Set(rejectedFields(id, server: server).keys)
+        for edit in dropped { keys.formUnion(edit.fields.keys) }
+        for edit in edits where Self.isFlagsOnly(edit.fields) { keys.subtract(edit.fields.keys) }
+        var removed = Set(dropped.map(\.intent.id))
+        var restored = current
+        if keys.contains("type") {
+            restored.kind = server.kind
+            restored.reminder = server.kind == .task ? current.reminder ?? server.reminder : nil
+            // 改类型时顺带排的提炼一起撤掉；用户点名要的思考方式保留
+            removed.formUnion(library.intents.filter {
+                $0.entryId == id && $0.action == .analyze && ($0.skill ?? .general) == .general
+            }.map(\.id))
+            restored.processingPending = server.processingPending
+            // 排队中的提醒仍会发送，并让它重新成为待办
+            if let reminder = library.intents.last(where: {
+                $0.entryId == id && !removed.contains($0.id) && Self.reminderChange($0)
+            })?.entry?.reminder {
+                restored.kind = .task
+                restored.reminder = reminder
             }
         }
-        transaction { $0.conflicts.removeValue(forKey: id.wire) }
+        if keys.contains("title") { restored.title = server.title }
+        if keys.contains("body_text") { restored.bodyText = server.bodyText }
+        if keys.contains("archived") { restored.archived = server.archived }
+        if keys.contains("bookmarked") { restored.bookmarked = server.bookmarked }
+        if keys.contains("read") { restored.read = server.read }
+        transaction { db in
+            db.conflicts.removeValue(forKey: id.wire)
+            db.conflictPatches?[id.wire] = nil
+            db.intents.removeAll { removed.contains($0.id) }
+            if let row = db.entries.firstIndex(where: { $0.id == id }) { db.entries[row] = restored }
+        }
     }
 
     /// 按服务器现值重新排队本机草稿。已结束的事项只有在用户点了“重新打开”后才会先提交打开。
-    private func redoReminder(_ draft: Entry, on server: Entry) -> Bool {
-        guard Self.reminderDraftSummary(draft, server: server).redo != nil, let wanted = draft.reminder else { return true }
+    private func redoReminder(_ draft: Entry, on server: Entry) {
+        func dismiss(_ db: inout Library) { db.conflicts.removeValue(forKey: server.id.wire) }
+        guard Self.reminderDraftSummary(draft, server: server).redo != nil, let wanted = draft.reminder else {
+            transaction { dismiss(&$0) }
+            return
+        }
         let item = "/items/\(server.id.wire)"
         let version = server.reminder?.version ?? wanted.version ?? 0
         var requests: [(String, String, JSON?)] = []
         switch wanted.status {
         case .scheduled:
-            guard let date = wanted.date else { return true }
+            guard let date = wanted.date else {
+                transaction { dismiss(&$0) }
+                return
+            }
             if Self.isClosed(server) { requests.append(("POST", item + "/task-status", ["status": "open"])) }
             requests.append(("PUT", item + "/reminder", ["base_version": version,
                 "remind_at": API.timestamp(date), "timezone": wanted.timezone]))
@@ -475,11 +659,12 @@ extension Store {
         reminder.date = wanted.date
         reminder.timezone = wanted.timezone
         edited.reminder = reminder
-        guard let wires = try? requests.map({ try API.wire($0.0, $0.1, $0.2) }) else { return false }
-        return transaction { db in
+        guard let wires = try? requests.map({ try API.wire($0.0, $0.1, $0.2) }) else { return }
+        transaction { db in
             guard let row = db.entries.firstIndex(where: { $0.id == server.id }) else { return }
             db.entries[row] = edited
             db.intents += wires.map { Intent(action: .upsert, entryId: server.id, entry: edited, previous: server, wire: $0) }
+            dismiss(&db)
         }
     }
 

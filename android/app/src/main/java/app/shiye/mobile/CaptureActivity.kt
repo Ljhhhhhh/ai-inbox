@@ -194,7 +194,11 @@ class CaptureActivity : ComponentActivity() {
                             onSend = {
                                 val input = draft.copy(think = false)
                                 val canThink = Network(this@CaptureActivity).everPaired
-                                save({ store.submitQuickDraft(input, canThink) }, containsNullCharacter(input.text))
+                                save({
+                                    store.submitQuickDraft(input, canThink).also { (id, duplicate) ->
+                                        if (!duplicate) Reminders.applyDraft(applicationContext, id, input)
+                                    }
+                                }, containsNullCharacter(input.text))
                             }
                         )
                         denied -> {

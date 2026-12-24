@@ -446,12 +446,17 @@ final class Store: ObservableObject {
     /// - Parameter fromPanel: 在浮窗里收下的。
     @discardableResult
     func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool,
-                 keepBlankBody: Bool = false, fromPanel: Bool = false) -> Bool {
+                 keepBlankBody: Bool = false, fromPanel: Bool = false, remind: Date?? = nil) -> Bool {
         let first = entries.isEmpty
         let count = library.entries.count
         guard record(text, kind: kind, audioId: audioId, attachments: attachments, thoughtful: thoughtful,
                      keepBlankBody: keepBlankBody) else { return false }
         guard library.entries.count > count else { return true }
+        // remind 为 nil 表示沿用「建议时间待确认」；界面上看得见时间的入口直接定下或不设。
+        if let remind, let added = library.entries.last, added.kind == .task {
+            if let date = remind { setReminder(added, status: .scheduled, date: date) }
+            else if added.reminder?.status == .proposed { setReminder(added, status: .undated) }
+        }
         captureCount += 1
         if var progress = library.settings.onboarding {
             if first { progress.firstCaptured = true }

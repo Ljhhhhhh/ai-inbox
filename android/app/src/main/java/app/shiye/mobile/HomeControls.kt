@@ -1,7 +1,9 @@
 package app.shiye.mobile
 
+import java.time.ZonedDateTime
 import android.Manifest
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
@@ -307,6 +309,7 @@ internal fun HomeComposer(
     var field by remember { mutableStateOf(TextFieldValue(draft.text, TextRange(draft.text.length))) }
     if (field.text != draft.text) field = TextFieldValue(draft.text, TextRange(draft.text.length))
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    var pickingTime by rememberSaveable { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
 
     fun appendUris(uris: List<android.net.Uri>, forceImage: Boolean) {
@@ -351,6 +354,19 @@ internal fun HomeComposer(
     val imeVisible = rememberImeVisible()
 
     BackHandler(drawerOpen) { drawerOpen = false }
+
+    if (pickingTime) {
+        val current = draft.reminder(ZonedDateTime.now())
+        TimeSheet(
+            zone = "", existing = current?.toString().orEmpty(),
+            confirm = { pickingTime = false; model.edit(model.draft.copy(remindAt = it, remindOff = false)) },
+            dismiss = { pickingTime = false },
+            title = "提醒时刻",
+            fromText = current != null && draft.remindAt.isEmpty(),
+            clearLabel = "不提醒",
+            clear = { pickingTime = false; model.edit(model.draft.copy(remindAt = "", remindOff = true)) }
+        )
+    }
 
     val hasContent = draft.text.isNotEmpty() || draft.attachments.isNotEmpty()
     val kindRow = showKindRow(focused, imeVisible, hasContent, drawerOpen, picking)
@@ -624,6 +640,20 @@ internal fun HomeComposer(
                     }
                 }
 
+                // 待办的提醒时间：一枚带日期钟点的标签，点开时盘。
+                AnimatedVisibility(
+                    visible = draft.kind == Kind.task && (kindRow || hasContent),
+                    enter = expandVertically(tween(ExpandMillis)) + fadeIn(tween(FeedbackMillis)),
+                    exit = shrinkVertically(tween(FeedbackMillis)) + fadeOut(tween(100))
+                ) {
+                    ReminderChip(draft, enabled = !busy && !recordingVoice) {
+                        focusManager.clearFocus()
+                        keyboard?.hide()
+                        drawerOpen = false
+                        pickingTime = true
+                    }
+                }
+
                 // Streamlined Plus Drawer expanded INSIDE the same 24dp floating card
                 AnimatedVisibility(
                     visible = drawerOpen,
@@ -758,5 +788,31 @@ private fun AttachmentActionCard(
             Icon(painterResource(iconRes), null, Modifier.size(17.dp), tint = palette.pine)
             Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = palette.ink)
         }
+    }
+}
+
+@Composable
+private fun ReminderChip(draft: QuickDraft, enabled: Boolean, open: () -> Unit) {
+    val colors = ShiyePalette
+    val zone = java.time.ZoneId.systemDefault()
+    val now = rememberNow()
+    val at = draft.reminder(now.atZone(zone))
+    Row(
+        Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
+            .clip(CircleShape)
+            .background(colors.composerChip)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "设置提醒时间", onClick = open)
+            .heightIn(min = 40.dp)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (at == null) colors.rule else colors.orange))
+        Text(
+            at?.let { TodoTime.headline(it, now, zone) } ?: "定提醒时间",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.pine
+        )
+        if (at != null && draft.remindAt.isEmpty()) Text("文字识别", fontSize = 12.sp, color = colors.quiet)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = colors.pine)
     }
 }
