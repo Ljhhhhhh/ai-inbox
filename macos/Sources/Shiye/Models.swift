@@ -592,6 +592,8 @@ struct Library: Codable, Equatable {
     var entries: [Entry] = []
     var intents: [Intent] = []
     var conflicts: [String: Entry] = [:]
+    /// 记录冲突里被服务端拒绝的那次请求。旧版本的资料库没有这一项。
+    var conflictPatches: [String: WireRequest]?
     var failedIntents: [Intent] = []
     var excerpts: [Excerpt] = []
     var settings = Settings()
