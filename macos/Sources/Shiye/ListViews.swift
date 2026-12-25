@@ -109,7 +109,7 @@ struct EntryRow: View {
                             .accessibilityLabel("未读")
                     }
                     Text(entry.displayTitle)
-                        .font(Palette.sans(13.5).weight(entry.kind == .article && entry.read != false ? .regular : .semibold))
+                        .font(Palette.sans(14.5).weight(entry.kind == .article && entry.read != false ? .regular : .semibold))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
@@ -130,7 +130,7 @@ struct EntryRow: View {
                 }
                 if let preview = entry.listPreview {
                     Text(preview)
-                        .font(Palette.sans(12))
+                        .font(Palette.sans(12.5))
                         .lineLimit(1)
                         .foregroundStyle(Palette.muted)
                 }
@@ -148,12 +148,12 @@ struct EntryRow: View {
                             .foregroundStyle(color(part.tone))
                     }
                 }
-                .font(Palette.sans(11))
+                .font(Palette.sans(11.5))
                 .lineLimit(1)
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 11)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(isSelected ? Palette.selected : .clear)

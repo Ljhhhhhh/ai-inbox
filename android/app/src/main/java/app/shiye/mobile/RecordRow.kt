@@ -89,8 +89,11 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" },
-                    attention = attention)
+                Box {
+                    TypeTile(kind, done, spoken = item.str("source_type").let { it == "voice" || it == "audio" },
+                        attention = attention)
+                    if (unread) Box(Modifier.align(Alignment.TopEnd).size(9.dp).clip(CircleShape).background(colors.pine))
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),
@@ -98,7 +101,6 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         verticalAlignment = Alignment.Top
                     ) {
                         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (unread) Box(Modifier.padding(top = 8.dp).size(7.dp).clip(CircleShape).background(colors.pine))
                             Text(
                                 title,
                                 Modifier.weight(1f),
@@ -116,7 +118,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                         if (!attention) Row(verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             BookmarkMark(item)
-                            Text(displayTime(item.captureTime(), pattern = "HH:mm"), fontSize = 11.sp, color = colors.quiet)
+                            Text(displayTime(item.captureTime(), pattern = "HH:mm"), fontSize = 12.sp, color = colors.quiet)
                         }
                     }
                     val rawPreview = item.str("summary").ifBlank { item.str("body_text").ifBlank { item.str("original_text") } }
@@ -140,7 +142,7 @@ internal fun ItemRow(item: JSONObject, sync: RecordSync, recent: Boolean = false
                             preview,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
                             color = colors.quiet
                         )
                     }
