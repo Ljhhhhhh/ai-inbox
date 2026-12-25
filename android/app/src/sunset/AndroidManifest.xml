@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新界面自己的分享页和快速收下，换掉旧界面的两个。名字和在用版本区分开，两个能并存。 -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <!-- 新版没有应用内更新，不要安装包权限。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
+    <!-- 索问的离线听写要先看得见系统的识别服务，Android 11 起须在这里声明。 -->
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService"/></intent>
+    </queries>
+    <application android:label="拾页 新版" android:enableOnBackInvokedCallback="true" tools:replace="android:label">
+        <!-- 主界面不对外：别的应用只能经下面的别名打开它，带来的路由和分享内容一律不认。
+             本应用的通知、小组件和分享页仍直接开主界面。 -->
+        <activity android:name=".MainActivity" android:exported="false" tools:replace="android:exported">
+            <intent-filter tools:node="removeAll"/>
+            <meta-data android:name="android.app.shortcuts" tools:node="remove"/>
+        </activity>
+        <activity-alias android:name=".sunset.Launcher" android:targetActivity=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
+        </activity-alias>
+        <activity android:name=".ShareActivity" tools:node="remove"/>
+        <activity android:name=".CaptureActivity" tools:node="remove"/>
+        <activity
+            android:name=".sunset.ShareInActivity"
+            android:label="拾页 新版"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.Shiye.Share"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter android:label="收进拾页 新版">
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <intent-filter android:label="收进拾页 新版">
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="*/*"/>
+            </intent-filter>
+            <intent-filter android:label="收进拾页 新版">
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".sunset.QuickCaptureActivity"
+            android:label="拾页 新版"
+            android:exported="false"
+            android:taskAffinity="${applicationId}.capture"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.Shiye.Quick"
+            android:windowSoftInputMode="adjustResize"/>
+    </application>
+</manifest>

@@ -14,7 +14,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -560,16 +562,17 @@ class Network(private val context: Context) {
     fun queue(method: String, path: String, body: JSONObject?, target: String, kind: String, local: JSONObject? = null): String =
         store.action(kind, target, json("method" to method, "path" to path, "body" to body), local)
 
-    private fun push(op: Pending) {
+    /** 返回 false 表示没有发给服务器，本机直接作废了这一项。 */
+    private fun push(op: Pending): Boolean {
         val wire = wire(op)
         if (wire == null) {
             store.acknowledge(op)
-            return
+            return false
         }
         if (op.kind == "reminder" && wire.str("method") == "DELETE" &&
             wire.str("path").endsWith("base_version=0")) {
             store.acknowledge(op)
-            return
+            return false
         }
         val submitted = wire.optJSONObject("body")
         if (containsNullCharacter(submitted)) {
@@ -611,7 +614,7 @@ class Network(private val context: Context) {
             val version = wire.optJSONObject("body")?.optLong("base_version")
                 ?: wire.str("path").substringAfter("base_version=", "0").toLongOrNull() ?: 0L
             store.acknowledgeReminder(op, result, version)
-            return
+            return true
         }
         if (op.kind == "delivery" && result.str("item_id").isNotBlank()) {
             store.atomicRead {
@@ -634,6 +637,7 @@ class Network(private val context: Context) {
             submitted.keys().asSequence().filter { it != "base_version" }.toSet()
         } else emptySet()
         store.acknowledge(op, normalized, result.str("merged_from"), sentVersion, patchedFields)
+        return true
     }
 
     suspend fun sync(manual: Boolean = false): Boolean = gate.withLock {
@@ -669,7 +673,7 @@ class Network(private val context: Context) {
                         return@forEach
                     }
                     try {
-                        push(op)
+                        if (push(op)) store.confirmed.tryEmit(op.id)
                         if (failureMode.isNotBlank()) store.set("pending_error:${op.id}", "")
                     } catch (failure: ApiError) {
                         if (failure.status == 401) throw failure
@@ -836,6 +840,31 @@ class Network(private val context: Context) {
     }
 }
 
+internal const val MAX_SYNC_ROUNDS = 5
+
+/**
+ * 同步途中若有新操作入队，立刻补跑下一轮，避免被 KEEP 策略丢弃后等下一次定时触发。
+ * 每轮前先记录当前待传 id；已存在的受阻、冲突或待处理操作不会触发额外轮次。
+ */
+internal suspend fun runSyncUntilSettled(
+    pendingIds: () -> Set<String>,
+    syncOnce: suspend () -> Boolean,
+    isStopped: () -> Boolean = { false },
+    maxRounds: Int = MAX_SYNC_ROUNDS
+): Boolean {
+    for (round in 1..maxRounds) {
+        coroutineContext.ensureActive()
+        if (isStopped()) return true
+        val before = pendingIds()
+        if (!syncOnce()) return false
+        coroutineContext.ensureActive()
+        if (isStopped() || round == maxRounds) return true
+        val after = pendingIds()
+        if (after.none { it !in before }) return true
+    }
+    return true
+}
+
 class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val network = Network(applicationContext)
@@ -845,7 +874,12 @@ class SyncWorker(context: Context, parameters: WorkerParameters) : CoroutineWork
             network.sync()
             return Result.success()
         }
-        return if (network.sync()) Result.success() else Result.retry()
+        val synced = runSyncUntilSettled(
+            pendingIds = { network.store.pending().mapTo(hashSetOf()) { it.id } },
+            syncOnce = { network.sync() },
+            isStopped = { isStopped }
+        )
+        return if (synced) Result.success() else Result.retry()
     }
 
     companion object {

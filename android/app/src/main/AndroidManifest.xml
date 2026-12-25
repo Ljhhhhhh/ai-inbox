@@ -64,7 +64,7 @@
             android:name=".CaptureActivity"
             android:label="拾页"
             android:exported="false"
-            android:taskAffinity="app.shiye.mobile.capture"
+            android:taskAffinity="${applicationId}.capture"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:theme="@style/Theme.Shiye.Share"

@@ -1,0 +1,2 @@
+HSPLapp/shiye/mobile/**->**(**)**
+Lapp/shiye/mobile/**;

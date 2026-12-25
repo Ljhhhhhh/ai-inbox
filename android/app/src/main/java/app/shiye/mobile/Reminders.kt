@@ -17,11 +17,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object Reminders {
-    private const val CHANNEL = "confirmed_tasks"
+    internal const val CHANNEL = "confirmed_tasks"
+    internal const val NOTIFICATION_ID = 10
     const val ACTION = "app.shiye.mobile.REMIND"
     const val OPEN = "app.shiye.mobile.OPEN"
     const val DONE = "app.shiye.mobile.REMINDER_DONE"
     const val SNOOZE = "app.shiye.mobile.REMINDER_SNOOZE"
+    const val UNDO = "app.shiye.mobile.REMINDER_UNDO"
+
+    internal interface Responder {
+        fun respond(context: Context, event: String, id: String, revision: String, plan: String): Boolean
+    }
+
+    internal interface BroadcastDispatcher {
+        fun dispatch(receiver: BroadcastReceiver, context: Context, intent: Intent): Boolean
+    }
+
+    @Volatile
+    internal var sunsetResponder: Responder? = null
+
+    @Volatile
+    internal var sunsetBroadcastDispatcher: BroadcastDispatcher? = null
+
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
 
@@ -35,10 +52,20 @@ object Reminders {
     fun revision(record: JSONObject): String = record.str("remind_at")
 
     private fun alarm(context: Context, id: String, revision: String, event: String = ACTION): PendingIntent =
+        actionIntent(context, id, revision, event)
+
+    internal fun actionIntent(
+        context: Context,
+        id: String,
+        revision: String,
+        event: String = ACTION,
+        plan: String = "",
+    ): PendingIntent =
         PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).apply {
             action = event
             data = Uri.parse("shiye://reminder/$id")
             putExtra("revision", revision)
+            if (plan.isNotBlank()) putExtra("plan", plan)
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     /** 按记录栏里选的时间定下或不设提醒，返回定下的时间。失败时记录保持「待确认」。 */
@@ -98,9 +125,10 @@ object Reminders {
     }
 
     fun refresh(context: Context) {
-        val store = Store.of(context)
+        val appContext = context.applicationContext ?: context
+        val store = Store.of(appContext)
         store.atomicRead {
-            val network = Network(context)
+            val network = Network(appContext)
             val device = runCatching { JSONObject(store.get("device")) }.getOrDefault(JSONObject())
             val primary = !network.paired || device.optBoolean("is_primary_reminder", true)
             val oldIds = store.get("alarms").split(':').filter(String::isNotBlank).toSet()
@@ -116,15 +144,15 @@ object Reminders {
                     continue
                 }
                 if (at <= System.currentTimeMillis()) continue
-                val intent = alarm(context, id, revision(record))
+                val intent = alarm(appContext, id, revision(record))
                 val state = when {
-                    !canNotify(context) -> "permission_denied"
+                    !canNotify(appContext) -> "permission_denied"
                     else -> runCatching {
-                        if (canExact(context)) {
-                            alarms(context).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+                        if (canExact(appContext)) {
+                            alarms(appContext).setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
                             "registered"
                         } else {
-                            alarms(context).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+                            alarms(appContext).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
                             "inexact"
                         }
                     }.getOrDefault("failed")
@@ -138,12 +166,12 @@ object Reminders {
                 }
             }
             for (id in oldIds - valid) {
-                val pendingIntent = alarm(context, id, "")
-                alarms(context).cancel(pendingIntent)
+                val pendingIntent = alarm(appContext, id, "")
+                alarms(appContext).cancel(pendingIntent)
                 pendingIntent.cancel()
                 val current = store.record(id)
                 if (current?.active() != true || !primary) {
-                    manager(context).cancel(id, 10)
+                    manager(appContext).cancel(id, 10)
                     store.set("alarm:$id", "")
                 }
             }
@@ -165,7 +193,11 @@ object Reminders {
     }
 
     /** 通知上的按钮。完成只要事项还开着就生效；延后只作用于通知对应的那个时间。 */
-    fun respond(context: Context, event: String, id: String, revision: String) {
+    fun respond(context: Context, event: String, id: String, revision: String, plan: String = "") {
+        // 触发当前构建的 Edition 初始化，确保冷进程收到广播时新版处理器已挂接；classic 保持原路径。
+        Edition.captureActivity
+        if (sunsetResponder?.respond(context, event, id, revision, plan) == true) return
+        if (event == UNDO) return
         val store = Store.of(context)
         store.atomicRead {
             val record = store.record(id)
@@ -178,7 +210,7 @@ object Reminders {
                 }
             }.isSuccess
             // 没写成就留着通知，免得以为已经处理了。
-            if (handled) manager(context).cancel(id, 10)
+            if (handled) manager(context).cancel(id, NOTIFICATION_ID)
         }
     }
 
@@ -199,11 +231,8 @@ object Reminders {
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             manager.notify(id, 10, NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(app.shiye.mobile.R.drawable.shiye_notification_icon)
-                .setContentTitle("提醒时间到了")
-                .setContentText(record.str("title"))
                 .setContentIntent(open)
-                .addAction(0, "标为完成", alarm(context, id, revision, DONE))
-                .addAction(0, "一小时后再提醒", alarm(context, id, revision, SNOOZE))
+                .apply { Edition.dressReminder(this, context, record, alarm(context, id, revision, DONE), alarm(context, id, revision, SNOOZE)) }
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .build())
@@ -215,19 +244,27 @@ object Reminders {
             SyncWorker.enqueue(context)
         }
     }
+    internal fun handleBroadcast(context: Context, intent: Intent) {
+        val appContext = context.applicationContext ?: context
+        val event = intent.action.orEmpty()
+        if (event in listOf(ACTION, DONE, SNOOZE, UNDO)) {
+            val id = intent.data?.lastPathSegment ?: return
+            val revision = intent.getStringExtra("revision").orEmpty()
+            val plan = intent.getStringExtra("plan").orEmpty()
+            if (event == ACTION) fire(appContext, id, revision)
+            else respond(appContext, event, id, revision, plan)
+        } else {
+            refresh(appContext)
+            SyncWorker.enqueue(appContext)
+        }
+    }
 }
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val event = intent.action.orEmpty()
-        if (event in listOf(Reminders.ACTION, Reminders.DONE, Reminders.SNOOZE)) {
-            val id = intent.data?.lastPathSegment ?: return
-            val revision = intent.getStringExtra("revision").orEmpty()
-            if (event == Reminders.ACTION) Reminders.fire(context, id, revision)
-            else Reminders.respond(context, event, id, revision)
-        } else {
-            Reminders.refresh(context)
-            SyncWorker.enqueue(context)
-        }
+        // 触发当前构建的 Edition 初始化，确保冷进程收到广播时新版后台调度器已挂接；classic 保持原同步路径。
+        Edition.captureActivity
+        if (Reminders.sunsetBroadcastDispatcher?.dispatch(this, context, intent) == true) return
+        Reminders.handleBroadcast(context, intent)
     }
 }

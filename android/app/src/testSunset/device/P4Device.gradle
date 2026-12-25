@@ -1,0 +1,13 @@
+// 只构建 P4 的模拟器测试 APK。普通 Gradle 构建不会读到本文件。
+
+beforeProject { p ->
+    if(p.path == ':app') {
+        p.pluginManager.withPlugin('com.android.application') {
+            p.extensions.getByName('androidComponents').finalizeDsl { android ->
+                android.testBuildType = 'sunset'
+                android.sourceSets.getByName('androidTest').java.srcDir('src/testSunset/device')
+                android.sourceSets.getByName('androidTest').java.exclude('app/shiye/mobile/*ValidationTest.kt')
+            }
+        }
+    }
+}

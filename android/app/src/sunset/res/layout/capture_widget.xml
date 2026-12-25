@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_sky"
+    android:clipToOutline="true">
+    <ImageView android:layout_width="match_parent" android:layout_height="128dp" android:layout_gravity="bottom"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_far"/>
+    <ImageView android:layout_width="64dp" android:layout_height="64dp" android:layout_gravity="bottom|end"
+        android:layout_marginEnd="40dp" android:layout_marginBottom="54dp" android:importantForAccessibility="no" android:src="@drawable/widget_sun"/>
+    <ImageView android:layout_width="match_parent" android:layout_height="78dp" android:layout_gravity="bottom"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_near"/>
+    <LinearLayout android:id="@+id/widget_text" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:contentDescription="写一句" android:gravity="top" android:orientation="horizontal"
+        android:paddingStart="22dp" android:paddingTop="26dp">
+        <ImageView android:layout_width="2.5dp" android:layout_height="26dp" android:importantForAccessibility="no" android:background="@drawable/widget_caret"/>
+        <ImageView android:layout_width="wrap_content" android:layout_height="26dp" android:layout_marginStart="9dp"
+            android:importantForAccessibility="no" android:src="@drawable/widget_words"/>
+    </LinearLayout>
+    <TextView android:id="@+id/widget_open" android:layout_width="wrap_content" android:layout_height="48dp" android:layout_gravity="bottom|start"
+        android:gravity="center_vertical" android:paddingStart="22dp" android:paddingEnd="22dp" android:text="打开拾页"
+        android:textColor="@color/widget_on_near" android:textSize="14.5sp"/>
+    <TextView android:id="@+id/widget_voice" android:layout_width="144dp" android:layout_height="118dp" android:layout_gravity="bottom|end"
+        android:contentDescription="说一句" android:gravity="bottom|center_horizontal" android:paddingBottom="14dp" android:text="说一句"
+        android:textColor="@color/widget_on_near" android:textSize="13sp"/>
+</FrameLayout>

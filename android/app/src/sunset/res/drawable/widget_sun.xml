@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="64dp" android:height="64dp" android:viewportWidth="64" android:viewportHeight="64">
+    <path android:pathData="M0,32a32,32 0,1 1,64 0a32,32 0,1 1,-64 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="46" android:type="linear">
+                <item android:color="@color/widget_sun_high" android:offset="0"/>
+                <item android:color="@color/widget_sun_low" android:offset="1"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+    <group android:translateX="18" android:translateY="14" android:scaleX="1.17" android:scaleY="1.17">
+        <path android:fillColor="@color/widget_on_sun" android:pathData="M12,14.5a3.2,3.2 0,0 0,3.2 -3.2V5.7a3.2,3.2 0,0 0,-6.4 0v5.6A3.2,3.2 0,0 0,12 14.5z"/>
+        <path android:pathData="M6.2,11.2a5.8,5.8 0,0 0,11.6 0 M12,17v3.6" android:strokeColor="@color/widget_on_sun" android:strokeWidth="1.9" android:strokeLineCap="round"/>
+    </group>
+</vector>

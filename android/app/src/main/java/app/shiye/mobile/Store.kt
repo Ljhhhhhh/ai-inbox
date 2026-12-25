@@ -5,6 +5,8 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,6 +30,12 @@ internal fun recordConflictPatches(edits: List<Pending>, baseVersion: Long): Map
 class Store private constructor(private val context: Context) :
     SQLiteOpenHelper(context, "shiye.db", null, 2) {
     val changes = MutableStateFlow(0L)
+
+    /**
+     * 服务器确实收下的操作编号，本机确认落盘之后才发。撤销、修正、失败和本机直接作废的操作都不发。
+     * 只在进程内有效，不补发；同一操作会先从待传里消失，紧接着才到这里。
+     */
+    internal val confirmed = MutableSharedFlow<String>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -58,8 +66,46 @@ class Store private constructor(private val context: Context) :
         if (oldVersion < 2) db.meta("cursor", "")
     }
 
+    private var sunsetWrite: SQLiteDatabase? = null
+    private var sunsetChanged = false
+    private var sunsetFailed = false
+
+    /** 同步执行在同一线程上的短事务。网络、文件操作和协程挂起都在外面做。 */
+    @Synchronized
+    internal fun <T> sunsetTransaction(checkActive: () -> Unit = {}, block: () -> T): T {
+        check(sunsetWrite == null) { "请复用当前事务。" }
+        checkActive()
+        val db = writableDatabase
+        db.beginTransaction()
+        sunsetWrite = db
+        sunsetChanged = false
+        sunsetFailed = false
+        val result = try {
+            val value = block()
+            check(!sunsetFailed) { "事务中的写入失败。" }
+            checkActive()
+            db.setTransactionSuccessful()
+            value
+        } finally {
+            sunsetWrite = null
+            db.endTransaction()
+        }
+        if (sunsetChanged) changes.value += 1
+        return result
+    }
+
     @Synchronized
     private fun update(block: (SQLiteDatabase) -> Unit) {
+        sunsetWrite?.let { db ->
+            try {
+                block(db)
+                sunsetChanged = true
+            } catch (failure: Throwable) {
+                sunsetFailed = true
+                throw failure
+            }
+            return
+        }
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -72,10 +118,11 @@ class Store private constructor(private val context: Context) :
     }
 
     private fun SQLiteDatabase.store(record: JSONObject) {
-        insertWithOnConflict("records", null, ContentValues().apply {
+        val row = insertWithOnConflict("records", null, ContentValues().apply {
             put("id", record.str("id"))
             put("payload", record.toString())
         }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (sunsetWrite != null) check(row != -1L) { "记录暂未保存。" }
     }
 
     private fun SQLiteDatabase.enqueue(kind: String, target: String, payload: JSONObject, id: String) {
@@ -96,11 +143,59 @@ class Store private constructor(private val context: Context) :
         }
     }.sortedByDescending { epoch(it.captureTime()) }
 
+    internal fun hasRecords(): Boolean = readableDatabase.rawQuery("SELECT 1 FROM records LIMIT 1", null).use { it.moveToFirst() }
+
     fun record(id: String): JSONObject? = readableDatabase.rawQuery(
         "SELECT payload FROM records WHERE id=?", arrayOf(id)
     ).use { if (it.moveToFirst()) JSONObject(it.getString(0)) else null }
 
     fun <T> atomicRead(block: () -> T): T = synchronized(this) { block() }
+
+    @Synchronized
+    internal fun sunsetCaptureRecord(input: JSONObject, keepBlankBody: Boolean): Pair<String, Boolean> {
+        check(sunsetWrite != null)
+        val url = input.str("source_url")
+        val key = url.takeIf { sunsetMayMerge(input) }?.let(Capture::dedupKey)
+        val previous = key?.let {
+            readableDatabase.rawQuery(
+                "SELECT payload FROM records WHERE instr(payload, ?) > 0 ORDER BY rowid ASC", arrayOf("\"article\"")
+            ).use { cursor ->
+                var match: JSONObject? = null
+                while (match == null && cursor.moveToNext()) {
+                    val item = JSONObject(cursor.getString(0))
+                    if (item.str("type") == "article" && item.str("deleted_at").isBlank() &&
+                        Capture.dedupKey(item.str("source_url")) == key) match = item
+                }
+                match
+            }
+        }
+        if (previous != null) {
+            val note = sunsetCaptureNote(input)
+            if (note.isNotBlank()) update { db ->
+                val notes = previous.optJSONArray("capture_notes") ?: JSONArray()
+                notes.put(json("text" to note, "captured_at" to input.captureTime()))
+                db.store(previous.put("capture_notes", notes))
+                // 保留本次请求的 ID 和内容，不把旧文章的附件或备注带回服务器。
+                db.enqueue("duplicate", previous.str("id"), input, uuid())
+            }
+            return previous.str("id") to true
+        }
+        val starter = get(Starter.Key)
+        val next = if (starter == Starter.Welcomed) Starter.captured(starter, records().any {
+            it.str("deleted_at").isBlank()
+        }) else starter
+        save(input, keepBlankBody)
+        if (next != starter) set(Starter.Key, next)
+        return input.str("id") to false
+    }
+
+    @Synchronized
+    internal fun saveSunsetDraft(draft: QuickDraft, expectedGeneration: Long): Boolean {
+        if (quickDraft().generation != expectedGeneration) return false
+        if (sunsetWrite == null) saveQuickDraft(draft)
+        else writableDatabase.meta("quick_draft", draft.encode())
+        return true
+    }
 
     @Synchronized
     fun capture(record: JSONObject, keepBlankBody: Boolean = false): Pair<String, Boolean> {
@@ -220,7 +315,15 @@ class Store private constructor(private val context: Context) :
     }
 
     @Synchronized
-    fun action(kind: String, target: String, payload: JSONObject, local: JSONObject? = null): String {
+    fun action(kind: String, target: String, payload: JSONObject, local: JSONObject? = null): String =
+        action(kind, target, payload, local, preserveContentConflict = false)
+
+    internal fun sunsetTaskOperation(kind: String, target: String, payload: JSONObject, local: JSONObject): String =
+        action(kind, target, payload, local, preserveContentConflict = true)
+
+    @Synchronized
+    private fun action(kind: String, target: String, payload: JSONObject, local: JSONObject?,
+                       preserveContentConflict: Boolean): String {
         val id = uuid()
         update { db ->
             if (local != null) {
@@ -229,7 +332,9 @@ class Store private constructor(private val context: Context) :
             }
             if (kind == "task" && payload.str("status") in listOf("done", "dropped")) {
                 db.delete("outbox", "target=? AND kind IN ('reminder','delivery')", arrayOf(target))
-                db.delete("conflicts", "id=?", arrayOf(target))
+                if (!preserveContentConflict || conflict(target)?.str("conflict_kind") == "reminder") {
+                    db.delete("conflicts", "id=?", arrayOf(target))
+                }
             } else if (kind in listOf("reminder", "task") && conflict(target)?.str("conflict_kind") == "reminder") {
                 db.delete("conflicts", "id=?", arrayOf(target))
             }
@@ -312,7 +417,8 @@ class Store private constructor(private val context: Context) :
     fun repairCreate(id: String, operationId: String, text: String, title: String, note: String) {
         require(!listOf(text, title, note).any(::containsNullCharacter)) { "同步稿还含有 U+0000。" }
         val current = record(id) ?: return
-        require(text.isNotBlank() || current.str("source_url").isNotBlank() || current.str("audio_id").isNotBlank()) {
+        require(text.isNotBlank() || current.str("source_url").isNotBlank() || current.str("audio_id").isNotBlank() ||
+            current.objects("attachments").isNotEmpty()) {
             "请填写同步稿文字。"
         }
         val previous = pending().firstOrNull {
@@ -516,6 +622,20 @@ class Store private constructor(private val context: Context) :
         "SELECT payload FROM conflicts WHERE id=?", arrayOf(id)
     ).use { if (it.moveToFirst()) JSONObject(it.getString(0)) else null }
 
+    /** 选稿已在外层事务内核对。只收掉这处冲突和本次取代的待传项。 */
+    @Synchronized
+    internal fun clearSunsetConflict(target: String, obsolete: List<Pending> = emptyList()) {
+        check(sunsetWrite != null)
+        require(obsolete.all { it.target == target && it.kind in listOf("record", "reminder", "task", "delivery") })
+        update { db ->
+            db.delete("conflicts", "id=?", arrayOf(target))
+            obsolete.forEach { operation ->
+                db.delete("outbox", "id=? AND target=?", arrayOf(operation.id, target))
+                db.delete("metadata", "key=?", arrayOf("pending_error:${operation.id}"))
+            }
+        }
+    }
+
     private fun SQLiteDatabase.refreshRecordConflict(remote: JSONObject) {
         val id = remote.str("id")
         val previous = conflict(id) ?: return
@@ -635,10 +755,11 @@ class Store private constructor(private val context: Context) :
     fun local(record: JSONObject) = update { it.store(record) }
 
     private fun SQLiteDatabase.meta(key: String, value: String) {
-        insertWithOnConflict("metadata", null, ContentValues().apply {
+        val row = insertWithOnConflict("metadata", null, ContentValues().apply {
             put("key", key)
             put("value", value)
         }, SQLiteDatabase.CONFLICT_REPLACE)
+        if (sunsetWrite != null) check(row != -1L) { "本机状态暂未保存。" }
     }
 
     fun get(key: String): String = readableDatabase.rawQuery(

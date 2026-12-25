@@ -1,0 +1,24 @@
+<resources>
+    <style name="Theme.Shiye" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#0E1917</item>
+        <item name="android:colorAccent">#8CC5B3</item>
+    </style>
+    <style name="Theme.Shiye.Quick" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:colorAccent">#8CC5B3</item>
+    </style>
+    <color name="widget_sky">#0E1917</color>
+    <color name="widget_sky_low">#16302A</color>
+    <color name="widget_far">#2C4F46</color>
+    <color name="widget_far_end">#002C4F46</color>
+    <color name="widget_near">#0B2620</color>
+    <color name="widget_near_low">#081C18</color>
+    <color name="widget_on_near">#D5E2DB</color>
+    <color name="widget_sun_high">#F8E4C9</color>
+    <color name="widget_sun_low">#F1D3AE</color>
+    <color name="widget_on_sun">#3A2A18</color>
+    <color name="widget_hint">#9DB1A8</color>
+</resources>

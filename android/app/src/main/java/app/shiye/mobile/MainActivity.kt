@@ -53,9 +53,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 onDispose {}
             }
-            ShiyeTheme(darkTheme = darkTheme) {
-                ShiyeApp(store, network, voice, quickCapture, destination, destinationCount, foreground)
-            }
+            Edition.App(darkTheme, store, network, voice, quickCapture, destination, destinationCount, foreground)
         }
         if (savedInstanceState == null) receive(intent)
         SyncWorker.periodic(this)
@@ -71,8 +69,14 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         foreground = true
         quickCapture.reload()
-        Reminders.refresh(this)
-        SyncWorker.enqueue(this)
+        // 新版把提醒扫描挪出界面线程，登记完再排同步。
+        if (BuildConfig.BUILD_TYPE == "sunset") {
+            val app = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) { Reminders.refresh(app); SyncWorker.enqueue(app) }
+        } else {
+            Reminders.refresh(this)
+            SyncWorker.enqueue(this)
+        }
     }
 
     override fun onPause() {
@@ -86,6 +90,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receive(intent: Intent) {
+        // 经清单里的别名进来的是外部调用（新版只把别名对外开放）：只打开应用，不认路由，也不收录。
+        if (intent.component?.className.let { it != null && it != MainActivity::class.java.name }) return
         val openRoute = intent.getStringExtra(EXTRA_OPEN_ROUTE).orEmpty()
         if (openRoute.isNotBlank()) {
             destination = openRoute

@@ -56,6 +56,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -128,7 +130,9 @@ internal class VoiceCaptureController(
     private val voice: Voice,
     private val store: Store,
     private val scope: CoroutineScope,
-    val show: (String) -> Unit
+    val show: (String) -> Unit,
+    private val destination: () -> String = { "" },
+    private val keepFinalized: (suspend (String, Long, String) -> Unit)? = null
 ) {
     var recording by mutableStateOf(false)
         private set
@@ -140,6 +144,8 @@ internal class VoiceCaptureController(
         private set
 
     private var activeAudioId = ""
+    private var activeDestination = ""
+    private var finalizing = false
     private var onRecorded: ((String, Long) -> Unit)? = null
     private var pollJob: Job? = null
 
@@ -147,7 +153,7 @@ internal class VoiceCaptureController(
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun start(onDone: (String, Long) -> Unit): Boolean {
-        if (recording) return false
+        if (recording || finalizing) return false
         val audioId = uuid()
         val file = store.audio(audioId)
         val started = runCatching { voice.start(file) }.isSuccess
@@ -156,6 +162,7 @@ internal class VoiceCaptureController(
             return false
         }
         activeAudioId = audioId
+        activeDestination = destination()
         onRecorded = onDone
         recording = true
         cancelling = false
@@ -184,6 +191,7 @@ internal class VoiceCaptureController(
         pollJob = null
         val audioId = activeAudioId
         val callback = onRecorded
+        val target = activeDestination
         recording = false
         cancelling = false
         activeAudioId = ""
@@ -198,6 +206,25 @@ internal class VoiceCaptureController(
             show("说话时间太短")
             return
         }
+        val preserve = keepFinalized
+        if (preserve != null) {
+            finalizing = true
+            scope.launch {
+                try {
+                    val duration = withContext(Dispatchers.IO) {
+                        voice.finish().also { preserve(audioId, it, target) }
+                    }
+                    callback?.invoke(audioId, maxOf(duration, MIN_VOICE_DURATION_MS))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    show("录音保存失败，请重试。")
+                } finally {
+                    finalizing = false
+                }
+            }
+            return
+        }
         runCatching { voice.finish() }
             .onSuccess { duration ->
                 callback?.invoke(audioId, maxOf(duration, MIN_VOICE_DURATION_MS))
@@ -209,7 +236,7 @@ internal class VoiceCaptureController(
     }
 
     fun abortIfActive() {
-        if (recording) finishOrCancel(cancel = true)
+        if (recording) finishOrCancel(cancel = keepFinalized == null)
     }
 }
 

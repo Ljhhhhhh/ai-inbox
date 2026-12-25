@@ -1,6 +1,6 @@
 # 拾页 Android V1
 
-Kotlin / Jetpack Compose 应用，包名 `app.shiye.mobile`，最低 Android 8.0（API 26）。安装包见 [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest)，动效规范见 [MOTION.md](MOTION.md)。
+Kotlin / Jetpack Compose 应用，包名 `app.shiye.mobile`，最低 Android 8.0（API 26）。安装包见 [Releases](https://github.com/Ljhhhhhh/ai-inbox/releases/latest)，动效规范见 [MOTION.md](MOTION.md)。下面写的是在用版本。正在开发的「朱日落山」新界面是另一个可以并存的应用，见 [SUNSET.md](SUNSET.md)。
 
 构建与测试见[开发说明](../docs/development.md#android)。
 

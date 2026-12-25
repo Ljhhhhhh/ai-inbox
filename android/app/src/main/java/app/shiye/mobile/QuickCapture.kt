@@ -8,9 +8,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CompletableDeferred
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -22,11 +24,14 @@ internal data class QuickDraft(
     /** 用户亲自选的类型；没选过是 null，由内容决定。 */
     val chosen: Kind? = null,
     val think: Boolean = false,
+    /** 新界面的「主动思考」默认打开，只记这一条关掉了；早先存下的草稿没有这一项，也算开着。旧界面仍用 [think]。 */
+    val thinkOff: Boolean = false,
     val attachments: List<DraftAttachment> = emptyList(),
     /** 手动选的提醒时间（UTC 时间串），空表示按文字识别。 */
     val remindAt: String = "",
     /** 用户选了「不提醒」。 */
-    val remindOff: Boolean = false
+    val remindOff: Boolean = false,
+    val generation: Long = 0
 ) {
     val canSubmit get() = text.isNotBlank() || attachments.isNotEmpty()
     /** 现在发送会存成的类型。 */
@@ -38,6 +43,13 @@ internal data class QuickDraft(
         return Capture.record(text, "", "", think && canThink && kind != Kind.article, kind, attachments)
     }
 
+    /** 新界面收下的记录。四种类型都能主动思考，没连过服务器时不提交。 */
+    fun sunsetRecord(canThink: Boolean, audioId: String = "", duration: Long = 0): JSONObject {
+        val think = !thinkOff && canThink
+        return if (audioId.isBlank()) Capture.record(text, "", "", think, kind, attachments)
+        else Capture.record("", "", audioId, think, chosen ?: Kind.idea).put("id", audioId).put("voice_duration", duration)
+    }
+
     fun encode() = json(
         "text" to text,
         "kind" to (chosen ?: Kind.idea).name,
@@ -46,7 +58,10 @@ internal data class QuickDraft(
         "remind_at" to remindAt,
         "remind_off" to remindOff,
         "attachments" to JSONArray().apply { attachments.forEach { put(it.encode()) } }
-    ).toString()
+    ).apply {
+        if (thinkOff) put("think_off", true)
+        if (generation != 0L) put("generation", generation)
+    }.toString()
 
     companion object {
         fun decode(saved: String): QuickDraft {
@@ -59,15 +74,18 @@ internal data class QuickDraft(
                 data.str("text"),
                 kind.takeIf { chosen },
                 data.optBoolean("think"),
+                data.optBoolean("think_off"),
                 DraftAttachment.decodeList(data.optJSONArray("attachments")),
                 data.str("remind_at"),
-                data.optBoolean("remind_off")
+                data.optBoolean("remind_off"),
+                data.optLong("generation")
             )
         }
     }
 }
 
-internal data class QuickReceipt(val id: String, val duplicate: Boolean, val needsRepair: Boolean, val remindAt: String = "")
+internal data class QuickReceipt(val id: String, val duplicate: Boolean, val needsRepair: Boolean, val remindAt: String = "",
+                                val sunset: SunsetCaptureResult? = null)
 
 /** 现在发送会定下的提醒时间：手动选的优先，其次是文字里写的。 */
 internal fun QuickDraft.reminder(now: ZonedDateTime): Instant? = when {
@@ -83,6 +101,10 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val writes = Dispatchers.IO.limitedParallelism(1)
     private var pendingEdit: Job? = null
+    private var sunset = false
+    private var draftEdit = 0L
+
+    internal fun enableSunset() { sunset = true }
     var draft by mutableStateOf(store.quickDraft())
         private set
     var busy by mutableStateOf(false)
@@ -101,9 +123,10 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     /** 回到应用时重读草稿：桌面小组件可能改过或发出去了。 */
     fun reload() {
         if (busy) return
+        val edit = draftEdit
         viewModelScope.launch {
             val saved = withContext(writes) { store.quickDraft() }
-            if (!busy) draft = saved
+            if (!busy && (!sunset || edit == draftEdit)) draft = saved
         }
     }
 
@@ -115,6 +138,10 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     }
 
     fun edit(next: QuickDraft) {
+        if (sunset) {
+            editDraft(next.generation, next)
+            return
+        }
         if (busy || next == draft) return
         draft = next
         error = ""
@@ -127,6 +154,91 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
             } catch (_: Exception) {
                 if (draft == next && !busy) error = "草稿暂未保存"
             }
+        }
+    }
+
+    /** 回调传入创建编辑器时看到的代次。旧编辑器迟到的回写直接丢弃。 */
+    internal fun editDraft(generation: Long, next: QuickDraft): Boolean {
+        if (busy || generation != draft.generation) return false
+        val edit = next.copy(generation = generation)
+        if (draft == edit) return true
+        draft = edit
+        draftEdit++
+        error = ""
+        pendingEdit?.cancel()
+        pendingEdit = viewModelScope.launch {
+            val result = withContext(writes) { sunsetStorageResult { store.saveSunsetDraft(edit, generation) } }
+            if (result.getOrNull() == false && draft == edit) reload()
+            if (result.isFailure && draft == edit && !busy) error = "草稿暂未保存"
+        }
+        return true
+    }
+
+    /** 使用 Activity 的生命周期完成写入，等待动画或页面的协程取消不会打断收录。 */
+    internal suspend fun submitSunset(generation: Long = draft.generation, audioId: String = "", duration: Long = 0,
+                                      persist: (JSONObject, QuickDraft, String, Boolean, () -> Unit) -> SunsetCaptureResult): SunsetCaptureResult {
+        if (busy || generation != draft.generation) return SunsetCaptureResult.Failed("草稿已经换过了，或正在保存。")
+        val original = draft
+        if (audioId.isBlank() && !original.canSubmit) return SunsetCaptureResult.Failed("先写一句或加个附件。")
+        val now = ZonedDateTime.now()
+        val at = original.reminder(now)
+        if (at != null && !at.isAfter(now.toInstant())) {
+            editDraft(generation, original.copy(remindAt = TimePick.bump(at.atZone(now.zone), now).toInstant().toString()))
+            error = "提醒时间已过，已挪到之后，请确认"
+            return SunsetCaptureResult.Failed(error)
+        }
+        val remindAt = at?.toString().orEmpty()
+        val result = CompletableDeferred<SunsetCaptureResult>()
+        busy = true
+        error = ""
+        val job = viewModelScope.launch {
+            try {
+                val saved = withContext(writes) {
+                    sunsetStorageResult {
+                        val record = original.sunsetRecord(network.everPaired, audioId, duration)
+                        persist(record, original, remindAt, audioId.isBlank()) { coroutineContext.ensureActive() }
+                    }.getOrElse { SunsetCaptureResult.Failed("保存失败，内容已保留") }
+                }
+                when (saved) {
+                    is SunsetCaptureResult.Failed -> error = saved.reason
+                    is SunsetCaptureResult.Created -> {
+                        if (audioId.isBlank()) {
+                            draft = QuickDraft(generation = generation + 1)
+                            draftEdit++
+                        }
+                        receipt = QuickReceipt(saved.id, false, saved.needsRepair, saved.remindAt, saved)
+                    }
+                    is SunsetCaptureResult.Merged -> {
+                        draft = QuickDraft(generation = generation + 1)
+                        draftEdit++
+                        receipt = QuickReceipt(saved.id, true, saved.needsRepair, sunset = saved)
+                    }
+                }
+                result.complete(saved)
+            } finally {
+                busy = false
+            }
+        }
+        job.invokeOnCompletion { cause -> if (cause != null) result.completeExceptionally(cause) }
+        return result.await()
+    }
+
+    internal suspend fun restoreSunset(work: (QuickDraft, () -> Unit) -> CaptureRestored): Result<CaptureRestored> {
+        if (busy) return Result.failure(IllegalStateException("正在保存，请稍后再试。"))
+        val before = draft
+        busy = true
+        return try {
+            val (result, restored) = withContext(writes) {
+                val result = sunsetStorageResult { work(before) { coroutineContext.ensureActive() } }
+                result to (if (result.getOrNull() == CaptureRestored.Draft) store.quickDraft() else null)
+            }
+            if (restored != null) {
+                draft = restored
+                draftEdit++
+            }
+            result
+        } finally {
+            busy = false
         }
     }
 
@@ -200,4 +312,80 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     }
 
     fun acknowledge() { receipt = null }
+}
+
+internal fun sunsetMayMerge(input: JSONObject): Boolean =
+    (input.str("type") in listOf("", Kind.article.name) || input.str("type_source") == "auto") &&
+        input.str("source_url").isNotBlank() && input.str("audio_id").isBlank() &&
+        input.objects("attachments").isEmpty()
+
+internal fun sunsetCaptureNote(input: JSONObject): String = listOf(
+    input.str("original_text").replace(input.str("source_url"), "").trim(), input.str("note").trim()
+).filter(String::isNotEmpty).joinToString("\n")
+
+internal sealed interface SunsetCaptureResult {
+    data class Created(val id: String, val undo: CaptureUndo?, val remindAt: String, val needsRepair: Boolean) : SunsetCaptureResult
+    data class Merged(val id: String, val addedNote: Boolean, val needsRepair: Boolean) : SunsetCaptureResult
+    data class Failed(val reason: String) : SunsetCaptureResult
+}
+
+internal class CaptureUndo internal constructor(val id: String, internal val operation: String)
+internal enum class CaptureRestored { Deleted, Draft, SavedForLater }
+
+internal inline fun <T> sunsetStorageResult(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (failure: Exception) {
+    Result.failure(failure)
+}
+
+/** 收录、提醒和草稿清空在调用方的同一个事务中。 */
+internal fun Store.captureSunset(
+    input: JSONObject, keepBlankBody: Boolean = false,
+    draft: QuickDraft? = null, clearDraft: Boolean = false, checkActive: () -> Unit = {},
+    afterCreate: (String) -> String = { "" }
+): SunsetCaptureResult = sunsetStorageResult {
+    sunsetTransaction(checkActive) {
+        val id = input.str("id")
+        require(id.isNotBlank()) { "缺少收录编号。" }
+        val key = "sunset_capture:$id"
+        val earlier = get(key)
+        if (earlier.isNotBlank()) {
+            val saved = JSONObject(earlier)
+            val target = saved.str("target")
+            if (saved.optBoolean("merged")) return@sunsetTransaction SunsetCaptureResult.Merged(
+                target, saved.optBoolean("added_note"), saved.optBoolean("repair"))
+            val existing = checkNotNull(record(id)?.takeIf { it.str("deleted_at").isBlank() }) {
+                "这次收录已经处理过了。"
+            }
+            return@sunsetTransaction SunsetCaptureResult.Created(
+                id, null, existing.str("remind_at"), saved.optBoolean("repair"))
+        }
+        check(record(id) == null && get("redirect:$id").isBlank()) { "这次收录已经处理过了。" }
+        if (clearDraft) check(draft != null && quickDraft().generation == draft.generation) { "草稿已经换过了。" }
+
+        val repair = containsNullCharacter(input)
+        val (target, merged) = sunsetCaptureRecord(input, keepBlankBody)
+        val addedNote = merged && sunsetCaptureNote(input).isNotBlank()
+        val time = if (merged) "" else afterCreate(target)
+        val next = if (clearDraft) QuickDraft(generation = checkNotNull(draft).generation + 1) else null
+        if (next != null) check(saveSunsetDraft(next, next.generation - 1))
+        val undo = if (merged) null else CaptureUndo(id, uuid())
+        set(key, json("target" to target, "merged" to merged, "added_note" to addedNote, "repair" to repair,
+            "undo" to undo?.operation, "draft" to draft?.encode(), "next_generation" to next?.generation,
+            "audio" to input.str("audio_id"), "duration" to input.optLong("voice_duration")).toString())
+        if (merged) SunsetCaptureResult.Merged(target, addedNote, repair)
+        else SunsetCaptureResult.Created(target, undo, time, repair)
+    }
+}.getOrElse { failure ->
+    SunsetCaptureResult.Failed(if (failure is IllegalStateException || failure is IllegalArgumentException)
+        failure.message ?: "保存失败，内容已保留" else "保存失败，内容已保留")
+}
+
+internal fun Store.deleteSunsetItem(id: String): Boolean {
+    val current = record(id)?.takeIf { it.str("deleted_at").isBlank() } ?: return false
+    action("delete", id, json("method" to "DELETE", "path" to "/items/$id?remove_external_copies=false"),
+        current.copy().put("deleted_at", now()))
+    return true
 }

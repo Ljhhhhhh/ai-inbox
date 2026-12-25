@@ -1,0 +1,26 @@
+<resources>
+    <!-- 桌面上添加小组件时能和在用版本分清。 -->
+    <string name="capture_widget_label">拾页 新版快速记录</string>
+    <style name="Theme.Shiye" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowBackground">#F3F7F3</item>
+        <item name="android:colorAccent">#143E35</item>
+    </style>
+    <style name="Theme.Shiye.Quick" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:colorAccent">#143E35</item>
+    </style>
+    <color name="widget_sky">#F3F7F3</color>
+    <color name="widget_sky_low">#E4EDE7</color>
+    <color name="widget_far">#B7D0C4</color>
+    <color name="widget_far_end">#00B7D0C4</color>
+    <color name="widget_near">#1A4B3F</color>
+    <color name="widget_near_low">#123A31</color>
+    <color name="widget_on_near">#EAF3EE</color>
+    <color name="widget_sun_high">#EE7B4B</color>
+    <color name="widget_sun_low">#DA532B</color>
+    <color name="widget_on_sun">#FFFFFF</color>
+    <color name="widget_hint">#4A5E54</color>
+</resources>

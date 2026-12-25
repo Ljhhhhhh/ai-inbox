@@ -78,6 +78,21 @@ android {
                 signingConfig signingConfigs.shiye
             }
         }
+        // 「朱日落山」新界面：独立包名和数据，与在用的拾页并存。界面代码在 src/sunset，旧界面入口在 src/classic。
+        sunset {
+            applicationIdSuffix '.sunset'
+            versionNameSuffix '-sunset'
+            // 不走自更新：更新清单指向的是在用版本的安装包。
+            buildConfigField 'String', 'UPDATE_MANIFEST_URL', '""'
+            // 不退到调试证书；缺配置时由 checkSunsetSigning 拦下打包。
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.shiye
+            }
+        }
+    }
+    sourceSets {
+        debug.java.srcDir 'src/classic/java'
+        release.java.srcDir 'src/classic/java'
     }
 
     buildFeatures {
@@ -98,6 +113,35 @@ tasks.configureEach { task ->
                 '缺少持久化发布签名配置（~/.config/shiye/android-signing.properties、android/signing.properties 或 SHIYE_KEYSTORE_*），已阻止构建未签名或签名漂移的 Release 包。详见 docs/android-release-signing.md。'
             )
         }
+    }
+}
+// 新版要和在用版本用同一把钥匙。缺配置或证书不对就不产出安装包；单测和 debug 构建不受影响。
+tasks.register('checkSunsetSigning') {
+    doLast {
+        def stop = { String reason ->
+            throw new GradleException("${reason}已阻止构建新版安装包。详见 docs/android-release-signing.md。")
+        }
+        if (!hasReleaseSigning) {
+            stop('缺少持久化签名配置（~/.config/shiye/android-signing.properties、android/signing.properties 或 SHIYE_KEYSTORE_*），')
+        }
+        def expected = versionProps.getProperty('EXPECTED_CERT_SHA256', '').trim().toLowerCase()
+        def certificate = null
+        try {
+            certificate = java.security.KeyStore.getInstance(file(releaseStoreFilePath), releaseStorePassword.toCharArray())
+                .getCertificate(releaseKeyAlias)
+        } catch (Exception ex) {
+            stop("打不开签名密钥库：${ex.message}。")
+        }
+        def actual = certificate == null ? '' :
+            java.security.MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+        if (!expected || actual != expected) {
+            stop("签名证书不符。version.properties 要求 ${expected ?: '（未填写）'}，实际是 ${actual ?: '（密钥库里没有这个别名）'}。")
+        }
+    }
+}
+tasks.configureEach { task ->
+    if (task.name in ['packageSunset', 'packageSunsetBundle', 'signSunsetBundle']) {
+        task.dependsOn 'checkSunsetSigning'
     }
 }
 dependencies {
