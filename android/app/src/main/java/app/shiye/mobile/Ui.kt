@@ -391,7 +391,7 @@ internal fun HeaderButton(icon: Int, label: String, active: Boolean = false, sta
             },
         contentAlignment = Alignment.Center
     ) {
-        Box(Modifier.size(40.dp).background(if (active) colors.pine else colors.composerChip, CircleShape),
+        Box(Modifier.size(40.dp).background(if (active) colors.pine else Color.Transparent, CircleShape),
             contentAlignment = Alignment.Center) {
             Icon(painterResource(icon), null, Modifier.size(21.dp), tint = if (active) colors.onPine else colors.pine)
         }
@@ -899,25 +899,21 @@ private fun Modifier.onTouchDown(action: () -> Unit): Modifier = pointerInput(Un
 @Composable
 private fun ReviewEntry(due: Int, total: Int, compact: Boolean, open: () -> Unit) {
     val colors = ShiyePalette
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(16.dp)
     PressScale(Modifier.fillMaxWidth().clip(shape), action = open) {
         Row(
-            Modifier.fillMaxWidth().background(colors.composerSurface).border(1.dp, colors.rule, shape)
-                .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().background(colors.moss)
+                .heightIn(min = 68.dp).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(androidx.compose.ui.res.painterResource(R.drawable.shiye_review), null, Modifier.size(18.dp),
-                tint = if (compact) colors.quiet else if (due > 0) colors.orange else colors.pine)
-            if (compact) Text("今日回顾 · $total 项", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
-                color = colors.quiet)
-            else {
-                Text(if (due > 0) "有 $due 件待办到期" else "今日回顾", style = MaterialTheme.typography.labelLarge,
-                    color = if (due > 0) colors.orangeText else colors.pine)
-                Text("$total 项待看", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium, color = colors.quiet)
+            Icon(androidx.compose.ui.res.painterResource(R.drawable.shiye_review), null, Modifier.size(22.dp), tint = colors.pine)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(if (due > 0 && !compact) "有 $due 件待办到期" else "今日回顾",
+                    style = MaterialTheme.typography.titleMedium, color = colors.pine)
+                Text("$total 条记录待回顾", style = MaterialTheme.typography.bodySmall, color = colors.quiet)
             }
-            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.quiet)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(22.dp), tint = colors.pine)
         }
     }
 }
