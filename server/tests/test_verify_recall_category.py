@@ -218,7 +218,7 @@ def test_question_answers_from_analysis_only(phone, capture, drain, web, answers
     assert q["grounded"] and [(c["field"], c["item_id"]) for c in q["citations"]] == [("analysis", it["id"])]
     user = calls("answerable")[-1]["messages"][1]["content"]
     assert "内容提炼" in user and "不能把它当原文引用" in calls("answerable")[-1]["messages"][0]["content"]
-    assert q["model"]["prompt_version"] == "question-5"
+    assert q["model"]["prompt_version"] == "question-6"
 
 
 def test_analysis_is_never_quoted_as_original_wording(phone, capture, drain, web, answers):
@@ -340,12 +340,18 @@ def test_migration_from_empty_and_from_0007(tmp_path, monkeypatch, custom):
             with psycopg.connect(url, autocommit=True) as c:
                 c.execute("""UPDATE settings SET categories = '["健康", "我的项目", "其他"]'::jsonb""")
             assert db.migrate() == ["0008_category_notes_usage_cache.sql", "0009_item_read.sql",
-                                    "0010_cleared_body_index.sql"]
+                                    "0010_cleared_body_index.sql", "0011_voice_tasks.sql",
+                                    "0012_agents.sql"]
         else:
-            assert len(db.migrate()) == 10
+            assert len(db.migrate()) == 12
         assert db.migrate() == []
         with psycopg.connect(url) as c:
             cats, notes = c.execute("SELECT categories, category_notes FROM settings").fetchone()
+            assert c.execute("SELECT to_regclass('voice_proposals')").fetchone()[0] == "voice_proposals"
+            cols = {r[0] for r in c.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'items'"
+            ).fetchall()}
+            assert {"transcript_revision", "supplements", "capture_context_item_id"} <= cols
         assert (cats == ["健康", "我的项目", "其他"] and set(notes) == {"健康", "其他"}) if custom else (
             len(cats) == 12 and set(notes) == set(cats))
     finally:

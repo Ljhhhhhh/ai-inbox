@@ -137,18 +137,27 @@ struct RowMeta: Equatable {
     /// 失败时在文字前加警示图标。
     var failed = false
 
-    static func make(_ entry: Entry, connected: Bool, syncFailed: Bool, now: Date) -> RowMeta {
+    /// - Parameter inCategory: 同类文章列表里分类都一样，改写来源，并标出已归档的。
+    static func make(_ entry: Entry, connected: Bool, syncFailed: Bool, now: Date, inCategory: Bool = false) -> RowMeta {
+        var meta = state(entry, connected: connected, syncFailed: syncFailed, now: now, inCategory: inCategory)
+        // 放在最后：同步失败等状态照旧排在前面
+        if let label = entry.agentLabel { meta.parts.append(Part(text: label)) }
+        if inCategory, entry.archived { meta.parts.append(Part(text: "已归档")) }
+        return meta
+    }
+
+    private static func state(_ entry: Entry, connected: Bool, syncFailed: Bool, now: Date, inCategory: Bool) -> RowMeta {
         let status = entry.statusLabel(connected: connected)
         switch entry.kind {
         case .article:
             if let reading = entry.reading, !syncFailed {
-                let category = reading.category?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                return RowMeta(parts: [Part(text: category.isEmpty ? entry.source.label : category)]
+                return RowMeta(parts: [Part(text: (inCategory ? nil : entry.categoryName) ?? entry.source.label)]
                     + reading.highlights(2).map { Part(text: $0.levelLabel, tone: $0.tone < 0 ? .rust : .green) })
             }
             let failed = syncFailed || entry.hasProcessingFailure
             return RowMeta(parts: [Part(text: entry.source.label),
-                                   Part(text: syncFailed ? "同步失败" : status, tone: failed ? .rust : .muted)],
+                                   Part(text: syncFailed ? "同步失败" : status, tone: failed ? .rust : .muted)]
+                                .filter { !$0.text.isEmpty },
                            failed: failed)
         case .task:
             if syncFailed { return RowMeta(parts: [Part(text: "同步失败", tone: .rust)], failed: true) }
@@ -205,6 +214,13 @@ struct RowMeta: Equatable {
 }
 
 extension Entry {
+    /// 文章的分类名；没有提炼或分类为空时没有。
+    var categoryName: String? {
+        guard kind == .article, let name = reading?.category?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty else { return nil }
+        return name
+    }
+
     /// 服务端给过 `read` 且为假，并且提炼结果确实能看，才算未读。
     var isUnread: Bool {
         kind == .article && read == false && reading != nil && !processingPending && !hasProcessingFailure && !archived

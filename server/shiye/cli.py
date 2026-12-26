@@ -7,6 +7,19 @@ from pathlib import Path
 from .config import get_settings
 
 
+def agent_help(s) -> str:
+    url = s.public_base_url.rstrip("/") + "/mcp"
+    off = "" if s.mcp_enabled else "\n注意：服务端还没打开 MCP，请设置 SHIYE_MCP_ENABLED=true 后重启。"
+    return f"""
+令牌只显示这一次。先放进环境变量 SHIYE_AGENT_TOKEN（不要写进项目文件），再接入：
+
+Claude Code：
+  claude mcp add --transport http --scope user shiye {url} --header 'Authorization: Bearer ${{SHIYE_AGENT_TOKEN}}'
+
+Codex：
+  codex mcp add shiye --url {url} --bearer-token-env-var SHIYE_AGENT_TOKEN{off}"""
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="shiye", description="拾页服务端")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -21,10 +34,16 @@ def main() -> None:
     e.add_argument("--version-floor", type=int, default=0, help="恢复前旧库对外发布的最大实体或提醒计划版本")
     sub.add_parser("reindex", help="重建检索索引")
     sub.add_parser("purge-originals", help="丢弃已提炼记录中保存的原文正文（不可恢复），并重建这些记录的索引")
+    v = sub.add_parser("eval-search", help="用题目文件测检索命中率，不改动任何数据")
+    v.add_argument("path", type=Path)
+    v.add_argument("--mode", choices=["hybrid", "fulltext"], default="hybrid")
     sub.add_parser("check-ai", help="用一句固定文本验证智能体可用")
     sub.add_parser("usage", help="按用途和模型列出近期调用次数与用量").add_argument("--days", type=int, default=7)
     o = sub.add_parser("openapi", help="导出 OpenAPI")
     o.add_argument("path", type=Path)
+    g = sub.add_parser("agent-add", help="签发 Agent 令牌，只显示一次")
+    g.add_argument("name")
+    g.add_argument("--access", choices=["read", "manage"], default="read")
     a = p.parse_args()
     s = get_settings()
     logging.basicConfig(level=s.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -48,6 +67,9 @@ def main() -> None:
         days = max(1, a.days)
         with db.tx() as conn:
             print(format_report(report(conn, days), days))
+    elif a.cmd == "eval-search":
+        from .evalsearch import run
+        print(run(a.path, a.mode))
     elif a.cmd == "check-ai":
         from .llm import check
         print(json.dumps(check(), ensure_ascii=False, indent=2))
@@ -63,9 +85,19 @@ def main() -> None:
 
                     print("用手机上的拾页扫码连接：")
                     segno.make(c["pairing_uri"], error="m").terminal(compact=True, border=2)
+            elif a.cmd == "agent-add":
+                name = a.name.strip()
+                if not 1 <= len(name) <= 100:
+                    p.error("名称须为 1 到 100 个字符。")
+                token = auth.new_agent(conn, name, a.access)
+                print(token)
+                # 只在终端里给接入示例；脚本读取时仍然只有令牌一行。
+                if sys.stdout.isatty():
+                    print(agent_help(s))
             elif a.cmd == "devices":
                 for d in conn.execute("SELECT * FROM devices ORDER BY paired_at"):
-                    print(d["id"], d["platform"], d["name"], "已撤销" if d["revoked_at"] else "有效")
+                    kind = f"Agent（{'读取' if d['access'] == 'read' else '管理'}）" if d["kind"] == "agent" else d["platform"]
+                    print(d["id"], kind, d["name"], "已撤销" if d["revoked_at"] else "有效")
             elif a.cmd == "revoke":
                 print("已撤销" if auth.revoke(conn, a.device_id, {"id": None}) else "")
             elif a.cmd == "new-epoch":

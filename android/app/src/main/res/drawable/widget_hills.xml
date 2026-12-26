@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="412dp" android:height="20dp" android:viewportWidth="412" android:viewportHeight="57">
+    <group android:translateY="-236">
+    <path android:fillAlpha="1.0" android:fillColor="#E6D5B4" android:pathData="M0 277L17 279L54 281L93 278L125 276L169 274L185 272L201 268L220 265L233 261L249 260L258 258L282 256L312 247L343 246L372 239L398 239L412 238L412 293L0 293L0 277Z"/>
+    <path android:fillAlpha="1.0" android:fillColor="#B2C9BF" android:pathData="M0 274L47 279L102 280L134 275L165 277L191 275L231 274L253 266L267 264L298 265L333 252L362 252L412 236L412 288L0 288L0 274Z"/>
+    <path android:fillAlpha="1.0" android:fillColor="#82B1AD" android:pathData="M0 283L38 282L77 279L101 279L126 281L165 280L189 277L206 276L224 275L259 276L296 268L361 266L412 239L412 291L0 291L0 283Z"/>
+    </group>
+</vector>

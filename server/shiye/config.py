@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 18741
     admin_token: SecretStr | None = None
+    mcp_enabled: bool = False
     pairing_ttl_minutes: int = 10
     trash_hours: float = 24
     max_attachment_bytes: int = 200 * 1024 * 1024
@@ -63,7 +64,10 @@ class Settings(BaseSettings):
     embed_model: str = ""
     embed_base_url: str = ""
     embed_api_key: SecretStr | None = None
-    embed_min_similarity: float = 0.5
+    # 余弦相似度阈值，按场景分开：搜索宁可少点杂讯，问答放宽后由模型判断能否回答，关联要避免牵强
+    embed_min_similarity: float = 0.45
+    embed_ask_min_similarity: float = 0.40
+    embed_relation_min_similarity: float = 0.50
 
     # 抓取
     fetch_timeout_seconds: float = 20

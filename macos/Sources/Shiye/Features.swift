@@ -349,7 +349,7 @@ extension Store {
                     if primary != library.settings.isPrimary { updateSettings { $0.isPrimary = primary } }
                 }
                 nextDeviceRefresh = Date().addingTimeInterval(25)
-            } catch { notificationStatus = "主提醒设备状态待同步。" }
+            } catch { notificationStatus = "提醒设置待同步。" }
         }
         let standalone = library.settings.serverId == nil
         let localOn = library.settings.localNotifications && (standalone || (credentials != nil && library.settings.isPrimary == true))
@@ -390,7 +390,14 @@ extension Store {
             await reportDelivery(entry, state: "registered", key: key)
         }
         center.remove(pending.filter { !keep.contains($0) })
-        for delivered in await center.delivered() { await reportDelivered(delivered) }
+        let delivered = await center.delivered()
+        for key in delivered { await reportDelivered(key) }
+        // 在手机或别处完成、取消、改期后，撤掉本机已经弹出的旧通知。
+        center.remove(delivered.filter { key in
+            guard let id = Self.notificationEntryId(key) else { return false }
+            guard let entry = entries.first(where: { $0.id == id }), entry.reminder?.status == .scheduled else { return true }
+            return Self.notificationKey(entry) != key
+        })
     }
 
     func reportDelivered(_ key: String) async {

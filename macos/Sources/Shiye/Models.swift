@@ -138,6 +138,56 @@ struct Reminder: Codable, Equatable {
     var version: Int?
     var planVersion: Int?
     var setupState: String?
+    var deadlineNote: String?
+    var dismissedCandidateKey: String?
+    var ambiguousSource: String?
+    var ambiguousTimes: [String]?
+}
+
+struct TaskSupplement: Codable, Identifiable, Equatable {
+    var id: String
+    var sourceItemId: UUID?
+    var text: String
+    var createdAt: Date?
+}
+
+struct VoiceCandidateTarget: Codable, Identifiable, Equatable {
+    var id: UUID { itemId }
+    var itemId: UUID
+    var title: String
+    var version: Int
+    var reminderVersion: Int
+    var reminderAt: Date?
+    var status: String
+    var reason: String?
+}
+
+struct VoiceProposalState: Codable, Equatable {
+    var status: String?
+    var remindAt: Date?
+    var timezone: String?
+    var reminderState: String?
+    var noteText: String?
+    var deadlineNote: String?
+}
+
+struct VoiceProposal: Codable, Identifiable, Equatable {
+    var id: UUID
+    var sourceItemId: UUID
+    var sourceRevision: Int
+    var revision: Int = 1
+    var action: String
+    var status: String
+    var targetItemId: UUID?
+    var candidateTargets: [VoiceCandidateTarget] = []
+    var excerpt: String
+    var beforeState: VoiceProposalState?
+    var afterState: VoiceProposalState?
+    var targetVersion: Int?
+    var reminderVersion: Int?
+    var needsTimeInput = false
+    var reason: String?
+    var localPendingAction: String?
 }
 
 struct ServerTranscription: Codable, Equatable {
@@ -192,6 +242,18 @@ struct Entry: Codable, Identifiable, Equatable {
     var createdAt = Date()
     var timezone = TimeZone.current.identifier
     var version = 0
+    var transcriptRevision: Int?
+    var captureContextItemId: UUID?
+    var supplements: [TaskSupplement]?
+    var voiceProposals: [VoiceProposal]?
+    /// 由 Agent 存入时是它的名称。旧服务端和旧缓存没有这一项。
+    var agentName: String?
+
+    /// 列表、详情和回顾共用的来源说明，名称过长时截断。
+    var agentLabel: String? {
+        guard let name = agentName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
+        return "\(name.count > 20 ? name.prefix(19) + "…" : name[...]) 整理"
+    }
 
     var subtitle: String {
         if kind == .article {
@@ -333,6 +395,12 @@ struct Entry: Codable, Identifiable, Equatable {
         return Self.defaultPartialNotice
     }
 
+    /// 阅读记录既没有链接也没有正文（比如语音被归成阅读），没有东西可提取。
+    var hasNothingToExtract: Bool {
+        kind == .article && reading == nil && sourceUrl == nil && snapshotId == nil
+            && paragraphs.isEmpty && !processingPending && !hasProcessingFailure
+    }
+
     var statusLabel: String { statusLabel(connected: true) }
 
     /// 未连接服务器时，等待服务器处理的状态改说连接后能做什么。
@@ -340,6 +408,7 @@ struct Entry: Codable, Identifiable, Equatable {
         switch kind {
         case .article:
             if let reading { return reading.judgment }
+            if hasNothingToExtract { return "" }
             if hasProcessingFailure { return extractionState == "failed" || snapshotId == nil ? "提取失败" : "提炼失败" }
             if processingPending || paragraphs.isEmpty {
                 return !connected ? "连接后可提炼" : processingPending ? "待提炼" : "待提取"

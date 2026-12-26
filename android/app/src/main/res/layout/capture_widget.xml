@@ -1,44 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 4×2：上面是海，下面是纸。海景贴底摆，拉高只伸天空，拉宽只伸天、海、远山和纸边。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
-<LinearLayout
-    android:layout_width="match_parent"
-    android:layout_height="68dp"
-    android:layout_gravity="center_vertical"
-    android:background="@drawable/widget_background"
-    android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingStart="14dp"
-    android:paddingEnd="10dp">
-    <ImageView
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:importantForAccessibility="no"
-        android:src="@drawable/widget_mark"/>
-    <TextView
-        android:id="@+id/widget_text"
-        android:layout_width="0dp"
-        android:layout_height="48dp"
-        android:layout_marginHorizontal="10dp"
-        android:layout_weight="1"
-        android:background="@drawable/widget_field"
-        android:contentDescription="文字记录"
-        android:ellipsize="end"
-        android:gravity="center_vertical"
-        android:maxLines="1"
-        android:paddingHorizontal="16dp"
-        android:text="记下想法…"
-        android:textColor="@color/widget_quiet"
-        android:textSize="15sp"/>
-    <ImageView
-        android:id="@+id/widget_voice"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="@drawable/widget_button"
-        android:contentDescription="语音记录"
-        android:scaleType="center"
-        android:src="@drawable/widget_voice"/>
-</LinearLayout>
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_paper_bg"
+    android:clipToOutline="true">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top" android:layout_marginBottom="98dp"
+        android:importantForAccessibility="no" android:src="@drawable/widget_sky" android:scaleType="fitXY"/>
+    <ImageView android:layout_width="192dp" android:layout_height="48dp" android:layout_gravity="top|start"
+        android:importantForAccessibility="no" android:src="@drawable/widget_stars"/>
+    <ImageView android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="bottom|end" android:layout_marginEnd="89dp" android:layout_marginBottom="95dp"
+        android:importantForAccessibility="no" android:src="@drawable/widget_sun"/>
+    <ImageView android:layout_width="73.6dp" android:layout_height="35.9dp" android:layout_gravity="bottom|end" android:layout_marginEnd="72dp" android:layout_marginBottom="112dp"
+        android:importantForAccessibility="no" android:src="@drawable/widget_terns"/>
+    <ImageView android:layout_width="match_parent" android:layout_height="20dp" android:layout_gravity="bottom" android:layout_marginBottom="97dp"
+        android:importantForAccessibility="no" android:src="@drawable/widget_hills" android:scaleType="fitXY"/>
+    <ImageView android:layout_width="match_parent" android:layout_height="100dp" android:layout_gravity="bottom"
+        android:importantForAccessibility="no" android:src="@drawable/widget_sea" android:scaleType="fitXY"/>
+    <ProgressBar style="@style/WidgetMotion" android:layout_width="114.7dp" android:layout_height="95.9dp"
+        android:layout_gravity="bottom|end" android:layout_marginEnd="-1.2dp" android:layout_marginBottom="82.2dp" android:indeterminateDrawable="@drawable/widget_beam"/>
+    <ImageView android:layout_width="114.7dp" android:layout_height="95.9dp" android:layout_gravity="bottom|end" android:layout_marginEnd="-1.2dp" android:layout_marginBottom="82.2dp"
+        android:importantForAccessibility="no" android:src="@drawable/widget_headland"/>
+    <ProgressBar android:id="@+id/widget_back" style="@style/WidgetMotion" android:layout_width="183.3dp" android:layout_height="139.3dp"
+        android:layout_gravity="bottom|start" android:layout_marginStart="3.1dp" android:layout_marginBottom="54.7dp" android:indeterminateDrawable="@drawable/widget_buoy_back"/>
+    <ProgressBar android:id="@+id/widget_saved" style="@style/WidgetMotion" android:layout_width="183.3dp" android:layout_height="139.3dp"
+        android:layout_gravity="bottom|start" android:layout_marginStart="3.1dp" android:layout_marginBottom="54.7dp" android:visibility="gone" android:indeterminateDrawable="@drawable/widget_buoy_saved"/>
+    <ProgressBar style="@style/WidgetMotion" android:layout_width="match_parent" android:layout_height="68dp"
+        android:layout_gravity="bottom" android:layout_marginBottom="-1dp" android:indeterminateDrawable="@drawable/widget_edge_wide"/>
+    <FrameLayout android:id="@+id/widget_open" android:layout_width="match_parent" android:layout_height="match_parent" android:layout_gravity="top" android:layout_marginBottom="62dp"
+        android:contentDescription="打开浮标"/>
+    <TextView android:id="@+id/widget_text" android:layout_width="match_parent" android:layout_height="60dp" android:layout_gravity="bottom"
+        android:paddingStart="20dp" android:paddingEnd="82dp" android:gravity="center_vertical" android:maxLines="1"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9dp" android:autoSizeMaxTextSize="15sp"
+        android:autoSizeStepGranularity="0.5dp" android:ellipsize="end" android:includeFontPadding="false"
+        android:contentDescription="记一句，或贴链接" android:text="记一句，或贴链接" android:textColor="@color/widget_hint"/>
+    <ImageView android:id="@+id/widget_voice" android:layout_width="62dp" android:layout_height="62dp"
+        android:layout_gravity="bottom|end" android:layout_marginEnd="12dp" android:layout_marginBottom="10dp" android:padding="19dp" android:scaleType="fitCenter"
+        android:background="@drawable/widget_key" android:contentDescription="说一句" android:src="@drawable/widget_wave"/>
 </FrameLayout>

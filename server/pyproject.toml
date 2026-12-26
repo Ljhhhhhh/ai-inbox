@@ -19,6 +19,7 @@ dependencies = [
   "tzdata",
   "cryptography>=42",
   "segno>=1.6",
+  "mcp>=2.4,<3",
 ]
 
 [project.optional-dependencies]
@@ -29,6 +30,10 @@ dev = ["pytest>=8", "jsonschema>=4.22", "ruff>=0.6"]
 
 [project.scripts]
 shiye = "shiye.cli:main"
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple/"
+default = true
 
 [build-system]
 requires = ["hatchling"]

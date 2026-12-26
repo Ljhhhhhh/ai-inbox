@@ -11,15 +11,6 @@ if (versionPropsFile.exists()) {
 }
 def resolvedVersionCode = (project.findProperty('versionCode') ?: versionProps.getProperty('VERSION_CODE', '2')).toString().toInteger()
 def resolvedVersionName = (project.findProperty('versionName') ?: versionProps.getProperty('VERSION_NAME', '1.1.0')).toString()
-// 更新地址属于部署方私有配置：-PupdateManifestUrl 优先，其次读取本机 publish.env，都没有则留空
-def publishProps = new Properties()
-def publishPropsFile = new File(System.getProperty('user.home'), '.config/shiye/publish.env')
-if (publishPropsFile.exists()) {
-    publishPropsFile.withInputStream { publishProps.load(it) }
-}
-def publishBaseUrl = publishProps.getProperty('SHIYE_UPDATE_BASE_URL', '').replaceAll('/+$', '')
-def resolvedUpdateManifestUrl = (project.findProperty('updateManifestUrl') ?: (publishBaseUrl ? "${publishBaseUrl}/latest.json" : '')).toString()
-
 def signingProps = new Properties()
 def signingCandidates = [
     rootProject.file('signing.properties'),
@@ -38,22 +29,21 @@ def releaseKeyPassword = System.getenv('SHIYE_KEY_PASSWORD') ?: signingProps.get
 def hasReleaseSigning = releaseStoreFilePath && file(releaseStoreFilePath).exists() && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
 
 android {
-    namespace 'app.shiye.mobile'
+    namespace 'app.fubiao.mobile'
     compileSdk 35
 
     defaultConfig {
-        applicationId 'app.shiye.mobile'
+        applicationId 'app.fubiao.mobile'
         minSdk 26
         targetSdk 35
         versionCode resolvedVersionCode
         versionName resolvedVersionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        buildConfigField 'String', 'UPDATE_MANIFEST_URL', "\"${resolvedUpdateManifestUrl.replace('"', '\\"')}\""
     }
 
     signingConfigs {
         if (hasReleaseSigning) {
-            shiye {
+            fubiao {
                 storeFile file(releaseStoreFilePath)
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
@@ -69,13 +59,13 @@ android {
         debug {
             if (hasReleaseSigning) {
                 // 统一与正式包使用同一持久签名，避免 debug/release 或 ANDROID_USER_HOME 漂移引发签名冲突
-                signingConfig signingConfigs.shiye
+                signingConfig signingConfigs.fubiao
             }
         }
         release {
             minifyEnabled false
             if (hasReleaseSigning) {
-                signingConfig signingConfigs.shiye
+                signingConfig signingConfigs.fubiao
             }
         }
     }
@@ -91,13 +81,33 @@ android {
     kotlinOptions { jvmTarget = '17' }
 }
 
-tasks.configureEach { task ->
-    if (task.name in ['assembleRelease', 'packageRelease', 'bundleRelease'] && !hasReleaseSigning) {
-        task.doFirst {
-            throw new GradleException(
-                '缺少持久化发布签名配置（~/.config/shiye/android-signing.properties、android/signing.properties 或 SHIYE_KEYSTORE_*），已阻止构建未签名或签名漂移的 Release 包。详见 docs/android-release-signing.md。'
-            )
+// 证书不对就不产出安装包；单测和 debug 构建不受影响。
+tasks.register('checkReleaseSigning') {
+    doLast {
+        def stop = { String reason ->
+            throw new GradleException("${reason}已阻止构建安装包。详见 docs/android-release-signing.md。")
         }
+        if (!hasReleaseSigning) {
+            stop('缺少持久化签名配置（~/.config/shiye/android-signing.properties、android/signing.properties 或 SHIYE_KEYSTORE_*），')
+        }
+        def expected = versionProps.getProperty('EXPECTED_CERT_SHA256', '').trim().toLowerCase()
+        def certificate = null
+        try {
+            certificate = java.security.KeyStore.getInstance(file(releaseStoreFilePath), releaseStorePassword.toCharArray())
+                .getCertificate(releaseKeyAlias)
+        } catch (Exception ex) {
+            stop("打不开签名密钥库：${ex.message}。")
+        }
+        def actual = certificate == null ? '' :
+            java.security.MessageDigest.getInstance('SHA-256').digest(certificate.encoded).encodeHex().toString()
+        if (!expected || actual != expected) {
+            stop("签名证书不符。version.properties 要求 ${expected ?: '（未填写）'}，实际是 ${actual ?: '（密钥库里没有这个别名）'}。")
+        }
+    }
+}
+tasks.configureEach { task ->
+    if (task.name in ['packageRelease', 'packageReleaseBundle', 'signReleaseBundle']) {
+        task.dependsOn 'checkReleaseSigning'
     }
 }
 dependencies {

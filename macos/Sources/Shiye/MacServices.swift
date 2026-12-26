@@ -274,7 +274,10 @@ struct SystemNotifications: NotificationScheduling {
     func pending() async -> [String] { await center.pendingNotificationRequests().map(\.identifier) }
     func delivered() async -> [String] { await center.deliveredNotifications().map { $0.request.identifier } }
     func add(_ request: UNNotificationRequest) async throws { try await center.add(request) }
-    func remove(_ identifiers: [String]) { center.removePendingNotificationRequests(withIdentifiers: identifiers) }
+    func remove(_ identifiers: [String]) {
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+    }
 }
 
 final class ReminderNotifications: NSObject, UNUserNotificationCenterDelegate {

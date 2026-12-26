@@ -305,8 +305,59 @@ enum WireMapping {
                 entry.reminder = reminder(plan, fallback: nil)
                 entry.reminder?.status = .undated
             }
+            entry.reminder?.deadlineNote = task.string("deadline_note")
+            entry.reminder?.dismissedCandidateKey = task.string("dismissed_candidate_key")
+            entry.reminder?.ambiguousSource = task.string("ambiguous_source")
+            if let arr = task["ambiguous_times"] as? [String], !arr.isEmpty {
+                entry.reminder?.ambiguousTimes = arr
+            }
         } else { entry.reminder = nil }
+        entry.transcriptRevision = json.number("transcript_revision")
+        entry.agentName = json.object("created_by_agent").string("name")
+        let supps = json.objects("supplements").compactMap { s -> TaskSupplement? in
+            guard let id = s.string("id"), let text = s.string("text") else { return nil }
+            return TaskSupplement(id: id, sourceItemId: s.uuid("source_item_id"), text: text, createdAt: s.date("created_at"))
+        }
+        entry.supplements = supps.isEmpty ? nil : supps
+        let props = json.objects("voice_proposals").compactMap(Self.voiceProposal)
+        entry.voiceProposals = props.isEmpty ? nil : props
         return entry
+    }
+
+    static func voiceProposal(_ p: JSON) -> VoiceProposal? {
+        guard let id = p.uuid("id"), let src = p.uuid("source_item_id"),
+              let action = p.string("action"), let status = p.string("status") else { return nil }
+        let cands = p.objects("candidate_targets").compactMap { c -> VoiceCandidateTarget? in
+            guard let cid = c.uuid("item_id"), let title = c.string("title") else { return nil }
+            return VoiceCandidateTarget(
+                itemId: cid, title: title, version: c.number("version") ?? 1,
+                reminderVersion: c.number("reminder_version") ?? 0,
+                reminderAt: c.date("reminder_at"), status: c.string("status") ?? "open",
+                reason: c.string("reason")
+            )
+        }
+        let bs = p.object("before_state")
+        let af = p.object("after_state")
+        return VoiceProposal(
+            id: id, sourceItemId: src, sourceRevision: p.number("source_revision") ?? 0,
+            revision: p.number("revision") ?? 1,
+            action: action, status: status, targetItemId: p.uuid("target_item_id"),
+            candidateTargets: cands, excerpt: p.string("excerpt") ?? "",
+            beforeState: bs.isEmpty ? nil : VoiceProposalState(
+                status: bs.string("status"), remindAt: bs.date("remind_at"),
+                timezone: bs.string("timezone"), reminderState: bs.string("reminder_state"),
+                noteText: bs.string("note_text"), deadlineNote: bs.string("deadline_note")
+            ),
+            afterState: af.isEmpty ? nil : VoiceProposalState(
+                status: af.string("status"), remindAt: af.date("remind_at"),
+                timezone: af.string("timezone"), reminderState: af.string("reminder_state"),
+                noteText: af.string("note_text"), deadlineNote: af.string("deadline_note")
+            ),
+            targetVersion: p.number("target_version"),
+            reminderVersion: p.number("reminder_version"),
+            needsTimeInput: p.flag("needs_time_input"),
+            reason: p.string("reason")
+        )
     }
 
     static func reminder(_ json: JSON, fallback: Reminder?) -> Reminder {

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="73.6dp" android:height="35.88dp" android:viewportWidth="80" android:viewportHeight="39">
+    <group android:translateX="-191" android:translateY="-119">
+    <path android:fillColor="@color/widget_tern" android:pathData="M191 140C196.3 138 201.7 139 207 143C209.7 137.7 214 134.7 220 134C214 136.7 210 140.7 208 146C206.7 146.7 205.3 146.3 204 145C201.3 142.3 197 140.7 191 140ZM236 121C240.7 121 244 122 246 124C250 120.7 254 119.3 258 120C254 120.7 250.3 122.7 247 126C246.3 126.7 245.7 126.7 245 126C243 124 240 122.3 236 121ZM251 154C255 152.7 258.7 153 262 155C264 151.7 266.7 150 270 150C267.3 151.3 265 153.7 263 157C261 155.7 257 154.7 251 154Z"/>
+    </group>
+</vector>

@@ -22,7 +22,9 @@ log = logging.getLogger("shiye.api")
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    yield
+    from . import mcp_app
+    async with mcp_app.running():
+        yield
     close_pool()
 
 

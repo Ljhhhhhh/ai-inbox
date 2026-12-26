@@ -99,12 +99,25 @@ struct ReminderPresentation: Equatable {
         }
         switch status {
         case .undated:
+            if let times = reminder?.ambiguousTimes, !times.isEmpty {
+                card.status = "待确认时段"
+                card.tone = .orange
+                let src = reminder?.ambiguousSource ?? "时间"
+                card.note = "原话「\(src)」可能是 \(times.joined(separator: " 或 "))，请点选。"
+            } else if let deadline = reminder?.deadlineNote, !deadline.isEmpty {
+                card.note = "「\(deadline)」是交付要求，保留在原话里。"
+            }
             card.actions = [.add, .complete]
         case .proposed:
-            card.status = "待确认"
+            let expired = (reminder?.date ?? .distantFuture) <= now
+            card.status = expired ? "这个时间已过，换个时间" : "待确认"
             card.tone = .orange
-            card.relative = "尚未安排"
-            card.note = "确认后才会安排提醒。"
+            card.relative = expired ? "不会补弹" : "尚未安排"
+            if let deadline = reminder?.deadlineNote, !deadline.isEmpty {
+                card.note = "「\(deadline)」是交付要求，保留在原话里。"
+            } else {
+                card.note = expired ? "这个时间已过，请换个时间。" : "确认后才会安排提醒。"
+            }
             card.actions = [.confirm, .change, .dismiss, .complete]
         case .completed:
             card.status = "已完成"
@@ -153,9 +166,9 @@ struct ReminderPresentation: Equatable {
 
     static func title(_ action: Action) -> String {
         switch action {
-        case .confirm: "确认时间"
+        case .confirm: "确认提醒"
         case .change: "换个时间"
-        case .dismiss: "暂不设置"
+        case .dismiss: "不提醒了"
         case .complete: "标为完成"
         case .snooze: "一小时后再提醒"
         case .pick: "指定时间"

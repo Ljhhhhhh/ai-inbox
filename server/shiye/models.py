@@ -37,16 +37,16 @@ ItemType = Literal["article", "idea", "task", "note"]
 TargetName = Literal["obsidian", "basic_memory"]
 
 
-def _storable(v: Any) -> None:
+def storable(v: Any) -> None:
     if isinstance(v, str):
         if "\x00" in v or any(0xD800 <= ord(c) <= 0xDFFF for c in v):
             raise ValueError("文本含无法保存的字符（U+0000 或不成对的代理项），请移除后重试")
     elif isinstance(v, dict):
         for x in v.values():
-            _storable(x)
+            storable(x)
     elif isinstance(v, list):
         for x in v:
-            _storable(x)
+            storable(x)
 
 
 class In(BaseModel):
@@ -56,7 +56,7 @@ class In(BaseModel):
     @classmethod
     def _no_lossy_text(cls, v: Any) -> Any:
         """不能无损保存的文本一律拒绝，不静默改动原文。"""
-        _storable(v)
+        storable(v)
         return v
 
 
@@ -103,6 +103,7 @@ class ItemIn(In):
     captured_at: Aware
     timezone: Tz
     allow_duplicate: bool = False
+    capture_context_item_id: UUID | None = None
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=20)
 
     @model_validator(mode="before")
@@ -149,6 +150,29 @@ class ReminderIn(In):
 
 class TaskStatusIn(In):
     status: Literal["open", "done", "paused", "dropped"]
+
+
+class TaskCandidateDismissIn(In):
+    candidate_key: str | None = Field(None, max_length=200)
+
+
+class VoiceProposalSelectIn(In):
+    target_item_id: UUID
+    expected_proposal_revision: int = Field(ge=1)
+
+
+class VoiceProposalApplyIn(In):
+    base_target_version: int = Field(ge=1)
+    base_reminder_version: int = Field(ge=0)
+    target_item_id: UUID
+    proposal_revision: int = Field(ge=1)
+    source_revision: int = Field(ge=0)
+    remind_at: Aware | None = None
+    timezone: Tz | None = None
+
+
+class VoiceProposalRejectIn(In):
+    reason: str | None = Field(None, max_length=200)
 
 
 class DeliveryIn(In):
@@ -350,6 +374,8 @@ class Device(Out):
     last_seen_at: datetime
     revoked_at: datetime | None
     is_current: bool
+    kind: Literal["client", "agent"] = "client"
+    access: Literal["read", "manage"] | None = None
 
 
 class ClaimOut(Out):
@@ -505,6 +531,65 @@ class Task(Out):
     completed_at: datetime | None
     candidate: Candidate | None
     reminder: Reminder | None
+    deadline_note: str | None = None
+    dismissed_candidate_key: str | None = None
+    ambiguous_source: str | None = None
+    ambiguous_times: list[str] = Field(default_factory=list)
+    multiple_count: int = 0
+
+
+class TaskSupplement(Out):
+    id: str
+    source_item_id: UUID | None = None
+    text: str
+    created_at: datetime
+    device_id: UUID | None = None
+
+
+class VoiceCandidateTarget(Out):
+    item_id: UUID
+    title: str
+    version: int
+    reminder_version: int
+    reminder_at: datetime | None = None
+    status: Literal["open", "done", "paused", "dropped"]
+    reason: str | None = None
+
+
+class VoiceProposal(Out):
+    id: UUID
+    source_item_id: UUID
+    source_revision: int
+    action_index: int
+    revision: int = 1
+    action: Literal[
+        "select_target", "reschedule", "confirm_reminder", "cancel_reminder",
+        "append_note", "complete", "pause", "drop", "reopen"
+    ]
+    status: Literal["pending", "applied", "rejected", "invalidated"]
+    target_item_id: UUID | None = None
+    candidate_targets: list[VoiceCandidateTarget] = Field(default_factory=list)
+    excerpt: str
+    before_state: dict[str, Any] | None = None
+    after_state: dict[str, Any] | None = None
+    target_version: int | None = None
+    reminder_version: int | None = None
+    needs_time_input: bool = False
+    reason: str | None = None
+    applied_operation_id: UUID | None = None
+    resolved_at: datetime | None = None
+    resolved_by_device_id: UUID | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class VoiceProposalList(Out):
+    proposals: list[VoiceProposal]
+
+
+class VoiceProposalApplyOut(Out):
+    proposal: VoiceProposal
+    target: "Item | None" = None
 
 
 class ConversationState(Out):
@@ -547,6 +632,11 @@ class CaptureNote(Out):
     device_id: UUID | None
 
 
+class AgentRef(Out):
+    id: UUID
+    name: str
+
+
 class Item(Out):
     id: UUID
     version: int
@@ -579,6 +669,10 @@ class Item(Out):
     updated_at: datetime
     deleted_at: datetime | None
     purge_at: datetime | None
+    transcript_revision: int = 0
+    supplements: list[TaskSupplement] = Field(default_factory=list)
+    voice_proposals: list[VoiceProposal] = Field(default_factory=list)
+    created_by_agent: AgentRef | None = None
 
 
 class CaptureOut(Out):

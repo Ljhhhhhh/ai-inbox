@@ -80,6 +80,31 @@ extension Store {
                     let current = try await api.request("GET", "/items/\(intent.entryId.wire)")
                     guard applyConflict(error, intent: intent, current: current) else { throw error }
                 }
+                catch let error as ServerFailure where intent.wire?.path.hasPrefix("/voice-proposals/") == true && ["version_conflict", "invalid_state", "time_passed"].contains(error.code) {
+                    let refreshedProposal = WireMapping.voiceProposal(error.details.object("proposal"))
+                    let refreshedTarget = error.details.object("current")
+                    guard transaction({ db in
+                        db.intents.removeAll { $0.id == intent.id }
+                        if let idx = db.entries.firstIndex(where: { $0.id == intent.entryId }),
+                           var props = db.entries[idx].voiceProposals {
+                            let pid = refreshedProposal?.id ?? UUID(uuidString: intent.wire?.path
+                                .replacingOccurrences(of: "/voice-proposals/", with: "")
+                                .components(separatedBy: "/").first ?? "")
+                            if let pid, let pidx = props.firstIndex(where: { $0.id == pid }) {
+                                if var updated = refreshedProposal {
+                                    updated.localPendingAction = nil
+                                    props[pidx] = updated
+                                } else {
+                                    props[pidx].localPendingAction = nil
+                                    props[pidx].reason = error.message
+                                }
+                            }
+                            db.entries[idx].voiceProposals = props
+                        }
+                        if !refreshedTarget.isEmpty { Self.merge(refreshedTarget, into: &db) }
+                    }) else { throw error }
+                    notice = error.message
+                }
                 catch let error as ServerFailure where intent.action != .publish && ["version_conflict", "stale_plan", "item_deleted"].contains(error.code) {
                     guard applyConflict(error, intent: intent) else { throw error }
                 } catch let error as ServerFailure where !error.retryable && error.status != 401 && error.status != 429 {
@@ -688,6 +713,7 @@ extension Store {
                     }
                 }
                 if let source = entry.sourceUrl { fields["url"] = source.absoluteString }
+                if let ctx = entry.captureContextItemId { fields["capture_context_item_id"] = ctx.wire }
                 var wireAttachments: [JSON] = []
                 if let audioId = entry.audioId {
                     let data = try Data(contentsOf: audioURL(audioId), options: .mappedIfSafe)
@@ -816,6 +842,23 @@ extension Store {
             }
             if wire.method == "DELETE", wire.path.contains("remove_external_copies") {
                 Self.tombstone(intent.entryId, in: &db)
+            }
+            if wire.path.hasPrefix("/voice-proposals/") {
+                let propJson = response.object("proposal").isEmpty ? response : response.object("proposal")
+                if var updated = WireMapping.voiceProposal(propJson),
+                   let idx = db.entries.firstIndex(where: { $0.id == intent.entryId }) {
+                    updated.localPendingAction = nil
+                    var props = db.entries[idx].voiceProposals ?? []
+                    if let pidx = props.firstIndex(where: { $0.id == updated.id }) {
+                        props[pidx] = updated
+                    } else {
+                        props.append(updated)
+                    }
+                    db.entries[idx].voiceProposals = props
+                }
+                let targetJson = response.object("target")
+                if !targetJson.isEmpty { Self.merge(targetJson, into: &db) }
+                return
             }
             if !item.isEmpty {
                 Self.merge(item, into: &db)

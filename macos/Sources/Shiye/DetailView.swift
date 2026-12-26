@@ -160,6 +160,7 @@ private struct SkillPickerPopover: View {
 
 private struct RecordActionsPopover: View {
     let entry: Entry
+    let onCopy: () -> Void
     let onArchive: () -> Void
     let onToggleRead: () -> Void
     let onCorrectKind: (Kind) -> Void
@@ -188,6 +189,10 @@ private struct RecordActionsPopover: View {
         .help("记录操作")
         .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
+                DetailPopoverRow(icon: "doc.on.clipboard", title: "复制内容") {
+                    open = false
+                    onCopy()
+                }
                 if entry.isShareable {
                     DetailPopoverRow(icon: "photo", title: "分享海报…") {
                         open = false
@@ -223,7 +228,7 @@ private struct RecordActionsPopover: View {
                     .frame(height: 1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
-                Text("修正分类")
+                Text("调整类型")
                     .font(Palette.sans(11))
                     .foregroundStyle(Palette.muted)
                     .padding(.horizontal, 9)
@@ -506,12 +511,22 @@ struct DetailView: View {
                                 }
                             }.padding(12).background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8))
                         }
+                        if let proposals = entry.voiceProposals?.filter({ $0.status == "pending" }), !proposals.isEmpty {
+                            ForEach(proposals) { proposal in
+                                VoiceProposalCard(entry: entry, proposal: proposal) { targetId in
+                                    store.open(targetId)
+                                }
+                            }
+                        }
                         switch store.tab {
                         case .reading:
-                            if entry.kind == .article { reading }
+                            if entry.kind == .article && !entry.hasNothingToExtract { reading }
                             else if entry.kind == .task {
                                 taskOriginal
                                 reminder
+                                if !Store.isClosed(entry) {
+                                    TaskFollowupVoiceBar(entry: entry)
+                                }
                                 links
                             } else {
                                 original(showHeading: true, showText: true)
@@ -613,6 +628,11 @@ struct DetailView: View {
                 .background(Palette.parchment, in: Capsule())
             }
             Spacer()
+            if let url = entry.sourceUrl, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
+                ActionButton(title: "查看原文", icon: "arrow.up.right", face: .soft) { NSWorkspace.shared.open(url) }
+                    .fixedSize()
+                    .help(url.absoluteString)
+            }
             if store.tab == .discussion {
                 SkillPickerPopover(
                     activeSkill: entry.skill,
@@ -627,6 +647,7 @@ struct DetailView: View {
                 bookmarkButton
                 RecordActionsPopover(
                     entry: entry,
+                    onCopy: { store.copyContent(entry) },
                     onArchive: { store.archive(entry); Task { await store.sync() } },
                     onToggleRead: { store.setRead(entry, entry.read == false); Task { await store.sync() } },
                     onCorrectKind: { kind in store.correctKind(entry, kind); Task { await store.sync() } },
@@ -750,6 +771,10 @@ struct DetailView: View {
                         Text(entry.source.label)
                         Text("·")
                         Text(displayDate(entry.createdAt, timezone: entry.timezone))
+                        if let agent = entry.agentLabel {
+                            Text("·")
+                            Text(agent)
+                        }
                         if store.isPending(entry.id) { pendingMark }
                     }
                     .font(Palette.sans(12))
@@ -789,6 +814,10 @@ struct DetailView: View {
             Text(label)
             Text("·")
             Text(displayDate(entry.createdAt, timezone: entry.timezone))
+            if let agent = entry.agentLabel {
+                Text("·")
+                Text(agent)
+            }
             if store.isPending(entry.id) { pendingMark }
             if let id = entry.audioId {
                 let playing = playingAudio == id
@@ -834,15 +863,47 @@ struct DetailView: View {
                 Text("重复收录时的附言").font(Palette.sans(13).weight(.semibold))
                 ForEach(Array(notes.enumerated()), id: \.offset) { _, note in Text(note).textSelection(.enabled) }
             }
+            if let supps = entry.supplements, !supps.isEmpty {
+                Text("语音补充").font(Palette.sans(13).weight(.semibold)).foregroundStyle(Palette.green)
+                ForEach(supps) { supp in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(supp.text).textSelection(.enabled)
+                        Spacer()
+                        if let srcId = supp.sourceItemId, store.entries.contains(where: { $0.id == srcId }) {
+                            Button {
+                                store.open(srcId)
+                            } label: {
+                                Text("回听补充录音")
+                                    .font(Palette.sans(12))
+                                    .foregroundStyle(Palette.green)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .pointer()
+                        }
+                    }
+                }
+            }
         }
     }
 
     /// 分类旁写最突出的几项判断，完整判断仍在下方。
     @ViewBuilder private func readingTags(_ reading: Reading) -> some View {
         let marks = reading.assessments ?? []
-        if reading.category != nil || !reading.judgment.isEmpty || !marks.isEmpty {
+        if entry.categoryName != nil || !reading.judgment.isEmpty || !marks.isEmpty {
             TagFlow(spacing: 8) {
-                if let category = reading.category { CategoryChip(text: category) }
+                if let category = entry.categoryName {
+                    let active = store.categoryScope != nil
+                    let count = store.categoryCount(category)
+                    if active || count > 1 {
+                        CategoryButton(text: category, active: active,
+                                       help: active ? "返回\(store.listTitle)" : "看同类的 \(count) 篇文章") {
+                            if active { store.closeCategory() } else { store.openCategory(category) }
+                        }
+                    } else {
+                        CategoryChip(text: category)
+                    }
+                }
                 if !reading.judgment.isEmpty { ReadingChip(text: reading.judgment).frame(minHeight: 22) }
                 ForEach(Array(reading.highlights(3).enumerated()), id: \.offset) { _, mark in HighlightTag(mark: mark) }
                 if !marks.isEmpty {
@@ -947,10 +1008,8 @@ struct DetailView: View {
         VStack(spacing: 15) {
             Rectangle().fill(Palette.line).frame(height: 1)
             HStack(spacing: 10) {
-                if let url = entry.sourceUrl, ["https", "http"].contains(url.scheme?.lowercased() ?? "") {
-                    ActionButton(title: "查看原文", icon: "arrow.up.right", face: entry.kind == .task ? .soft : .solid) { NSWorkspace.shared.open(url) }
-                }
-                ActionButton(title: "继续追问", face: entry.sourceUrl == nil && entry.kind != .task ? .solid : .soft) { store.tab = .discussion }
+                ActionButton(title: "继续追问", face: entry.kind == .task ? .soft : .solid) { store.tab = .discussion }
+                ActionButton(title: "复制内容", icon: "doc.on.doc", face: .quiet) { store.copyContent(entry) }
                 Spacer()
                 ActionButton(title: "精选到知识库", face: .quiet) {
                     let paragraph = entry.paragraphs.first { $0.id == store.anchor } ?? entry.paragraphs.first
@@ -1252,14 +1311,18 @@ struct DetailView: View {
     }
 
     /// 待办：标题之外还有内容时才接在标题下，不加小标题；没有内容时整块不占位。
+    static func taskOriginalHasExtras(_ entry: Entry) -> Bool {
+        entry.attachments?.contains { $0.kind != "audio" } == true
+            || entry.originalBeforeCorrection != nil || entry.serverTranscription != nil
+            || entry.captureNotes?.isEmpty == false
+            || entry.supplements?.isEmpty == false
+            || entry.bodyText.map { !$0.isEmpty && $0 != entry.originalText } == true
+    }
+
     @ViewBuilder private var taskOriginal: some View {
         let typed = entry.originalText.trimmingCharacters(in: .whitespacesAndNewlines)
         let showText = !typed.isEmpty && typed != entry.displayTitle
-        let hasExtras = entry.attachments?.contains { $0.kind != "audio" } == true
-            || entry.originalBeforeCorrection != nil || entry.serverTranscription != nil
-            || entry.captureNotes?.isEmpty == false
-            || entry.bodyText.map { !$0.isEmpty && $0 != entry.originalText } == true
-        if showText || hasExtras { original(showHeading: false, showText: showText) }
+        if showText || Self.taskOriginalHasExtras(entry) { original(showHeading: false, showText: showText) }
     }
 
     private var discussion: some View {
@@ -1620,6 +1683,37 @@ private struct CategoryChip: View {
             .padding(.horizontal, 8)
             .frame(height: 22)
             .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+    }
+}
+
+/// 还有别的同类文章时，点分类在左侧列出它们；再点一次返回。
+private struct CategoryButton: View {
+    let text: String
+    let active: Bool
+    let help: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(text).font(Palette.sans(11.5).weight(active ? .semibold : .medium))
+                Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .semibold))
+            }
+            .foregroundStyle(Palette.green)
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background(active || hovering ? Palette.selected : Palette.parchment,
+                        in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .onHover { hovering = $0 }
+        .help(help)
+        .accessibilityLabel("分类：" + text)
+        .accessibilityHint(help)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

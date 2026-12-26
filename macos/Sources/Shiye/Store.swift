@@ -38,6 +38,8 @@ final class Store: ObservableObject {
     @Published var settingsTab: SettingsTab = .sync
     @Published var settingsExpandQueue = false
     @Published var returnContext: ReturnContext?
+    /// 左侧正在看的同类文章；为空时按 `route` 和 `filter` 显示。
+    @Published private(set) var categoryScope: CategoryScope?
     @Published var recentSeekQueries: [String] = []
     /// 「待办」标签里展开了的已完成、已取消分组。
     @Published var expandedTodoGroups: Set<TodoGroup> = []
@@ -116,6 +118,13 @@ final class Store: ObservableObject {
         }
     }
 
+    /// 从某篇文章进入的同类列表。`route` 和 `filter` 保持不变，返回时直接用。
+    struct CategoryScope: Equatable {
+        let name: String
+        let origin: UUID?
+        let returnContext: ReturnContext?
+    }
+
     enum DetailTab: String, CaseIterable {
         case reading = "提炼", snapshot = "引用原文", discussion = "本条对话"
     }
@@ -152,6 +161,10 @@ final class Store: ObservableObject {
     var entries: [Entry] { library.entries.filter { !$0.deleted } }
     var visibleEntries: [Entry] {
         entries.filter { entry in
+            if let name = categoryScope?.name {
+                // 正在看的这篇补录正文或重新提炼时暂时没有分类，留在列表里
+                return entry.categoryName == name || (entry.id == selection && entry.kind == .article && entry.reading == nil)
+            }
             switch route {
             case .archive: return entry.archived
             case .bookmarks: return entry.bookmarked == true
@@ -159,8 +172,16 @@ final class Store: ObservableObject {
             }
         }.sorted { $0.createdAt > $1.createdAt }
     }
+    /// 不看同类文章时左侧列表的名字。
+    var listTitle: String {
+        switch route {
+        case .archive: "已归档"
+        case .bookmarks: "书签"
+        default: "收件箱"
+        }
+    }
     func listSections(now: Date = Date()) -> [ListSection] {
-        ListSection.make(visibleEntries, inbox: route != .archive && route != .bookmarks, filter: filter,
+        ListSection.make(visibleEntries, inbox: categoryScope == nil && route != .archive && route != .bookmarks, filter: filter,
                          expanded: expandedTodoGroups, now: now)
     }
     /// 列表里实际显示的行，按显示顺序。
@@ -280,6 +301,7 @@ final class Store: ObservableObject {
         showSettingsOverlay = false
         let holding = heldUnread == id && showingDetail && current?.id == id
         composing = false
+        categoryScope = nil
         route = entry.archived ? .archive : .inbox
         filter = nil
         if byUser { userOpened(id, holding: holding) } else { leaveDetail() }
@@ -303,6 +325,7 @@ final class Store: ObservableObject {
             composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
+            categoryScope = nil
             route = .review
             anchor = nil
             returnContext = nil
@@ -311,6 +334,7 @@ final class Store: ObservableObject {
             composing = false
             showSeekOverlay = false
             showSettingsOverlay = false
+            categoryScope = nil
             route = destination
             filter = nil
             anchor = nil
@@ -382,6 +406,26 @@ final class Store: ObservableObject {
         anchor = readingPositions[id]?.1
     }
 
+    /// 收件箱和归档里同一分类的文章数。
+    func categoryCount(_ name: String) -> Int { entries.count { $0.categoryName == name } }
+
+    /// 左侧换成同类文章，右侧仍是当前这篇。
+    func openCategory(_ name: String) {
+        guard categoryCount(name) > 0 else { return }
+        let id = current?.id
+        categoryScope = CategoryScope(name: name, origin: id, returnContext: returnContext)
+        selection = id
+    }
+
+    /// 回到进入前的列表和那篇文章。
+    func closeCategory() {
+        guard let scope = categoryScope else { return }
+        if let id = scope.origin, id != current?.id || composing { select(id) }
+        categoryScope = nil
+        returnContext = scope.returnContext
+        selectIfMissing()
+    }
+
     private func preserveReadingPosition() {
         if let id = current?.id { readingPositions[id] = (tab, anchor) }
     }
@@ -446,11 +490,12 @@ final class Store: ObservableObject {
     /// - Parameter fromPanel: 在浮窗里收下的。
     @discardableResult
     func capture(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment] = [], thoughtful: Bool,
-                 keepBlankBody: Bool = false, fromPanel: Bool = false, remind: Date?? = nil) -> Bool {
+                 keepBlankBody: Bool = false, fromPanel: Bool = false, remind: Date?? = nil,
+                 contextItemId: UUID? = nil) -> Bool {
         let first = entries.isEmpty
         let count = library.entries.count
         guard record(text, kind: kind, audioId: audioId, attachments: attachments, thoughtful: thoughtful,
-                     keepBlankBody: keepBlankBody) else { return false }
+                     keepBlankBody: keepBlankBody, contextItemId: contextItemId) else { return false }
         guard library.entries.count > count else { return true }
         // remind 为 nil 表示沿用「建议时间待确认」；界面上看得见时间的入口直接定下或不设。
         if let remind, let added = library.entries.last, added.kind == .task {
@@ -466,7 +511,8 @@ final class Store: ObservableObject {
         return true
     }
 
-    private func record(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment], thoughtful: Bool, keepBlankBody: Bool) -> Bool {
+    private func record(_ text: String, kind: Kind?, audioId: UUID?, attachments: [Attachment], thoughtful: Bool,
+                        keepBlankBody: Bool, contextItemId: UUID? = nil) -> Bool {
         let blankBody = keepBlankBody && audioId != nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let submitted = blankBody ? "" : text
         guard !submitted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || audioId != nil || !attachments.isEmpty else { return false }
@@ -475,6 +521,7 @@ final class Store: ObservableObject {
             return false
         }
         var record = Entry.capture(submitted, kind: kind, audioId: audioId, attachments: attachments)
+        record.captureContextItemId = contextItemId
         let analyze = record.kind == .article || (record.kind == .idea && thoughtful)
         record.processingPending = analyze
         record.captureMode = thoughtful && record.kind == .idea ? "think" : "save_only"
@@ -662,7 +709,11 @@ final class Store: ObservableObject {
         if status == .completed { confirmAsTask(&edited) }
         var reminder = edited.reminder ?? Reminder()
         let previous = reminder.status
-        if previous == .proposed, status == .undated { edited.dismissedProposal = reminder.date }
+        var dismissedCandidate = false
+        if previous == .proposed, status == .undated {
+            edited.dismissedProposal = reminder.date
+            dismissedCandidate = true
+        }
         reminder.status = status
         reminder.date = date ?? (status == .completed ? reminder.date : nil)
         if status == .scheduled { reminder.timezone = TimeZone.current.identifier }
@@ -670,12 +721,78 @@ final class Store: ObservableObject {
         switch status {
         case .completed: action = "标为完成"
         case .scheduled: action = (previous == .scheduled ? "改期至 " : "确认 ") + (date.map { displayDate($0, timezone: reminder.timezone) } ?? "")
-        case .undated: action = "暂不设置时间"
+        case .undated: action = dismissedCandidate ? "不提醒了" : "暂不设置时间"
         case .proposed: action = "建议时间待确认"
         }
         reminder.history.append("\(displayDate(Date())) · \(action)")
         edited.reminder = reminder
-        if put(edited) { Task { await refreshNotifications() } }
+        if put(edited) {
+            if dismissedCandidate, let wire = try? API.wire("POST", "/items/\(edited.id.wire)/task-candidate/dismiss", [:]) {
+                transaction { db in
+                    db.intents.append(Intent(action: .upsert, entryId: edited.id, wire: wire))
+                }
+                Task { await sync() }
+            }
+            Task { await refreshNotifications() }
+        }
+    }
+
+    func selectVoiceProposalTarget(sourceId: UUID, proposal: VoiceProposal, targetId: UUID) {
+        guard let wire = try? API.wire(
+            "POST", "/voice-proposals/\(proposal.id.wire)/select-target",
+            ["target_item_id": targetId.wire, "expected_proposal_revision": proposal.revision]
+        ) else { return }
+        if transaction({ db in
+            if let idx = db.entries.firstIndex(where: { $0.id == sourceId }),
+               var props = db.entries[idx].voiceProposals,
+               let pidx = props.firstIndex(where: { $0.id == proposal.id }) {
+                props[pidx].localPendingAction = "select"
+                db.entries[idx].voiceProposals = props
+            }
+            db.intents.append(Intent(action: .upsert, entryId: sourceId, wire: wire))
+        }) {
+            Task { await sync() }
+        }
+    }
+
+    func applyVoiceProposal(sourceId: UUID, proposal: VoiceProposal) {
+        var body: JSON = [
+            "base_target_version": proposal.targetVersion ?? 1,
+            "proposal_revision": proposal.revision,
+            "source_revision": proposal.sourceRevision,
+        ]
+        if let tid = proposal.targetItemId { body["target_item_id"] = tid.wire }
+        if let rv = proposal.reminderVersion { body["base_reminder_version"] = rv }
+        if let date = proposal.afterState?.remindAt { body["remind_at"] = API.timestamp(date) }
+        if let tz = proposal.afterState?.timezone { body["timezone"] = tz }
+        guard let wire = try? API.wire("POST", "/voice-proposals/\(proposal.id.wire)/apply", body) else { return }
+        if transaction({ db in
+            if let idx = db.entries.firstIndex(where: { $0.id == sourceId }),
+               var props = db.entries[idx].voiceProposals,
+               let pidx = props.firstIndex(where: { $0.id == proposal.id }) {
+                props[pidx].localPendingAction = "apply"
+                db.entries[idx].voiceProposals = props
+            }
+            db.intents.append(Intent(action: .upsert, entryId: sourceId, wire: wire))
+        }) {
+            Task { await sync() }
+        }
+    }
+
+    func rejectVoiceProposal(sourceId: UUID, proposalId: UUID, reason: String) {
+        guard let wire = try? API.wire("POST", "/voice-proposals/\(proposalId.wire)/reject",
+                                       ["reason": reason]) else { return }
+        if transaction({ db in
+            if let idx = db.entries.firstIndex(where: { $0.id == sourceId }),
+               var props = db.entries[idx].voiceProposals,
+               let pidx = props.firstIndex(where: { $0.id == proposalId }) {
+                props[pidx].localPendingAction = "reject"
+                db.entries[idx].voiceProposals = props
+            }
+            db.intents.append(Intent(action: .upsert, entryId: sourceId, wire: wire))
+        }) {
+            Task { await sync() }
+        }
     }
 
     /// 重新打开已完成或已取消的待办。旧提醒不会恢复。
@@ -755,6 +872,8 @@ final class Store: ObservableObject {
     }
 
     func selectIfMissing() {
+        // 同类文章都删掉或改了类型，回到原来的列表
+        if categoryScope != nil, visibleEntries.isEmpty { closeCategory() }
         if current?.id != selection { leaveDetail(); selection = current?.id; tab = .reading; anchor = nil }
     }
 

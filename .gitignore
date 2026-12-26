@@ -29,3 +29,30 @@ qa/check_pack.py
 # 含真实数据的设计稿截图
 openpencil-v1/Shiye-24*.png
 openpencil-v1/Shiye-25*.png
+
+# 依赖与浏览器工具日志
+node_modules/
+.playwright-mcp/
+
+# 推广物料：只收脚本和说明。截图、录屏、成片和记录导出（data/）留在本机。
+promo/**
+!promo/**/
+!promo/**/*.md
+!promo/**/*.cjs
+!promo/**/*.mjs
+!promo/**/*.js
+!promo/**/*.sh
+!promo/**/*.swift
+!promo/**/*.html
+!promo/**/*.svml
+!promo/**/*.svs
+!promo/**/*.svrun
+!promo/**/package.json
+!promo/**/package-lock.json
+!promo/**/hypit.runtime.json
+!promo/**/.gitignore
+promo/**/data/
+promo/**/node_modules/
+promo/**/.hypit/
+promo/**/references/
+promo/**/capture/

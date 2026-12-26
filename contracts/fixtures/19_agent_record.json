@@ -1,0 +1,138 @@
+{
+  "name": "19_agent_record",
+  "title": "Agent 经 MCP 存入的记录带 created_by_agent，设备列表里的 Agent 带 kind 与 access",
+  "contract_version": "1.0",
+  "notes": [
+    "旧客户端忽略这几个字段即可。记录时间取自录制当时。"
+  ],
+  "steps": [
+    {
+      "device": "macos",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items/c4c0bfae-b6c0-59f5-859d-45f4792a2d68",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "c4c0bfae-b6c0-59f5-859d-45f4792a2d68",
+          "version": 1,
+          "type": "idea",
+          "type_source": "user",
+          "title": "夜班交接结论",
+          "raw_text": "交接单只写未闭环事项，每条写明负责人。",
+          "body_text": "交接单只写未闭环事项，每条写明负责人。",
+          "note": "",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "source": {
+            "kind": "text",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null,
+            "error": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "coverage": "none",
+            "snapshot_id": null,
+            "manual": false,
+            "message": null,
+            "error_code": null
+          },
+          "analysis": null,
+          "transcription": null,
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": [],
+          "captured_at": "2026-12-25T15:03:59Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "ffa7253b-f81f-4c80-bac4-7ea08a788ef4",
+          "created_at": "2026-12-25T15:03:59Z",
+          "updated_at": "2026-12-25T15:03:59Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "transcript_revision": 0,
+          "supplements": [],
+          "voice_proposals": [],
+          "created_by_agent": {
+            "id": "ffa7253b-f81f-4c80-bac4-7ea08a788ef4",
+            "name": "Claude Code"
+          }
+        }
+      }
+    },
+    {
+      "device": "macos",
+      "request": {
+        "method": "GET",
+        "path": "/v1/devices",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "devices": [
+            {
+              "id": "6d791af4-1e79-51e4-8d0c-f81bce89be2c",
+              "name": "示例 Mac",
+              "platform": "macos",
+              "app_version": "1.0.0",
+              "timezone": "Asia/Taipei",
+              "is_primary_reminder": false,
+              "notification_permission": "unknown",
+              "paired_at": "2026-12-25T15:03:58Z",
+              "last_seen_at": "2026-12-25T15:03:58Z",
+              "revoked_at": null,
+              "is_current": true,
+              "kind": "client",
+              "access": null
+            },
+            {
+              "id": "ffa7253b-f81f-4c80-bac4-7ea08a788ef4",
+              "name": "Claude Code",
+              "platform": "other",
+              "app_version": null,
+              "timezone": "UTC",
+              "is_primary_reminder": false,
+              "notification_permission": "unknown",
+              "paired_at": "2026-12-25T15:03:59Z",
+              "last_seen_at": "2026-12-25T15:03:59Z",
+              "revoked_at": null,
+              "is_current": false,
+              "kind": "agent",
+              "access": "manage"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

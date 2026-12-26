@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ANDROID_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 VERSION_FILE="$ANDROID_DIR/version.properties"
 
+# 发布浮标。只写 fubiao* 文件：latest.json、latest.apk 和 index.html 属于旧的拾页，不能动，
+# 否则旧拾页会把浮标当成自己的更新。
 # 部署目标从环境变量或本机 ~/.config/shiye/publish.env 读取，不写入仓库
 PUBLISH_ENV="$HOME/.config/shiye/publish.env"
 if [[ -f "$PUBLISH_ENV" ]]; then
@@ -29,7 +31,7 @@ usage() {
   --bump                 自动将 version.properties 中的 VERSION_CODE + 1
   --version-code <N>     指定并写入 VERSION_CODE
   --version-name <X.Y.Z> 指定并写入 VERSION_NAME
-  --notes <文本>         本次更新说明（显示在客户端更新弹窗与下载页）
+  --notes <文本>         本次更新说明（显示在下载页）
   --host <ssh-host>      目标 SSH 主机别名（默认: $SHIYE_SSH_HOST）
   --base-url <url>       公开访问基础 URL（默认: $SHIYE_UPDATE_BASE_URL）
   --remote-dir <dir>     远程静态目录（默认: /srv/shiye-android-updates）
@@ -97,12 +99,12 @@ if [[ "$SIGNING_FOUND" != true ]]; then
     exit 1
 fi
 
-echo "==> 构建拾页 Android Release v${VERSION_NAME} (${VERSION_CODE})"
+echo "==> 构建浮标 Release v${VERSION_NAME} (${VERSION_CODE})"
 pushd "$ANDROID_DIR" >/dev/null
 if [[ "$SKIP_TESTS" == true ]]; then
-    ./gradlew :app:assembleRelease -PupdateManifestUrl="$BASE_URL/latest.json"
+    ./gradlew :app:assembleRelease
 else
-    ./gradlew :app:testDebugUnitTest :app:assembleRelease -PupdateManifestUrl="$BASE_URL/latest.json"
+    ./gradlew :app:testDebugUnitTest :app:assembleRelease
 fi
 popd >/dev/null
 
@@ -131,7 +133,7 @@ if [[ -n "$EXPECTED_CERT_SHA256" && "$ACTUAL_CERT_SHA256" != "$EXPECTED_CERT_SHA
     exit 1
 fi
 
-APK_NAME="shiye-${VERSION_NAME}-${VERSION_CODE}.apk"
+APK_NAME="fubiao-${VERSION_NAME}-${VERSION_CODE}.apk"
 APK_SHA256="$(shasum -a 256 "$APK_SRC" | awk '{print $1}')"
 APK_SIZE="$(stat -f%z "$APK_SRC" 2>/dev/null || stat -c%s "$APK_SRC")"
 PUBLISHED_AT="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
@@ -140,7 +142,7 @@ APK_URL="${BASE_URL}/${APK_NAME}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
-python3 - "$TMP_DIR/latest.json" "$TMP_DIR/index.html" \
+python3 - "$TMP_DIR/fubiao.json" "$TMP_DIR/fubiao.html" \
     "$VERSION_CODE" "$VERSION_NAME" "$APK_URL" "$APK_NAME" "$APK_SHA256" "$APK_SIZE" "$RELEASE_NOTES" "$PUBLISHED_AT" <<'PY'
 import html
 import json
@@ -183,7 +185,7 @@ page = f"""<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>拾页 Android v{html.escape(v_name)}</title>
+  <title>浮标 v{html.escape(v_name)}</title>
   <style>
     :root {{
       color-scheme: light dark;
@@ -238,11 +240,6 @@ page = f"""<!doctype html>
       align-items: center;
       gap: 12px;
       margin-bottom: 10px;
-    }}
-    .mark {{
-      width: 34px;
-      height: 34px;
-      flex: none;
     }}
     h1 {{
       margin: 0;
@@ -312,22 +309,18 @@ page = f"""<!doctype html>
 <body>
   <main class="card">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 240 240" fill="none" aria-hidden="true">
-        <path d="M118 28C158 28 202 72 202 112C180 113 148 114 132 98C116 82 117 50 118 28Z" fill="var(--accent)"/>
-        <path d="M38 158V68C38 44 54 28 78 28H118C158 28 202 72 202 112V172C202 196 186 212 162 212H92" stroke="var(--btn-bg)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
       <div>
-        <h1>拾页 Android v{html.escape(v_name)}</h1>
+        <h1>浮标 v{html.escape(v_name)}</h1>
         <div class="meta">Build {v_code_int} · {size_mb} · {html.escape(published_display)}</div>
       </div>
     </div>
     <div class="notes">{notes_html}</div>
     <a class="btn" href="{html.escape(apk_name)}">下载最新安装包（APK）</a>
     <div class="footer">
-      <div>如之前装过早期调试包提示「签名冲突」，先卸载旧版再安装即可（数据在服务器，配对后自动恢复）；此后均支持应用内直接覆盖升级。</div>
+      <div>以后更新时下载新包直接覆盖安装，手机里的记录会保留。浮标和拾页是两个应用，第一次装好后需要重新配对。</div>
       <div style="margin-top:10px;">SHA-256 校验值</div>
       <code class="hash">{html.escape(sha256)}</code>
-      <div style="margin-top:10px;">更新清单：<a href="latest.json">latest.json</a></div>
+      <div style="margin-top:10px;">更新清单：<a href="fubiao.json">fubiao.json</a></div>
     </div>
   </main>
 </body>
@@ -339,23 +332,23 @@ PY
 
 echo "==> 上传安装包到 ${SSH_HOST}:${REMOTE_DIR}"
 scp -q "$APK_SRC" "${SSH_HOST}:${REMOTE_DIR}/.tmp.${APK_NAME}"
-scp -q "$TMP_DIR/latest.json" "${SSH_HOST}:${REMOTE_DIR}/.tmp.latest.json"
-scp -q "$TMP_DIR/index.html" "${SSH_HOST}:${REMOTE_DIR}/.tmp.index.html"
+scp -q "$TMP_DIR/fubiao.json" "${SSH_HOST}:${REMOTE_DIR}/.tmp.fubiao.json"
+scp -q "$TMP_DIR/fubiao.html" "${SSH_HOST}:${REMOTE_DIR}/.tmp.fubiao.html"
 
 ssh -o BatchMode=yes "$SSH_HOST" "
 set -euo pipefail
 cd '$REMOTE_DIR'
-chmod 644 '.tmp.${APK_NAME}' '.tmp.latest.json' '.tmp.index.html'
+chmod 644 '.tmp.${APK_NAME}' '.tmp.fubiao.json' '.tmp.fubiao.html'
 mv -f '.tmp.${APK_NAME}' '${APK_NAME}'
-ln -sfn '${APK_NAME}' latest.apk
-mv -f '.tmp.latest.json' latest.json
-mv -f '.tmp.index.html' index.html
-ls -1t shiye-*.apk 2>/dev/null | tail -n +$((KEEP_COUNT + 1)) | xargs -r rm -f
+ln -sfn '${APK_NAME}' fubiao.apk
+mv -f '.tmp.fubiao.json' fubiao.json
+mv -f '.tmp.fubiao.html' fubiao.html
+ls -1t fubiao-*.apk 2>/dev/null | tail -n +$((KEEP_COUNT + 1)) | xargs -r rm -f
 ls -lh '$REMOTE_DIR'
 "
 
-echo "==> 验收公网 HTTPS 更新接口"
-MANIFEST_URL="${BASE_URL}/latest.json"
+echo "==> 验收公网 HTTPS 下载地址"
+MANIFEST_URL="${BASE_URL}/fubiao.json"
 FETCHED_JSON="$(curl -fsSL "$MANIFEST_URL")"
 python3 - "$FETCHED_JSON" "$VERSION_CODE" "$VERSION_NAME" "$APK_SHA256" "$APK_SIZE" <<'PY'
 import json
@@ -378,7 +371,7 @@ if [[ "$REMOTE_LEN" != "$APK_SIZE" ]]; then
 fi
 
 echo "==> 发布成功!"
-echo "    下载页: ${BASE_URL}/"
+echo "    下载页: ${BASE_URL}/fubiao.html"
 echo "    清单地址: ${MANIFEST_URL}"
 echo "    安装包: ${APK_URL}"
 echo "    SHA-256: ${APK_SHA256}"
