@@ -67,6 +67,8 @@ cd android
 
 模拟器访问本机服务端用 `http://10.0.2.2:18741`。明文 HTTP 只允许回环地址和 `10.0.2.2`，真机请用 HTTPS。
 
+界面叫「浮标」，行为规则和代码目录见 [android/SUNSET.md](../android/SUNSET.md)。
+
 正式包需要签名配置，见 [Android 签名规范](android-release-signing.md)。Fork 后请使用自己的密钥，并把 `android/version.properties` 中的 `EXPECTED_CERT_SHA256` 换成自己证书的指纹。
 
 ## 持续集成
@@ -74,6 +76,8 @@ cd android
 推送到 `main` 的提交和其他人发起的 PR 会运行 [CI](../.github/workflows/ci.yml)（仓库所有者发起的 PR 跳过，可直接合并）：服务端 `ruff` 与 `pytest`、macOS `swift test`、Android 单元测试与调试包构建。CI 不需要任何密钥。
 
 ## 开发约定
+
+动手前先读[开发哲学](development-philosophy.md)，它说明拿不准时怎么取舍。
 
 提交前请确认：
 
@@ -92,11 +96,10 @@ cd android
 3. 构建产物，避免带入个人配置：
 
 ```sh
-(cd android && ./gradlew :app:assembleRelease \
-  -PupdateManifestUrl=https://github.com/Ljhhhhhh/ai-inbox/releases/latest/download/latest.json)
+(cd android && ./gradlew :app:assembleRelease)
 SHIYE_SIGN_IDENTITY=- macos/scripts/build.sh release
 ```
 
-4. 上传 APK、macOS 压缩包、`SHA256SUMS` 和应用内更新用的 `latest.json`。`latest.json` 字段格式见 [publish_update.sh](../android/scripts/publish_update.sh)。
+4. 上传 APK、macOS 压缩包和 `SHA256SUMS`。`latest.json` 是旧拾页（1.11.1）应用内更新读的清单：把上一次发布的那份原样带上，不要改成浮标，否则旧拾页会把浮标当成自己的更新。
 
-自建更新服务器用 `publish_update.sh`，目标写在 `~/.config/shiye/publish.env`。
+自建下载页用 [publish_update.sh](../android/scripts/publish_update.sh)（只写 `fubiao*` 文件，不碰旧拾页的清单），目标写在 `~/.config/shiye/publish.env`。

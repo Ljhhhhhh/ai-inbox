@@ -126,7 +126,7 @@ struct ReviewView: View {
             dueRow(entry)
         case .task(let entry):
             compactRow(title: entry.displayTitle,
-                       detail: TitleEcho.distinct(entry.originalText, from: entry.displayTitle),
+                       detail: reviewDetail(entry.id, TitleEcho.distinct(entry.originalText, from: entry.displayTitle)),
                        open: { store.open(entry.id, returnTo: .review) }) {
                 BorderedActionPill(title: "补时间", icon: nil, primary: true) { store.open(entry.id, returnTo: .review) }
                 BorderedActionPill(title: "明天再看", icon: nil, primary: false) { store.snoozeReview(entry) }
@@ -140,6 +140,15 @@ struct ReviewView: View {
         case .association(let idea, let article, let evidence):
             associationCard(idea: idea, article: article, evidence: evidence)
         }
+    }
+
+    private func agentLabel(_ id: UUID) -> String? {
+        store.entries.first { $0.id == id }?.agentLabel
+    }
+
+    private func reviewDetail(_ id: UUID, _ detail: String?) -> String? {
+        let parts = [agentLabel(id), detail].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     /// 一到两行：左侧点开记录，右侧当场处理。
@@ -186,7 +195,7 @@ struct ReviewView: View {
             TodoTime.relative($0, now: Date(), calendar: TodoTime.calendar(timezone))
         }
         return compactRow(title: entry.displayTitle,
-                          detail: done ? nil : TitleEcho.distinct(entry.originalText, from: entry.displayTitle),
+                          detail: reviewDetail(entry.id, done ? nil : TitleEcho.distinct(entry.originalText, from: entry.displayTitle)),
                           lead: done ? "已完成" : late, done: done,
                           open: { store.open(entry.id, returnTo: .review) }) {
             if done {
@@ -229,7 +238,8 @@ struct ReviewView: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(card.items) { citation in
                 compactRow(title: citation.title,
-                           detail: TitleEcho.distinct(card.insight ?? card.reason, from: citation.title),
+                           detail: reviewDetail(citation.entryId,
+                                                TitleEcho.distinct(card.insight ?? card.reason, from: citation.title)),
                            open: { openCitation(citation) }) {
                     BorderedActionPill(title: "补时间", icon: nil, primary: true) { openCitation(citation) }
                     snoozeAndDismiss(card)
@@ -257,6 +267,12 @@ struct ReviewView: View {
                         .font(Palette.sans(13).weight(.semibold))
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
+                    if let agent = agentLabel(citation.entryId) {
+                        Text(agent)
+                            .font(Palette.sans(12))
+                            .foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     BorderedActionPill(title: citation.paragraphId == nil ? "打开记录" : "查看原文",
                                        icon: "arrow.up.right", primary: false) { openCitation(citation) }
@@ -273,6 +289,12 @@ struct ReviewView: View {
                 .font(Palette.sans(14).weight(.semibold))
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
+            ForEach([idea, article].filter { $0.agentLabel != nil }) { entry in
+                Text("《\(entry.displayTitle)》· \(entry.agentLabel ?? "")")
+                    .font(Palette.sans(12))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(1)
+            }
             Text("这条想法与《\(article.displayTitle)》的原文共享线索。")
                 .font(Palette.sans(12))
                 .foregroundStyle(Palette.muted)

@@ -1,0 +1,7 @@
+<!-- 声波键：外圈 4dp 纸色，压在水线上。 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="oval"><solid android:color="@color/widget_paper"/></shape></item>
+    <item android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp">
+        <shape android:shape="oval"><solid android:color="@color/widget_fill"/></shape>
+    </item>
+</layer-list>

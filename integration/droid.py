@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-APP = "app.shiye.mobile"
+APP = "app.fubiao.mobile"
 ADB_PORT = os.environ.get("SHIYE_QA_ADB_PORT", "5039")
 SERIAL = os.environ.get("SHIYE_QA_SERIAL", "emulator-5572")
 if not (ADB_PORT.isdigit() and SERIAL.startswith("emulator-") and SERIAL[9:].isdigit()):
@@ -80,7 +80,7 @@ def main():
         raise SystemExit("timeout: " + args[0])
     elif action == "share":
         print(shell("am", "start", "-W", "-a", "android.intent.action.SEND", "-t", "text/plain",
-                    "--es", "android.intent.extra.TEXT", args[0], "-n", APP + "/.MainActivity").strip())
+                    "--es", "android.intent.extra.TEXT", args[0], "-n", APP + "/.sunset.ShareInActivity").strip())
     elif action == "launch-settings":
         shell("am", "start", "-a", "android.settings.APP_NOTIFICATION_SETTINGS", "--es", "android.provider.extra.APP_PACKAGE", APP)
     elif action == "type":
@@ -101,7 +101,7 @@ def main():
     elif action == "stop":
         shell("am", "force-stop", APP)
     elif action == "start":
-        print(shell("am", "start", "-W", "-n", APP + "/.MainActivity").strip())
+        print(shell("am", "start", "-W", "-n", APP + "/.Launcher").strip())
     elif action == "db":
         # Copies only this test app's own database out of the emulator and queries it.
         import sqlite3

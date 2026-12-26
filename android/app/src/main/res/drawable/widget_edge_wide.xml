@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+<vector
+    android:width="320dp" android:height="68dp" android:viewportWidth="320" android:viewportHeight="68">
+    <group android:name="water">
+    <path android:fillColor="@color/widget_paper" android:pathData="M-40 68L-40 0.12L-36 0.41L-32 0.86L-28 1.45L-24 2.16L-20 2.95L-16 3.79L-12 4.64L-8 5.46L-4 6.22L0 6.87L4 7.39L8 7.76L12 7.97L16 7.99L20 7.83L24 7.5L28 7.01L32 6.38L36 5.65L40 4.84L44 3.99L48 3.15L52 2.34L56 1.61L60 0.99L64 0.5L68 0.17L72 0.01L76 0.04L80 0.24L84 0.61L88 1.14L92 1.79L96 2.55L100 3.37L104 4.22L108 5.06L112 5.85L116 6.56L120 7.15L124 7.6L128 7.89L132 8L136 7.93L140 7.68L144 7.27L148 6.71L152 6.03L156 5.25L160 4.42L164 3.57L168 2.74L172 1.96L176 1.28L180 0.72L184 0.31L188 0.07L192 0L196 0.12L200 0.41L204 0.86L208 1.45L212 2.16L216 2.95L220 3.79L224 4.64L228 5.46L232 6.22L236 6.87L240 7.39L244 7.76L248 7.97L252 7.99L256 7.83L260 7.5L264 7.01L268 6.38L272 5.65L276 4.84L280 3.99L284 3.15L288 2.34L292 1.61L296 0.99L300 0.5L304 0.17L308 0.01L312 0.04L316 0.24L320 0.61L324 1.14L328 1.79L332 2.55L336 3.37L340 4.22L344 5.06L348 5.85L352 6.56L356 7.15L360 7.6L364 7.89L368 8L372 7.93L376 7.68L380 7.27L380 68Z"/>
+    </group>
+</vector>
+    </aapt:attr>
+    <target android:name="water">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1300" android:interpolator="@android:interpolator/linear">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0.0000" android:value="-26"/>
+                    <keyframe android:fraction="0.0308" android:value="-23.67"/>
+                    <keyframe android:fraction="0.0615" android:value="-21.49"/>
+                    <keyframe android:fraction="0.0923" android:value="-19.44"/>
+                    <keyframe android:fraction="0.1231" android:value="-17.53"/>
+                    <keyframe android:fraction="0.1538" android:value="-15.75"/>
+                    <keyframe android:fraction="0.1846" android:value="-14.09"/>
+                    <keyframe android:fraction="0.2154" android:value="-12.56"/>
+                    <keyframe android:fraction="0.2462" android:value="-11.14"/>
+                    <keyframe android:fraction="0.2769" android:value="-9.83"/>
+                    <keyframe android:fraction="0.3077" android:value="-8.63"/>
+                    <keyframe android:fraction="0.3385" android:value="-7.53"/>
+                    <keyframe android:fraction="0.3692" android:value="-6.53"/>
+                    <keyframe android:fraction="0.4000" android:value="-5.62"/>
+                    <keyframe android:fraction="0.4308" android:value="-4.8"/>
+                    <keyframe android:fraction="0.4615" android:value="-4.06"/>
+                    <keyframe android:fraction="0.4923" android:value="-3.4"/>
+                    <keyframe android:fraction="0.5231" android:value="-2.82"/>
+                    <keyframe android:fraction="0.5538" android:value="-2.31"/>
+                    <keyframe android:fraction="0.5846" android:value="-1.86"/>
+                    <keyframe android:fraction="0.6154" android:value="-1.48"/>
+                    <keyframe android:fraction="0.6462" android:value="-1.15"/>
+                    <keyframe android:fraction="0.6769" android:value="-0.88"/>
+                    <keyframe android:fraction="0.7077" android:value="-0.65"/>
+                    <keyframe android:fraction="0.7385" android:value="-0.47"/>
+                    <keyframe android:fraction="0.7692" android:value="-0.32"/>
+                    <keyframe android:fraction="0.8000" android:value="-0.21"/>
+                    <keyframe android:fraction="0.8308" android:value="-0.13"/>
+                    <keyframe android:fraction="0.8615" android:value="-0.07"/>
+                    <keyframe android:fraction="0.8923" android:value="-0.03"/>
+                    <keyframe android:fraction="0.9231" android:value="-0.01"/>
+                    <keyframe android:fraction="0.9538" android:value="0"/>
+                    <keyframe android:fraction="0.9846" android:value="0"/>
+                    <keyframe android:fraction="1.0000" android:value="0"/>
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+</animated-vector>

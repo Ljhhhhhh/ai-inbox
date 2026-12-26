@@ -94,7 +94,8 @@ struct EntryRow: View {
     }
 
     private var content: some View {
-        let meta = RowMeta.make(entry, connected: store.connected, syncFailed: syncFailed, now: Date())
+        let meta = RowMeta.make(entry, connected: store.connected, syncFailed: syncFailed, now: Date(),
+                                inCategory: store.categoryScope != nil)
         return HStack(alignment: .top, spacing: 10) {
             tile
                 .accessibilityElement()
@@ -135,6 +136,12 @@ struct EntryRow: View {
                         .foregroundStyle(Palette.muted)
                 }
                 HStack(spacing: 5) {
+                    if entry.voiceProposals?.contains(where: { $0.status == "pending" }) == true {
+                        Text("有一处改动待确认")
+                            .fontWeight(.medium)
+                            .foregroundStyle(isSelected ? Palette.rust : Palette.badgeOrange)
+                        Text("·").foregroundStyle(Palette.muted.opacity(0.6))
+                    }
                     ForEach(Array(meta.parts.enumerated()), id: \.offset) { index, part in
                         if index > 0 { Text("·").foregroundStyle(Palette.muted.opacity(0.6)) }
                         if meta.failed && part.tone == .rust {
@@ -182,6 +189,7 @@ struct EntryRow: View {
                 Button("标为完成") { act { store.setReminder(entry, status: .completed) } }
             }
         }
+        Button("复制内容") { store.copyContent(entry) }
         if entry.isShareable {
             Button("分享海报…") { SharePoster.preview(entry) }
             ShareLink("分享文字…", item: entry.shareText())
@@ -192,7 +200,7 @@ struct EntryRow: View {
         if entry.canToggleRead {
             Button(entry.read == false ? "标为已读" : "标为未读") { act { store.setRead(entry, entry.read == false) } }
         }
-        Menu("更正类型") {
+        Menu("调整类型") {
             ForEach(Kind.allCases, id: \.self) { kind in
                 Button(kind.label) { act { store.correctKind(entry, kind, reveal: false) } }
                     .disabled(kind == entry.kind)

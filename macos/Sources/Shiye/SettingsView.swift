@@ -810,7 +810,7 @@ struct SettingsOverlayView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "bell.badge")
                                 .font(.system(size: 11.5))
-                            Text("当前为主提醒设备")
+                            Text("这台 Mac 会提醒")
                                 .font(Palette.sans(12).weight(.medium))
                         }
                         .foregroundStyle(Palette.green)
@@ -818,7 +818,7 @@ struct SettingsOverlayView: View {
                         .frame(height: 28)
                         .background(Palette.selected, in: Capsule())
                     } else {
-                        compactButton(title: "设为主提醒设备", style: .subtle) {
+                        compactButton(title: "让这台 Mac 提醒", style: .subtle) {
                             Task { await store.setPrimaryReminder() }
                         }
                     }

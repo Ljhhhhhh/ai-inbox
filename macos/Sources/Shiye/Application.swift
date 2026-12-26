@@ -340,6 +340,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(copyRecordContent):
+            return menuRecord != nil
         case #selector(archiveRecord):
             item.title = menuRecord?.archived == true ? "移回收件箱" : "归档"
             return menuRecord != nil
@@ -348,6 +350,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             return menuRecord?.canToggleRead == true
         default: return true
         }
+    }
+
+    @objc func copyRecordContent() {
+        guard let entry = menuRecord else { return }
+        store.copyContent(entry)
     }
 
     @objc func archiveRecord() {
@@ -378,7 +385,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let fileItem = NSMenuItem()
         let file = NSMenu(title: "文件")
         add("随手记", action: #selector(toggleCapture), key: "n", to: file, target: self)
-        add("打开收件箱", action: #selector(showMain), key: "1", to: file, target: self)
+        add("打开收件箱", action: #selector(openInbox), key: "1", to: file, target: self)
         add("关闭窗口", action: #selector(NSWindow.performClose(_:)), key: "w", to: file)
         fileItem.submenu = file
         menu.addItem(fileItem)
@@ -403,6 +410,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
         let recordItem = NSMenuItem()
         let record = NSMenu(title: "记录")
+        add("复制内容", action: #selector(copyRecordContent), key: "c", to: record, target: self)
+        record.items.last?.keyEquivalentModifierMask = [.command, .shift]
         add("归档", action: #selector(archiveRecord), key: "e", to: record, target: self)
         add("标为未读", action: #selector(toggleRecordRead), key: "u", to: record, target: self)
         record.items.last?.keyEquivalentModifierMask = [.command, .shift]
@@ -428,6 +437,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc func openSettings() { showMain(); store.navigate(.settings) }
     @objc func openSearch() { showMain(); store.navigate(.search) }
     @objc func openReview() { showMain(); store.navigate(.review) }
+    @objc func openInbox() { showMain(); store.navigate(.inbox) }
     @objc func openArchive() { showMain(); store.navigate(.archive) }
     @objc func openBookmarks() { showMain(); store.navigate(.bookmarks) }
 

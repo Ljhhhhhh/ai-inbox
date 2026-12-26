@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+<vector
+    android:width="152dp" android:height="62dp" android:viewportWidth="152" android:viewportHeight="62">
+    <group android:name="water">
+    <path android:fillColor="@color/widget_paper" android:pathData="M-40 62L-40 0.22L-36 0.01L-32 0.06L-28 0.35L-24 0.87L-20 1.58L-16 2.42L-12 3.33L-8 4.25L-4 5.11L0 5.84L4 6.39L8 6.71L12 6.8L16 6.63L20 6.22L24 5.6L28 4.82L32 3.93L36 3L40 2.11L44 1.31L48 0.66L52 0.22L56 0.01L60 0.06L64 0.35L68 0.87L72 1.58L76 2.42L80 3.33L84 4.25L88 5.11L92 5.84L96 6.39L100 6.71L104 6.8L108 6.63L112 6.22L116 5.6L120 4.82L124 3.93L128 3L132 2.11L136 1.31L140 0.66L144 0.22L148 0.01L152 0.06L156 0.35L160 0.87L164 1.58L168 2.42L172 3.33L176 4.25L180 5.11L184 5.84L188 6.39L192 6.71L196 6.8L200 6.63L204 6.22L208 5.6L212 4.82L212 62Z"/>
+    </group>
+</vector>
+    </aapt:attr>
+    <target android:name="water">
+        <aapt:attr name="android:animation">
+            <objectAnimator android:duration="1300" android:interpolator="@android:interpolator/linear">
+                <propertyValuesHolder android:propertyName="translateX" android:valueType="floatType">
+                    <keyframe android:fraction="0.0000" android:value="-26"/>
+                    <keyframe android:fraction="0.0308" android:value="-23.67"/>
+                    <keyframe android:fraction="0.0615" android:value="-21.49"/>
+                    <keyframe android:fraction="0.0923" android:value="-19.44"/>
+                    <keyframe android:fraction="0.1231" android:value="-17.53"/>
+                    <keyframe android:fraction="0.1538" android:value="-15.75"/>
+                    <keyframe android:fraction="0.1846" android:value="-14.09"/>
+                    <keyframe android:fraction="0.2154" android:value="-12.56"/>
+                    <keyframe android:fraction="0.2462" android:value="-11.14"/>
+                    <keyframe android:fraction="0.2769" android:value="-9.83"/>
+                    <keyframe android:fraction="0.3077" android:value="-8.63"/>
+                    <keyframe android:fraction="0.3385" android:value="-7.53"/>
+                    <keyframe android:fraction="0.3692" android:value="-6.53"/>
+                    <keyframe android:fraction="0.4000" android:value="-5.62"/>
+                    <keyframe android:fraction="0.4308" android:value="-4.8"/>
+                    <keyframe android:fraction="0.4615" android:value="-4.06"/>
+                    <keyframe android:fraction="0.4923" android:value="-3.4"/>
+                    <keyframe android:fraction="0.5231" android:value="-2.82"/>
+                    <keyframe android:fraction="0.5538" android:value="-2.31"/>
+                    <keyframe android:fraction="0.5846" android:value="-1.86"/>
+                    <keyframe android:fraction="0.6154" android:value="-1.48"/>
+                    <keyframe android:fraction="0.6462" android:value="-1.15"/>
+                    <keyframe android:fraction="0.6769" android:value="-0.88"/>
+                    <keyframe android:fraction="0.7077" android:value="-0.65"/>
+                    <keyframe android:fraction="0.7385" android:value="-0.47"/>
+                    <keyframe android:fraction="0.7692" android:value="-0.32"/>
+                    <keyframe android:fraction="0.8000" android:value="-0.21"/>
+                    <keyframe android:fraction="0.8308" android:value="-0.13"/>
+                    <keyframe android:fraction="0.8615" android:value="-0.07"/>
+                    <keyframe android:fraction="0.8923" android:value="-0.03"/>
+                    <keyframe android:fraction="0.9231" android:value="-0.01"/>
+                    <keyframe android:fraction="0.9538" android:value="0"/>
+                    <keyframe android:fraction="0.9846" android:value="0"/>
+                    <keyframe android:fraction="1.0000" android:value="0"/>
+                </propertyValuesHolder>
+            </objectAnimator>
+        </aapt:attr>
+    </target>
+</animated-vector>

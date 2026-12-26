@@ -1,8 +1,13 @@
 """实体序列化、变更记录和检索索引。所有响应与同步数据都从这里产生，保证两处一致。"""
+import base64
+import binascii
+import json
 import re
 from collections import defaultdict
+from datetime import datetime
 from uuid import UUID
 
+from .errors import validation
 from .textindex import tsv_input
 from .util import plain
 
@@ -29,14 +34,15 @@ def _setup_state(r: dict, deliveries: list[dict], devices: list[dict]) -> str:
     if r["status"] in ("completed", "cancelled"):
         return "inactive"
     active = {d["id"]: d for d in devices if d["revoked_at"] is None}
-    primary = next((d for d in active.values() if d["is_primary_reminder"]), None)
-    scope = {primary["id"]} if primary else set(active)
+    ringing = [d for d in active.values() if d["is_primary_reminder"]]  # 可以有多台，手机和 Mac 都响
+    able = [d["id"] for d in ringing if d["notification_permission"] != "denied"]
+    scope = set(able) if ringing else set(active)
     states = {d["state"] for d in deliveries if d["plan_version"] == r["plan_version"] and d["device_id"] in scope}
     if "delivered" in states:
         return "delivered"
     if r["missed"]:
         return "missed"
-    if primary and primary["notification_permission"] == "denied":
+    if ringing and not able:
         return "permission_denied"
     for s in ("registered", "permission_denied", "failed"):
         if s in states:
@@ -54,7 +60,7 @@ def reminders_json(conn, where: str, args: tuple) -> list[dict]:
     for d in conn.execute("SELECT * FROM reminder_deliveries WHERE reminder_id = ANY(%s) ORDER BY occurred_at",
                           ([r["id"] for r in rows],)):
         ds[d.pop("reminder_id")].append(d)
-    devices = conn.execute("SELECT * FROM devices").fetchall()
+    devices = [d for d in conn.execute("SELECT * FROM devices") if d.get("kind") != "agent"]  # Agent 不参与提醒登记
     return [plain({
         **{k: r[k] for k in ("id", "item_id", "title", "version", "plan_version", "status", "remind_at", "timezone",
                              "confirmed_at", "history", "updated_at")},
@@ -67,6 +73,49 @@ def reminder_json(conn, reminder_id) -> dict:
 
 
 # ---------- 条目 ----------
+def agent_refs(conn, device_ids: list) -> dict:
+    """设备 ID → Agent 的 ID 和名称。撤销后仍能查到，记录的来源不会消失。"""
+    # 在代码里判断 kind：升级前的旧结构没有这一列
+    return {r["id"]: {"id": str(r["id"]), "name": r["name"]} for r in conn.execute(
+        "SELECT * FROM devices WHERE id = ANY(%s)", ([i for i in device_ids if i],)) if r.get("kind") == "agent"}
+
+
+def list_page(conn, *, item_type: str | None = None, source_kind: str | None = None, archived: str = "false",
+              trashed: bool = False, q: str | None = None, todo_status: str | None = None,
+              since: datetime | None = None, until: datetime | None = None, limit: int = 50,
+              page_token: str | None = None) -> tuple[list, str | None]:
+    """按收录时间倒序取一页条目 ID，返回 (ID 列表, 下一页标记)。"""
+    where, args = ["deleted_at IS " + ("NOT NULL" if trashed else "NULL")], []
+    if item_type:
+        where.append("type = %s"), args.append(item_type)
+    if source_kind:
+        where.append("source_kind = %s"), args.append(source_kind)
+    if archived != "all" and not trashed:
+        where.append("archived = %s"), args.append(archived == "true")
+    if q:
+        where.append("(title ILIKE %s OR body_text ILIKE %s OR note ILIKE %s)")
+        args += ["%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"] * 3
+    if todo_status:
+        where.append("type = 'task' AND task->>'status' = %s"), args.append(todo_status)
+    if since:
+        where.append("captured_at >= %s"), args.append(since)
+    if until:
+        where.append("captured_at < %s"), args.append(until)
+    if page_token:
+        try:
+            at, iid = json.loads(base64.urlsafe_b64decode(page_token))
+            args += [datetime.fromisoformat(at), UUID(iid)]
+        except (ValueError, binascii.Error, TypeError, AttributeError):
+            raise validation("page_token", "翻页标记无效。") from None
+        where.append("(captured_at, id) < (%s, %s)")
+    rows = conn.execute(f"SELECT id, captured_at FROM items WHERE {' AND '.join(where)} "
+                        "ORDER BY captured_at DESC, id DESC LIMIT %s", (*args, limit + 1)).fetchall()
+    more, rows = len(rows) > limit, rows[:limit]
+    token = base64.urlsafe_b64encode(json.dumps([rows[-1]["captured_at"].isoformat(), str(rows[-1]["id"])]).encode()
+                                     ).decode() if more else None
+    return [r["id"] for r in rows], token
+
+
 def items_json(conn, ids: list) -> dict[str, dict]:
     if not ids:
         return {}
@@ -79,8 +128,21 @@ def items_json(conn, ids: list) -> dict[str, dict]:
     msgs = {r["item_id"]: r for r in conn.execute(
         "SELECT item_id, count(*) n, max(created_at) last FROM messages WHERE item_id = ANY(%s) GROUP BY 1", (ids,))}
     rem = {r["item_id"]: r for r in reminders_json(conn, "r.item_id = ANY(%s)", (ids,))}
+    props = defaultdict(list)
+    if conn.execute("SELECT to_regclass('voice_proposals') AS t").fetchone()["t"] is not None:
+        for p in conn.execute(
+            """SELECT id, source_item_id, source_revision, action_index, revision, action, status, target_item_id,
+                      candidate_targets, excerpt, before_state, after_state, target_version, reminder_version,
+                      needs_time_input, reason, applied_operation_id, resolved_at, resolved_by_device_id,
+                      created_at, updated_at
+               FROM voice_proposals WHERE source_item_id = ANY(%s) ORDER BY created_at DESC""",
+            (ids,),
+        ):
+            props[p["source_item_id"]].append(p)
     out = {}
-    for r in conn.execute("SELECT * FROM items WHERE id = ANY(%s)", (ids,)):
+    rows = conn.execute("SELECT * FROM items WHERE id = ANY(%s)", (ids,)).fetchall()
+    agents = agent_refs(conn, [r["created_by_device_id"] for r in rows])
+    for r in rows:
         m = msgs.get(r["id"])
         task = None
         if r["type"] == "task" and r["task"]:
@@ -91,9 +153,13 @@ def items_json(conn, ids: list) -> dict[str, dict]:
                 "capture_mode", "archived", "archived_at", "bookmarked", "read", "read_paragraph_id", "processing", "extraction",
                 "analysis", "transcription", "captured_at", "timezone", "created_by_device_id", "created_at",
                 "updated_at", "deleted_at", "purge_at")},
+            "transcript_revision": r.get("transcript_revision", 0),
+            "supplements": r.get("supplements") or [],
             "source": {"kind": r["source_kind"], **{k: r[k] for k in (
                 "url", "canonical_url", "site_name", "author", "published_at")}},
             "task": task,
+            "voice_proposals": props[r["id"]],
+            "created_by_agent": agents.get(r["created_by_device_id"]),
             "conversation": {"message_count": m["n"] if m else 0, "last_message_at": m["last"] if m else None,
                              "active_skill": r["active_skill"]},
             "attachments": by["att"][r["id"]], "conflicts": by["con"][r["id"]],
@@ -210,7 +276,8 @@ def reindex(conn, item_id) -> None:
     cleared = it["body_edited"] and not it["body_text"].strip()  # 用户主动留空，原文和转写只保留在字段里，不供检索
     if it["raw_text"].strip() and not cleared and it["raw_text"].strip() != it["body_text"].strip():
         add("body", it["raw_text"])
-    add("note", "\n".join([it["note"], *(n["text"] for n in it["capture_notes"])]))
+    add("note", "\n".join([it["note"], *(n["text"] for n in it["capture_notes"]),
+                           *(s["text"] for s in (it.get("supplements") or []))]))
     tr = (it["transcription"] or {}).get("text")
     if tr and not cleared and tr.strip() != it["body_text"].strip():
         add("transcript", tr)

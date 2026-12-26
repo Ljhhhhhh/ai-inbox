@@ -4208,6 +4208,883 @@
     }
    }
   },
+  "/v1/items/{item_id}/task-candidate/dismiss": {
+   "post": {
+    "tags": [
+     "提醒"
+    ],
+    "summary": "Task Candidate Dismiss",
+    "operationId": "task_candidate_dismiss_v1_items__item_id__task_candidate_dismiss_post",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "idempotency-key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "description": "操作 ID，重试时保持不变",
+       "title": "Idempotency-Key"
+      },
+      "description": "操作 ID，重试时保持不变"
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/TaskCandidateDismissIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Item"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/voice-proposals": {
+   "get": {
+    "tags": [
+     "提醒"
+    ],
+    "summary": "Voice Proposal List",
+    "operationId": "voice_proposal_list_v1_voice_proposals_get",
+    "parameters": [
+     {
+      "name": "status",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string",
+       "default": "pending",
+       "title": "Status"
+      }
+     },
+     {
+      "name": "source_item_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Source Item Id"
+      }
+     },
+     {
+      "name": "target_item_id",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string",
+         "format": "uuid"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "title": "Target Item Id"
+      }
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VoiceProposalList"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/voice-proposals/{proposal_id}/select-target": {
+   "post": {
+    "tags": [
+     "提醒"
+    ],
+    "summary": "Voice Proposal Select",
+    "operationId": "voice_proposal_select_v1_voice_proposals__proposal_id__select_target_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Proposal Id"
+      }
+     },
+     {
+      "name": "idempotency-key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "description": "操作 ID，重试时保持不变",
+       "title": "Idempotency-Key"
+      },
+      "description": "操作 ID，重试时保持不变"
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceProposalSelectIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VoiceProposal"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/voice-proposals/{proposal_id}/apply": {
+   "post": {
+    "tags": [
+     "提醒"
+    ],
+    "summary": "Voice Proposal Apply",
+    "operationId": "voice_proposal_apply_v1_voice_proposals__proposal_id__apply_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Proposal Id"
+      }
+     },
+     {
+      "name": "idempotency-key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "description": "操作 ID，重试时保持不变",
+       "title": "Idempotency-Key"
+      },
+      "description": "操作 ID，重试时保持不变"
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceProposalApplyIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VoiceProposalApplyOut"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/voice-proposals/{proposal_id}/reject": {
+   "post": {
+    "tags": [
+     "提醒"
+    ],
+    "summary": "Voice Proposal Reject",
+    "operationId": "voice_proposal_reject_v1_voice_proposals__proposal_id__reject_post",
+    "parameters": [
+     {
+      "name": "proposal_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Proposal Id"
+      }
+     },
+     {
+      "name": "idempotency-key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "description": "操作 ID，重试时保持不变",
+       "title": "Idempotency-Key"
+      },
+      "description": "操作 ID，重试时保持不变"
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/VoiceProposalRejectIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/VoiceProposal"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
   "/v1/reminders/{reminder_id}/deliveries": {
    "post": {
     "tags": [
@@ -9096,6 +9973,26 @@
  },
  "components": {
   "schemas": {
+   "AgentRef": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "name": {
+      "type": "string",
+      "title": "Name"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "name"
+    ],
+    "title": "AgentRef"
+   },
    "Analysis": {
     "properties": {
      "id": {
@@ -10560,6 +11457,30 @@
      "is_current": {
       "type": "boolean",
       "title": "Is Current"
+     },
+     "kind": {
+      "type": "string",
+      "enum": [
+       "client",
+       "agent"
+      ],
+      "title": "Kind",
+      "default": "client"
+     },
+     "access": {
+      "anyOf": [
+       {
+        "type": "string",
+        "enum": [
+         "read",
+         "manage"
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Access"
      }
     },
     "additionalProperties": false,
@@ -11655,6 +12576,35 @@
        }
       ],
       "title": "Purge At"
+     },
+     "transcript_revision": {
+      "type": "integer",
+      "title": "Transcript Revision",
+      "default": 0
+     },
+     "supplements": {
+      "items": {
+       "$ref": "#/components/schemas/TaskSupplement"
+      },
+      "type": "array",
+      "title": "Supplements"
+     },
+     "voice_proposals": {
+      "items": {
+       "$ref": "#/components/schemas/VoiceProposal"
+      },
+      "type": "array",
+      "title": "Voice Proposals"
+     },
+     "created_by_agent": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/AgentRef"
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "additionalProperties": false,
@@ -11776,6 +12726,18 @@
       "type": "boolean",
       "title": "Allow Duplicate",
       "default": false
+     },
+     "capture_context_item_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Capture Context Item Id"
      },
      "attachments": {
       "items": {
@@ -13986,6 +14948,51 @@
         "type": "null"
        }
       ]
+     },
+     "deadline_note": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Deadline Note"
+     },
+     "dismissed_candidate_key": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Dismissed Candidate Key"
+     },
+     "ambiguous_source": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ambiguous Source"
+     },
+     "ambiguous_times": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array",
+      "title": "Ambiguous Times"
+     },
+     "multiple_count": {
+      "type": "integer",
+      "title": "Multiple Count",
+      "default": 0
      }
     },
     "additionalProperties": false,
@@ -13997,6 +15004,24 @@
      "reminder"
     ],
     "title": "Task"
+   },
+   "TaskCandidateDismissIn": {
+    "properties": {
+     "candidate_key": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Candidate Key"
+     }
+    },
+    "type": "object",
+    "title": "TaskCandidateDismissIn"
    },
    "TaskStatusIn": {
     "properties": {
@@ -14016,6 +15041,55 @@
      "status"
     ],
     "title": "TaskStatusIn"
+   },
+   "TaskSupplement": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "title": "Id"
+     },
+     "source_item_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Item Id"
+     },
+     "text": {
+      "type": "string",
+      "title": "Text"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "device_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Device Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "text",
+     "created_at"
+    ],
+    "title": "TaskSupplement"
    },
    "Transcription": {
     "properties": {
@@ -14083,6 +15157,406 @@
      "error"
     ],
     "title": "Transcription"
+   },
+   "VoiceCandidateTarget": {
+    "properties": {
+     "item_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Item Id"
+     },
+     "title": {
+      "type": "string",
+      "title": "Title"
+     },
+     "version": {
+      "type": "integer",
+      "title": "Version"
+     },
+     "reminder_version": {
+      "type": "integer",
+      "title": "Reminder Version"
+     },
+     "reminder_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reminder At"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "open",
+       "done",
+       "paused",
+       "dropped"
+      ],
+      "title": "Status"
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "item_id",
+     "title",
+     "version",
+     "reminder_version",
+     "status"
+    ],
+    "title": "VoiceCandidateTarget"
+   },
+   "VoiceProposal": {
+    "properties": {
+     "id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Id"
+     },
+     "source_item_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Source Item Id"
+     },
+     "source_revision": {
+      "type": "integer",
+      "title": "Source Revision"
+     },
+     "action_index": {
+      "type": "integer",
+      "title": "Action Index"
+     },
+     "revision": {
+      "type": "integer",
+      "title": "Revision",
+      "default": 1
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "select_target",
+       "reschedule",
+       "confirm_reminder",
+       "cancel_reminder",
+       "append_note",
+       "complete",
+       "pause",
+       "drop",
+       "reopen"
+      ],
+      "title": "Action"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "pending",
+       "applied",
+       "rejected",
+       "invalidated"
+      ],
+      "title": "Status"
+     },
+     "target_item_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Item Id"
+     },
+     "candidate_targets": {
+      "items": {
+       "$ref": "#/components/schemas/VoiceCandidateTarget"
+      },
+      "type": "array",
+      "title": "Candidate Targets"
+     },
+     "excerpt": {
+      "type": "string",
+      "title": "Excerpt"
+     },
+     "before_state": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Before State"
+     },
+     "after_state": {
+      "anyOf": [
+       {
+        "additionalProperties": true,
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "After State"
+     },
+     "target_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Target Version"
+     },
+     "reminder_version": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reminder Version"
+     },
+     "needs_time_input": {
+      "type": "boolean",
+      "title": "Needs Time Input",
+      "default": false
+     },
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     },
+     "applied_operation_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Applied Operation Id"
+     },
+     "resolved_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved At"
+     },
+     "resolved_by_device_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Resolved By Device Id"
+     },
+     "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Created At"
+     },
+     "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Updated At"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "id",
+     "source_item_id",
+     "source_revision",
+     "action_index",
+     "action",
+     "status",
+     "excerpt",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "VoiceProposal"
+   },
+   "VoiceProposalApplyIn": {
+    "properties": {
+     "base_target_version": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Base Target Version"
+     },
+     "base_reminder_version": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Base Reminder Version"
+     },
+     "target_item_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Target Item Id"
+     },
+     "proposal_revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Proposal Revision"
+     },
+     "source_revision": {
+      "type": "integer",
+      "minimum": 0.0,
+      "title": "Source Revision"
+     },
+     "remind_at": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "date-time"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Remind At"
+     },
+     "timezone": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Timezone"
+     }
+    },
+    "type": "object",
+    "required": [
+     "base_target_version",
+     "base_reminder_version",
+     "target_item_id",
+     "proposal_revision",
+     "source_revision"
+    ],
+    "title": "VoiceProposalApplyIn"
+   },
+   "VoiceProposalApplyOut": {
+    "properties": {
+     "proposal": {
+      "$ref": "#/components/schemas/VoiceProposal"
+     },
+     "target": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/Item"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "proposal"
+    ],
+    "title": "VoiceProposalApplyOut"
+   },
+   "VoiceProposalList": {
+    "properties": {
+     "proposals": {
+      "items": {
+       "$ref": "#/components/schemas/VoiceProposal"
+      },
+      "type": "array",
+      "title": "Proposals"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "proposals"
+    ],
+    "title": "VoiceProposalList"
+   },
+   "VoiceProposalRejectIn": {
+    "properties": {
+     "reason": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 200
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Reason"
+     }
+    },
+    "type": "object",
+    "title": "VoiceProposalRejectIn"
+   },
+   "VoiceProposalSelectIn": {
+    "properties": {
+     "target_item_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Target Item Id"
+     },
+     "expected_proposal_revision": {
+      "type": "integer",
+      "minimum": 1.0,
+      "title": "Expected Proposal Revision"
+     }
+    },
+    "type": "object",
+    "required": [
+     "target_item_id",
+     "expected_proposal_revision"
+    ],
+    "title": "VoiceProposalSelectIn"
    },
    "Write": {
     "properties": {

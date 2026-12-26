@@ -1,16 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Shiye" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowBackground">#111816</item>
-        <item name="android:colorAccent">#8CC5B3</item>
-    </style>
-
-    <style name="Theme.Shiye.Share" parent="android:style/Theme.Material.NoActionBar">
+    <style name="Theme.Fubiao.Share" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:backgroundDimEnabled">true</item>
         <item name="android:backgroundDimAmount">0.55</item>
         <item name="android:colorAccent">#8CC5B3</item>
+    </style>
+    <style name="Theme.Fubiao" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#0F252C</item>
+        <item name="android:colorAccent">#9EE0CD</item>
+    </style>
+    <style name="Theme.Fubiao.Quick" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:colorAccent">#9EE0CD</item>
     </style>
 </resources>

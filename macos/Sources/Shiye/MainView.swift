@@ -214,7 +214,9 @@ struct MainView: View {
             windowSafeBar
             viewAndReviewRow
             seekTriggerRow
-            if store.route == .archive {
+            if store.categoryScope != nil {
+                bannerRow("收件箱和归档里的同类文章", back: "返回" + store.listTitle) { store.closeCategory() }
+            } else if store.route == .archive {
                 bannerRow("已归档记录仍可检索与继续对话")
             } else if store.route == .bookmarks {
                 bannerRow("收件箱和归档里加过书签的记录")
@@ -236,7 +238,7 @@ struct MainView: View {
                     if store.route == .inbox && store.entries.isEmpty {
                         KindPreviewList().padding(.horizontal, -10).padding(.vertical, -8)
                     }
-                    if store.route == .inbox, let steps = store.starterSteps {
+                    if store.route == .inbox, store.categoryScope == nil, let steps = store.starterSteps {
                         StarterStepsCard(
                             steps: steps, combo: store.hotKeyLabel, tryPanel: tryPanel,
                             setShortcut: { store.openSettingsOverlay(tab: .general) },
@@ -255,6 +257,10 @@ struct MainView: View {
             }
             .onChange(of: store.selection) { _, selection in
                 if let selection { withAnimation(.easeOut(duration: 0.14)) { proxy.scrollTo(selection.uuidString) } }
+            }
+            // 整份列表换掉后，正在看的那篇可能不在可见范围
+            .onChange(of: store.categoryScope) {
+                if let selection = store.selection { proxy.scrollTo(selection.uuidString) }
             }
         }
     }
@@ -348,6 +354,7 @@ struct MainView: View {
                     Text(viewTitle)
                         .font(Palette.title(17))
                         .foregroundStyle(Palette.green)
+                        .lineLimit(1)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(Palette.muted)
@@ -388,13 +395,7 @@ struct MainView: View {
         .frame(height: 40)
     }
 
-    private var viewTitle: String {
-        switch store.route {
-        case .archive: "已归档"
-        case .bookmarks: "书签"
-        default: "收件箱"
-        }
-    }
+    private var viewTitle: String { store.categoryScope?.name ?? store.listTitle }
 
     private var viewSwitcherPopover: some View {
         let inboxCount = store.entries.filter { !$0.archived }.count
@@ -405,7 +406,7 @@ struct MainView: View {
                 icon: "tray",
                 title: "收件箱",
                 trailing: "\(inboxCount) · ⌘1",
-                selected: store.route == .inbox,
+                selected: store.categoryScope == nil && store.route == .inbox,
                 warm: false
             ) {
                 showViewMenu = false
@@ -415,7 +416,7 @@ struct MainView: View {
                 icon: "archivebox",
                 title: "已归档",
                 trailing: "\(archiveCount) · ⌘3",
-                selected: store.route == .archive,
+                selected: store.categoryScope == nil && store.route == .archive,
                 warm: false
             ) {
                 showViewMenu = false
@@ -425,7 +426,7 @@ struct MainView: View {
                 icon: "bookmark",
                 title: "书签",
                 trailing: "\(bookmarkCount) · ⌘4",
-                selected: store.route == .bookmarks,
+                selected: store.categoryScope == nil && store.route == .bookmarks,
                 warm: false
             ) {
                 showViewMenu = false
@@ -488,14 +489,14 @@ struct MainView: View {
         }
     }
 
-    private func bannerRow(_ text: String) -> some View {
+    private func bannerRow(_ text: String, back: String = "返回收件箱", perform: (() -> Void)? = nil) -> some View {
         VStack(spacing: 0) {
             HStack {
                 Text(text)
                     .font(Palette.sans(11.5))
                     .foregroundStyle(Palette.muted)
                 Spacer()
-                Button("返回收件箱") { store.navigate(.inbox) }
+                Button(back) { if let perform { perform() } else { store.navigate(.inbox) } }
                     .buttonStyle(.plain)
                     .font(Palette.sans(11.5).weight(.medium))
                     .foregroundStyle(Palette.green)

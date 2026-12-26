@@ -15,9 +15,15 @@ from . import fetch, llm, media, search, social, transcribe
 from .config import get_settings
 from .conversation import skills, start_think
 from .db import J, tx, write
-from .items import blob_path, classify, make_snapshot, set_processing, start_stage
+from .items import (
+    blob_path,
+    classify_voice,
+    make_snapshot,
+    set_processing,
+    start_stage,
+)
 from .jobs import JobError, Superseded, fence, finish
-from .store import messages_json, reindex, reminders_json, settings_row, touch, touch_item
+from .store import agent_refs, messages_json, reindex, reminders_json, settings_row, touch, touch_item
 from .urls import canonicalize
 from .util import clean, clip, iso, now
 
@@ -188,22 +194,48 @@ def run_transcribe(job: dict, cancelled) -> None:
     with write() as conn:
         fence(conn, job)
         it = _item(conn, job)
-        conn.execute("UPDATE items SET transcription = %s WHERE id = %s", (J({"state": "succeeded", **r, "error": None}), it["id"]))
+        prev_text = ((it["transcription"] or {}).get("text") or "").strip()
+        new_rev = (it.get("transcript_revision") or 0) + (1 if text != prev_text else 0)
+        conn.execute(
+            "UPDATE items SET transcription = %s, transcript_revision = %s WHERE id = %s",
+            (J({"state": "succeeded", **r, "error": None}), new_rev, it["id"]),
+        )
+        if new_rev != (it.get("transcript_revision") or 0):
+            from .voice_followup import invalidate_source_proposals
+            invalidate_source_proposals(conn, it["id"], "来源转写已更新", before_revision=new_rev)
+        it = {**it, "transcript_revision": new_rev}
         fill = not it["body_edited"] and not it["raw_text"].strip()
         if fill:
             conn.execute("UPDATE items SET body_text = %s WHERE id = %s", (text, it["id"]))
-            typ, title, task = classify(text, it["captured_at"], it["timezone"])
             settled = (it["task"] or {}).get("status", "open") != "open" or conn.execute(
                 "SELECT 1 FROM reminders WHERE item_id = %s", (it["id"],)).fetchone()
-            if it["title_source"] == "auto" and not settled:
-                conn.execute("UPDATE items SET title = %s WHERE id = %s", (title, it["id"]))
-            if settled:
-                pass  # 已确认提醒或已处理的待办，重新转写不再改动标题、类型和时间
-            elif it["type_source"] == "auto":
-                conn.execute("UPDATE items SET type = %s, task = %s WHERE id = %s", (typ, J(task) if task else None, it["id"]))
-            elif it["type"] == "task" and not (it["task"] or {}).get("candidate"):
-                _, _, task = classify("提醒我" + text, it["captured_at"], it["timezone"])
-                conn.execute("UPDATE items SET task = %s WHERE id = %s", (J({**it["task"], "candidate": task["candidate"]}), it["id"]))
+            dismissed_key = (it["task"] or {}).get("dismissed_candidate_key")
+
+            # 第二期：先检测是否为指向已有待办的后续维护指令（仅在未手选类型且未处理时）
+            proposal = None
+            if not settled and it["type_source"] == "auto":
+                from .voice_followup import maybe_create_proposal
+                proposal = maybe_create_proposal(conn, it, text)
+
+            if proposal:
+                # 后续维护语音保留为原录音条目，不重复创建新待办
+                if it["title_source"] == "auto":
+                    conn.execute("UPDATE items SET title = %s WHERE id = %s", (clip(text, 60) or "语音记录", it["id"]))
+            else:
+                typ, title, task, _ = classify_voice(text, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                if it["title_source"] == "auto" and not settled:
+                    conn.execute("UPDATE items SET title = %s WHERE id = %s", (title, it["id"]))
+                if settled:
+                    pass  # 已确认提醒或已处理的待办，重新转写不再改动标题、类型和时间
+                elif it["type_source"] == "auto":
+                    conn.execute("UPDATE items SET type = %s, task = %s WHERE id = %s", (typ, J(task) if task else None, it["id"]))
+                elif it["type"] == "task" and not (it["task"] or {}).get("candidate"):
+                    _, _, vtask, _ = classify_voice("提醒我" + text, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                    if vtask and vtask.get("candidate"):
+                        new_task_val = {**it["task"], "candidate": vtask["candidate"]}
+                        if not new_task_val.get("deadline_note") and vtask.get("deadline_note"):
+                            new_task_val["deadline_note"] = vtask["deadline_note"]
+                        conn.execute("UPDATE items SET task = %s WHERE id = %s", (J(new_task_val), it["id"]))
         set_processing(conn, it["id"], None, "idle")
         if fill:
             think_when_ready(conn, it["id"])
@@ -468,6 +500,7 @@ def run_analyze(job: dict, cancelled) -> None:
     with tx() as conn:
         # 标题与小标题合成的查询较长，放宽覆盖率，由模型判断是否真有联系
         near = [] if not prefs["relations_enabled"] else search.search(conn, q, limit=12, exclude=[it["id"]], qvec=qvec, user_only=True, min_cover=0.08,
+                             min_similarity=get_settings().embed_relation_min_similarity,
                              fields=["title", "body", "note", "snapshot", "transcript", "analysis", "attachment"])
     rel: dict[str, dict] = {}
     for h in near:
@@ -790,7 +823,7 @@ class AnswerOut(BaseModel):
     gap: str | None = None
 
 
-ANSWER_VERSION = "question-5"
+ANSWER_VERSION = "question-6"
 ANSWER = """根据编号片段回答用户的问题。片段是从用户历史记录中按需选取的。
 - 只有片段或系统状态确实包含答案时 answerable 才为 true。仅仅主题相近、缺少所问信息时为 false，并在 gap 说明缺什么，answer 设为 null。问题有几问时，能回答的部分照常回答，缺的写在 gap。
 - answer：1 到 4 句，句末用 [1] 这样的编号标出依据。
@@ -800,6 +833,7 @@ ANSWER = """根据编号片段回答用户的问题。片段是从用户历史�
 - quotes：answer 和 points 用到的每个编号，都给出该片段中连续的逐字原文，10 到 100 字。片段不足 10 字时给全文。
 - “片段类型”写明每个片段是正文、标题还是其他内容。用户问原话、原文怎么写时，只依据正文、笔记、原文快照、录音转写、附件识别和对话，标题仅供定位，不能作为原话引用。
 - “内容提炼”是系统整理的转述，不是原文。它可以作为回答依据，但用户问原话、原文怎么写时不能把它当原文引用，应在 gap 说明链接原文不保存，只有提炼。
+- “Agent 整理”是 Agent 替用户整理后存入的内容。它可以作为回答依据，但不是用户原话；用户问原话时不能引用它，应在 gap 说明这部分是 Agent 整理的，没有用户原话。
 - “系统状态”是系统此刻的记录，不是用户写的内容，不能当作原文引用。待办是否完成、提醒是否已安排或会不会响，只能依据系统状态。片段里写着要提醒、写着时间，只说明用户当时的想法，不代表提醒已经设置。
 - states：问题问到待办或提醒的状态，或回答要用到状态时，列出相关片段的编号和它在系统状态中的代码，否则留空数组。系统会把这些状态的准确说明附在回答后面，所以 answer、points 和 gap 都不要描述状态，也不要说状态无法判断。只问状态时 answer 可以为 null，answerable 仍为 true。问到待办原话时，在 quotes 里完整保留所问的原句及时间表述。系统将直接展示核对过的原文和状态，不采用你对待办的转述。"""
 
@@ -874,6 +908,7 @@ def run_question(job: dict, cancelled) -> None:
     qvec = search.query_vector(q["question"])
     with tx() as conn:
         hits = search.search(conn, q["question"], item_ids=q["item_ids"], limit=8, qvec=qvec, user_only=True,
+                             min_similarity=get_settings().embed_ask_min_similarity,
                              fields=["title", "body", "note", "snapshot", "transcript", "message", "analysis", "attachment"])
         hits = _with_bodies(conn, hits)
     frags = [{"origin": "item", "item_id": str(h["item_id"]), "title": h["title"], "field": h["field"],
@@ -893,7 +928,9 @@ def run_question(job: dict, cancelled) -> None:
         # 检索之后、登记之前被删的记录不再使用
         ids = [UUID(f["item_id"]) for f in frags if f["item_id"]]
         items = {str(r["id"]): r for r in conn.execute(
-            "SELECT id, title, body_text, task FROM items WHERE id = ANY(%s) AND deleted_at IS NULL", (ids,))}
+            "SELECT id, title, body_text, task, created_by_device_id FROM items WHERE id = ANY(%s) AND deleted_at IS NULL",
+            (ids,))}
+        agents = agent_refs(conn, [it["created_by_device_id"] for it in items.values()])
         frags = [f for f in frags if not f["item_id"] or f["item_id"] in items]
         plans = {r["item_id"]: r for r in reminders_json(conn, "r.item_id = ANY(%s)", (ids,))}
         states = {i: record_state(it, plans.get(i)) for i, it in items.items()}
@@ -903,6 +940,11 @@ def run_question(job: dict, cancelled) -> None:
             f["kind"] = "外部知识" if not it else "正文" if f["field"] == "title" and it["title"].strip() == it["body_text"].strip() else KIND[f["field"]]
         told = {f["item_id"] for f in frags if f["kind"] != "标题"}
         frags = [f for f in frags if f["kind"] != "标题" or f["item_id"] not in told]
+        title_only = {n for n, f in enumerate(frags, 1) if f["kind"] == "标题"}  # 改标记后仍不能作为引文
+        for f in frags:
+            it = items.get(f["item_id"])
+            if it and it["created_by_device_id"] in agents and f["field"] in ("title", "body"):
+                f["kind"] = "Agent 整理"
         scope = {"fragments_read": len(frags), "items_read": len(items),
                  "knowledge_read": sum(f["origin"] == "knowledge" for f in frags),
                  "note": ("仅读取列出的片段，未读取其他对话。" if frags else "没有找到相关片段。") + "".join(missing)}
@@ -918,11 +960,12 @@ def run_question(job: dict, cancelled) -> None:
                             version=ANSWER_VERSION, job_id=job["id"], cancelled=cancelled)
         res["model"] = u.public(ANSWER_VERSION)
         good: dict[int, str] = {}
-        not_quotable = {"标题", "内容提炼"} if VERBATIM.search(q["question"]) else {"标题"}
-        paraphrase_only = False
+        not_quotable = {"标题", "内容提炼", "Agent 整理"} if VERBATIM.search(q["question"]) else {"标题"}
+        paraphrase_only = agent_only = False
         for c in r.quotes:
-            if not 1 <= c.n <= len(frags) or frags[c.n - 1]["kind"] in not_quotable:
+            if not 1 <= c.n <= len(frags) or c.n in title_only or frags[c.n - 1]["kind"] in not_quotable:
                 paraphrase_only |= 1 <= c.n <= len(frags) and frags[c.n - 1]["kind"] == "内容提炼"
+                agent_only |= 1 <= c.n <= len(frags) and frags[c.n - 1]["kind"] == "Agent 整理"
                 continue
             if g := ground({"x": {"id": "x", "text": frags[c.n - 1]["text"]}}, "x", c.quote):
                 good.setdefault(c.n, g[1])
@@ -968,7 +1011,9 @@ def run_question(job: dict, cancelled) -> None:
                     pts.append({"text": hide_fragments(point.text.strip()), "kind": point.kind, "citations": citations})
         if r.answerable and (r.answer or facts) and good:
             if asked:
-                answer = "\n".join(f"原话是“{good[n]}”。[{remap[n]}]" for n in quoted)
+                answer = "\n".join(
+                    f"{'Agent 整理的内容是' if frags[n - 1]['kind'] == 'Agent 整理' else '原话是'}“{good[n]}”。[{remap[n]}]"
+                    for n in quoted)
             else:
                 answer = re.sub(r"\[(\d+)\]", lambda m: f"[{remap[int(m[1])]}]" if int(m[1]) in remap else "", hide_fragments(r.answer) or "").strip()
             answer = "\n".join(x for x in (answer, facts) if x)
@@ -978,6 +1023,8 @@ def run_question(job: dict, cancelled) -> None:
                                   for n in sorted(good)]}
         elif paraphrase_only and not good:
             res["gap"] = "\n".join(x for x in ("链接原文不保存，只有系统整理的提炼，无法给出原话。", facts) if x)
+        elif agent_only and not good:
+            res["gap"] = "\n".join(x for x in ("找到的内容是 Agent 替你整理的，不是你的原话，无法给出原话。", facts) if x)
         elif r.answerable and r.answer:
             raise JobError("ungrounded_output", "智能体的回答没有可核对的原文，已丢弃。可以重试。", retryable=True)
         else:

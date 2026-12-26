@@ -262,15 +262,28 @@ def deliver(api, r, state, plan=None, expect=200):
     return api("POST", f"/v1/reminders/{r['id']}/deliveries", {"plan_version": plan or r["plan_version"], "state": state, "occurred_at": "2026-12-19T02:00:00Z"}, expect=expect)
 
 
+def test_reminder_devices_are_not_exclusive(phone, mac, capture):
+    """两台都响：Mac 认领提醒不会挤掉手机，关掉一台后另一台的登记照算。"""
+    assert mac("PATCH", "/v1/devices/me", {"is_primary_reminder": True})["is_primary_reminder"]
+    assert [d["is_primary_reminder"] for d in phone("GET", "/v1/devices")["devices"]] == [True, True]
+    r = remind(phone, capture("明天下午提醒我核对试产清单")["id"], 0, "2040-01-01T07:00:00Z")
+    phone("PATCH", "/v1/devices/me", {"is_primary_reminder": False})
+    assert deliver(phone, r, "registered")["setup_state"] == "awaiting_device"  # 已关掉提醒的设备不算
+    assert deliver(mac, r, "registered")["setup_state"] == "registered"
+
+
 def test_reminder_flow(phone, mac, capture):
     i = capture("明天下午提醒我核对试产清单")["id"]
     r = remind(phone, i, 0, "2040-01-01T07:00:00Z")
     assert r["setup_state"] == "awaiting_device"
-    assert deliver(mac, r, "registered")["setup_state"] == "awaiting_device"  # 非主提醒端登记不算
+    assert deliver(mac, r, "registered")["setup_state"] == "registered"  # 手机和 Mac 都是提醒设备
     assert deliver(phone, r, "registered")["setup_state"] == "registered"
     phone("PATCH", "/v1/devices/me", {"notification_permission": "denied"})
+    assert phone("GET", "/v1/reminders")["reminders"][0]["setup_state"] == "registered"  # Mac 还能响
+    mac("PATCH", "/v1/devices/me", {"notification_permission": "denied"})
     assert phone("GET", "/v1/reminders")["reminders"][0]["setup_state"] == "permission_denied"
     phone("PATCH", "/v1/devices/me", {"notification_permission": "granted"})
+    mac("PATCH", "/v1/devices/me", {"notification_permission": "granted"})
     r2 = remind(mac, i, 1, "2040-01-01T08:00:00Z")
     assert (r2["id"], r2["plan_version"], r2["setup_state"]) == (r["id"], 2, "awaiting_device")
     assert remind(phone, i, 1, "2040-01-01T09:00:00Z", expect=409)["error"]["details"]["current"]["remind_at"] == "2040-01-01T08:00:00Z"

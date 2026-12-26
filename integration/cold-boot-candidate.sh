@@ -27,5 +27,5 @@ done
 new=$("${adb[@]}" shell cat /proc/sys/kernel/random/boot_id | tr -d '\r')
 [[ -n "$new" && "$old" != "$new" ]]
 printf 'Before: %s\nAfter: %s\n' "$old" "$new" > "$root/integration/evidence/candidate/boot-ids.txt"
-"${adb[@]}" shell am start -W -n app.shiye.mobile/.MainActivity
+"${adb[@]}" shell am start -W -n app.fubiao.mobile/.Launcher
 wait

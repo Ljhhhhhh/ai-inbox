@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="1dp" android:height="100dp" android:viewportWidth="1" android:viewportHeight="100">
+    <path android:pathData="M0 0h1v100h-1z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0" android:endY="100">
+                <item android:offset="0" android:color="#D9F1F5"/>
+                <item android:offset="0.45" android:color="#EAF4EE"/>
+                <item android:offset="0.78" android:color="#FFF1D4"/>
+                <item android:offset="1" android:color="#FFE4BD"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

@@ -1,7 +1,7 @@
 """对运行中的服务执行一组合成场景，把真实请求与响应录制到 contracts/fixtures/。
 
 用法：SHIYE_FIXTURE_CODE=<配对码> python scripts/record_fixtures.py [base_url]
-只可对空的测试环境运行。令牌与配对码在写盘前替换为占位符。
+只可对空的测试环境运行。服务端须带 SHIYE_MCP_ENABLED=true 启动。令牌与配对码在写盘前替换为占位符。
 """
 import hashlib
 import json
@@ -60,6 +60,19 @@ def save(name: str, title: str, steps: list, notes: list[str] | None = None) -> 
         {"name": name, "title": title, "contract_version": "1.0", "notes": notes or [], "steps": steps},
         ensure_ascii=False, indent=2) + "\n", "utf-8")
     print(name, [s["response"]["status"] for s in steps])
+
+
+def agent_record(mac: Device) -> None:
+    token = subprocess.run([sys.executable, "-m", "shiye.cli", "agent-add", "Claude Code", "--access", "manage"],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    r = httpx.post(BASE + "/mcp", trust_env=False, timeout=30,
+                   headers={"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"},
+                   json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "save_record", "arguments": {
+                       "type": "idea", "title": "夜班交接结论", "text": "交接单只写未闭环事项，每条写明负责人。"}}})
+    item_id = r.json()["result"]["structuredContent"]["id"]
+    save("19_agent_record", "Agent 经 MCP 存入的记录带 created_by_agent，设备列表里的 Agent 带 kind 与 access",
+         [mac.call("GET", f"/v1/items/{item_id}")[0], mac.call("GET", "/v1/devices")[0]],
+         ["旧客户端忽略这几个字段即可。记录时间取自录制当时。"])
 
 
 def main() -> None:
@@ -182,6 +195,8 @@ def main() -> None:
     body["future_top_level_field"] = None
     save("10_unknown_fields", "向前兼容：未知字段、未知枚举值和未知实体类型", [base],
          ["本文件由真实响应人工加入未来字段得到，解码必须成功，未知实体跳过但游标照常前进。"])
+
+    agent_record(mac)
 
     s = [phone.call("DELETE", f"/v1/devices/{mac.id}", op="revoke-mac")[0], mac.call("GET", "/v1/items")[0]]
     save("11_revoked_device", "撤销设备后立即失去访问权", s)

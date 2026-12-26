@@ -91,7 +91,7 @@ def test_reminder_state_comes_from_the_system(phone, capture, drain, model, stat
     assert code_of(seen["user"]) == code
     assert q["grounded"] and q["answer"].startswith(f"原话是“{text}”。[1]\n系统状态：") and says in q["answer"] and never not in q["answer"]
     # 状态不是原文，不会出现在引用里
-    assert [c["quote"] for c in q["citations"]] == [text] and q["model"]["prompt_version"] == "question-5"
+    assert [c["quote"] for c in q["citations"]] == [text] and q["model"]["prompt_version"] == "question-6"
 
 
 def test_state_contradicting_the_system_is_discarded(phone, capture, drain, model):

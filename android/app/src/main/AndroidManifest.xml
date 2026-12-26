@@ -3,72 +3,61 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
-    <application android:label="拾页" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
-        android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/Theme.Shiye"
+    <!-- 索问的离线听写要先看得见系统的识别服务，Android 11 起须在这里声明。 -->
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService"/></intent>
+    </queries>
+    <application android:label="浮标" android:enableOnBackInvokedCallback="true" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:theme="@style/Theme.Fubiao"
         android:networkSecurityConfig="@xml/network_security">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize">
+        <!-- 主界面不对外：别的应用只能经下面的别名打开它，带来的路由和分享内容一律不认。
+             本应用的通知、小组件和分享页仍直接开主界面。 -->
+        <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTop" android:windowSoftInputMode="adjustResize"/>
+        <activity-alias android:name=".Launcher" android:targetActivity=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
-        </activity>
+        </activity-alias>
         <activity
-            android:name=".ShareActivity"
-            android:label="拾页"
+            android:name=".sunset.ShareInActivity"
+            android:label="浮标"
             android:exported="true"
             android:taskAffinity=""
             android:excludeFromRecents="true"
-            android:theme="@style/Theme.Shiye.Share"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/Theme.Fubiao.Share"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter android:label="分享到拾页">
+            <intent-filter android:label="收进浮标">
                 <action android:name="android.intent.action.SEND"/>
                 <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="text/plain"/>
-                <data android:mimeType="text/html"/>
-            </intent-filter>
-            <intent-filter android:label="分享到拾页">
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="image/*"/>
-            </intent-filter>
-            <intent-filter android:label="分享到拾页">
-                <action android:name="android.intent.action.SEND_MULTIPLE"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="image/*"/>
-            </intent-filter>
-            <intent-filter android:label="分享到拾页">
-                <action android:name="android.intent.action.SEND"/>
-                <category android:name="android.intent.category.DEFAULT"/>
-                <data android:mimeType="application/pdf"/>
-                <data android:mimeType="text/*"/>
                 <data android:mimeType="*/*"/>
             </intent-filter>
-            <intent-filter android:label="分享到拾页">
+            <intent-filter android:label="收进浮标">
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="*/*"/>
             </intent-filter>
-            <intent-filter android:label="保存到拾页">
+            <intent-filter android:label="收进浮标">
                 <action android:name="android.intent.action.PROCESS_TEXT"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
         <activity
-            android:name=".CaptureActivity"
-            android:label="拾页"
+            android:name=".sunset.QuickCaptureActivity"
+            android:label="浮标"
             android:exported="false"
-            android:taskAffinity="app.shiye.mobile.capture"
+            android:taskAffinity="${applicationId}.capture"
             android:excludeFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@style/Theme.Shiye.Share"
-            android:windowSoftInputMode="adjustResize" />
+            android:theme="@style/Theme.Fubiao.Quick"
+            android:windowSoftInputMode="adjustResize"/>
         <receiver
             android:name=".CaptureWidget"
             android:label="@string/capture_widget_label"

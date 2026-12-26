@@ -4,7 +4,20 @@
     <color name="widget_chip">#283933</color>
     <color name="widget_pine">#8CC5B3</color>
     <color name="widget_on_pine">#0E241E</color>
-    <color name="widget_ink">#E6ECE8</color>
-    <color name="widget_quiet">#94A8A0</color>
     <color name="widget_orange">#EB6F49</color>
+    <color name="widget_paper">#17313A</color>
+    <color name="widget_hint">#9FBAB8</color>
+    <color name="widget_fill">#227168</color>
+    <color name="widget_ring">#DCE8E2</color>
+    <color name="widget_foam">#BFE3DA</color>
+    <color name="widget_ripple">#8FC4C0</color>
+    <color name="widget_sea">#42707A</color>
+    <color name="widget_sea_upper">#2A5C6C</color>
+    <color name="widget_sea_mid">#14465A</color>
+    <color name="widget_sea_low">#012A41</color>
+    <color name="widget_tern">#00000000</color>
+    <color name="widget_star">#FBE9BF</color>
+    <color name="widget_lamp">#FFF2B7</color>
+    <color name="widget_beam">#FFFFE7A4</color>
+    <color name="widget_beam_end">#00FFE7A4</color>
 </resources>

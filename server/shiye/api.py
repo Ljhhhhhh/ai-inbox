@@ -1,11 +1,7 @@
 """核心接口：状态、配对、条目、附件、提醒、同步。"""
 import asyncio
-import base64
-import binascii
-import json
 import time
 from collections import deque
-from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -18,8 +14,8 @@ from . import models as m
 from .auth import current_device, device_or_admin
 from .config import get_settings
 from .db import tx, write
-from .errors import ApiError, not_found, validation
-from .store import item_json, items_json, load_entities, reminders_json, snapshot_json
+from .errors import ApiError, not_found
+from .store import item_json, items_json, list_page, load_entities, reminders_json, snapshot_json
 from .util import iso, now, plain
 from .web import Op, app, operation
 
@@ -91,10 +87,6 @@ def device_revoke(device_id: UUID, op: Op = Depends(operation)):
 
 
 # ---------- 条目 ----------
-def _page_token(row: dict) -> str:
-    return base64.urlsafe_b64encode(json.dumps([row["captured_at"].isoformat(), str(row["id"])]).encode()).decode()
-
-
 @app.post("/v1/items", response_model=m.CaptureOut, status_code=201, tags=["条目"],
           responses={200: {"model": m.CaptureOut, "description": "重复链接或已存在"}})
 def item_create(b: m.ItemIn, op: Op = Depends(operation)):
@@ -105,35 +97,17 @@ def item_create(b: m.ItemIn, op: Op = Depends(operation)):
 def item_list(type: m.ItemType | None = None, source_kind: str | None = None,
               archived: Literal["true", "false", "all"] = "false", trashed: bool = False, q: str | None = None,
               limit: int = Query(50, ge=1, le=200), page_token: str | None = None, _: dict = Depends(current_device)):
-    where, args = ["deleted_at IS " + ("NOT NULL" if trashed else "NULL")], []
-    if type:
-        where.append("type = %s"), args.append(type)
-    if source_kind:
-        where.append("source_kind = %s"), args.append(source_kind)
-    if archived != "all" and not trashed:
-        where.append("archived = %s"), args.append(archived == "true")
-    if q:
-        where.append("(title ILIKE %s OR body_text ILIKE %s OR note ILIKE %s)")
-        args += ["%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"] * 3
-    if page_token:
-        try:
-            at, iid = json.loads(base64.urlsafe_b64decode(page_token))
-            args += [datetime.fromisoformat(at), UUID(iid)]
-        except (ValueError, binascii.Error, TypeError, AttributeError):
-            raise validation("page_token", "翻页标记无效。") from None
-        where.append("(captured_at, id) < (%s, %s)")
     with tx() as conn:
-        rows = conn.execute(f"SELECT id, captured_at FROM items WHERE {' AND '.join(where)} "
-                            "ORDER BY captured_at DESC, id DESC LIMIT %s", (*args, limit + 1)).fetchall()
-        more, rows = len(rows) > limit, rows[:limit]
-        data = items_json(conn, [r["id"] for r in rows])
+        ids, next_token = list_page(conn, item_type=type, source_kind=source_kind, archived=archived, trashed=trashed,
+                                    q=q, limit=limit, page_token=page_token)
+        data = items_json(conn, ids)
         c = conn.execute(
             """SELECT count(*) FILTER (WHERE NOT archived) inbox, count(*) FILTER (WHERE archived) archived,
                  count(*) FILTER (WHERE NOT archived AND type = 'article') article,
                  count(*) FILTER (WHERE NOT archived AND type = 'idea') idea,
                  count(*) FILTER (WHERE NOT archived AND type = 'task') task,
                  count(*) FILTER (WHERE NOT archived AND type = 'note') note FROM items WHERE deleted_at IS NULL""").fetchone()
-    return {"items": [data[str(r["id"])] for r in rows], "next_page_token": _page_token(rows[-1]) if more else None,
+    return {"items": [data[str(i)] for i in ids], "next_page_token": next_token,
             "counts": c}
 
 
@@ -269,6 +243,42 @@ def reminder_delete(item_id: UUID, base_version: int = Query(ge=1), op: Op = Dep
 @app.post("/v1/items/{item_id}/task-status", response_model=m.Item, tags=["提醒"])
 def task_status(item_id: UUID, b: m.TaskStatusIn, op: Op = Depends(operation)):
     return op.run(lambda c: items.set_task_status(c, item_id, b.status, op.device_id), item_id=item_id)
+
+
+@app.post("/v1/items/{item_id}/task-candidate/dismiss", response_model=m.Item, tags=["提醒"])
+def task_candidate_dismiss(item_id: UUID, b: m.TaskCandidateDismissIn, op: Op = Depends(operation)):
+    return op.run(lambda c: items.dismiss_task_candidate(c, item_id, b, op.device_id), item_id=item_id)
+
+
+@app.get("/v1/voice-proposals", response_model=m.VoiceProposalList, tags=["提醒"])
+def voice_proposal_list(status: str = "pending", source_item_id: UUID | None = None,
+                        target_item_id: UUID | None = None, _: dict = Depends(current_device)):
+    from .voice_followup import proposals_json
+    where, args = ["status = ANY(%s)"], [status.split(",")]
+    if source_item_id:
+        where.append("source_item_id = %s"), args.append(source_item_id)
+    if target_item_id:
+        where.append("target_item_id = %s"), args.append(target_item_id)
+    with tx() as conn:
+        return {"proposals": proposals_json(conn, " AND ".join(where), tuple(args))}
+
+
+@app.post("/v1/voice-proposals/{proposal_id}/select-target", response_model=m.VoiceProposal, tags=["提醒"])
+def voice_proposal_select(proposal_id: UUID, b: m.VoiceProposalSelectIn, op: Op = Depends(operation)):
+    from .voice_followup import select_target
+    return op.run(lambda c: select_target(c, proposal_id, b.target_item_id, b.expected_proposal_revision))
+
+
+@app.post("/v1/voice-proposals/{proposal_id}/apply", response_model=m.VoiceProposalApplyOut, tags=["提醒"])
+def voice_proposal_apply(proposal_id: UUID, b: m.VoiceProposalApplyIn, op: Op = Depends(operation)):
+    from .voice_followup import apply_proposal
+    return op.run(lambda c: apply_proposal(c, proposal_id, b, op.device_id, op.key))
+
+
+@app.post("/v1/voice-proposals/{proposal_id}/reject", response_model=m.VoiceProposal, tags=["提醒"])
+def voice_proposal_reject(proposal_id: UUID, b: m.VoiceProposalRejectIn, op: Op = Depends(operation)):
+    from .voice_followup import reject_proposal
+    return op.run(lambda c: reject_proposal(c, proposal_id, b.reason, op.device_id))
 
 
 @app.post("/v1/reminders/{reminder_id}/deliveries", response_model=m.Reminder, tags=["提醒"])

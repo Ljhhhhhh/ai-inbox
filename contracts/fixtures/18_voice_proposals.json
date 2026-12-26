@@ -1,0 +1,102 @@
+{
+  "name": "18_voice_proposals",
+  "description": "语音待办第二期：跨录音修改建议列表与拒绝，旧客户端可忽略新增字段",
+  "steps": [
+    {
+      "request": {
+        "method": "GET",
+        "path": "/v1/voice-proposals?status=pending"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "proposals": [
+            {
+              "id": "99999999-9999-4999-8999-999999999901",
+              "source_item_id": "99999999-9999-4999-8999-999999999902",
+              "source_revision": 1,
+              "action_index": 0,
+              "revision": 1,
+              "action": "reschedule",
+              "status": "pending",
+              "target_item_id": "99999999-9999-4999-8999-999999999903",
+              "candidate_targets": [],
+              "excerpt": "给小陈的报价单，改成周四上午十点提醒",
+              "before_state": {
+                "status": "open",
+                "remind_at": "2026-12-31T07:00:00Z",
+                "timezone": "Asia/Taipei",
+                "reminder_state": "scheduled",
+                "reminder_version": 1,
+                "item_version": 1,
+                "deadline_note": "周五前"
+              },
+              "after_state": {
+                "status": "open",
+                "remind_at": "2026-12-31T02:00:00Z",
+                "timezone": "Asia/Taipei",
+                "note_text": null,
+                "is_new_reminder": false
+              },
+              "target_version": 1,
+              "reminder_version": 1,
+              "needs_time_input": false,
+              "reason": null,
+              "applied_operation_id": null,
+              "resolved_at": null,
+              "resolved_by_device_id": null,
+              "created_at": "2026-12-30T01:12:00Z",
+              "updated_at": "2026-12-30T01:12:00Z"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "path": "/v1/voice-proposals/99999999-9999-4999-8999-999999999901/reject"
+      },
+      "response": {
+        "status": 200,
+        "body": {
+          "id": "99999999-9999-4999-8999-999999999901",
+          "source_item_id": "99999999-9999-4999-8999-999999999902",
+          "source_revision": 1,
+          "action_index": 0,
+          "revision": 1,
+          "action": "reschedule",
+          "status": "rejected",
+          "target_item_id": "99999999-9999-4999-8999-999999999903",
+          "candidate_targets": [],
+          "excerpt": "给小陈的报价单，改成周四上午十点提醒",
+          "before_state": {
+            "status": "open",
+            "remind_at": "2026-12-31T07:00:00Z",
+            "timezone": "Asia/Taipei",
+            "reminder_state": "scheduled",
+            "reminder_version": 1,
+            "item_version": 1,
+            "deadline_note": "周五前"
+          },
+          "after_state": {
+            "status": "open",
+            "remind_at": "2026-12-31T02:00:00Z",
+            "timezone": "Asia/Taipei",
+            "note_text": null,
+            "is_new_reminder": false
+          },
+          "target_version": 1,
+          "reminder_version": 1,
+          "needs_time_input": false,
+          "reason": "保持原样",
+          "applied_operation_id": null,
+          "resolved_at": "2026-12-30T01:13:00Z",
+          "resolved_by_device_id": "99999999-9999-4999-8999-999999999904",
+          "created_at": "2026-12-30T01:12:00Z",
+          "updated_at": "2026-12-30T01:13:00Z"
+        }
+      }
+    }
+  ]
+}

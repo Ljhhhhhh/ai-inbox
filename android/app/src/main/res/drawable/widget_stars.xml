@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由脚本生成，几何和时间函数同 Buoy.kt 与样稿。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp" android:height="48dp" android:viewportWidth="192" android:viewportHeight="48">
+    <path android:fillColor="@color/widget_star" android:pathData="M37 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z"/>
+    <path android:fillColor="@color/widget_star" android:pathData="M105.2 24a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0z"/>
+    <path android:fillColor="@color/widget_star" android:pathData="M145.9 12a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"/>
+    <path android:fillColor="@color/widget_star" android:pathData="M69.2 38a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0 -1.6 0z"/>
+    <path android:fillColor="@color/widget_star" android:pathData="M181.1 34a0.9 0.9 0 1 0 1.8 0a0.9 0.9 0 1 0 -1.8 0z"/>
+</vector>

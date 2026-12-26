@@ -79,6 +79,34 @@ docker compose run --rm -v "$PWD/scripts:/app/scripts:ro" api python scripts/cat
 
 服务默认只监听本机。从外网访问时，在前面放置 TLS 反向代理，不要直接公开端口。
 
+## 让其他 Agent 读写拾页（MCP）
+
+Claude Code、Codex 可以查找和读取收件箱，有管理授权时还能存入想法、笔记和待办。工具与限制见[契约第 13 节](../contracts/v1.md)。读到的内容会发给该 Agent 使用的模型服务商。
+
+1. 打开：在 `.env` 设置 `SHIYE_MCP_ENABLED=true`，确认 `SHIYE_PUBLIC_BASE_URL` 是 Agent 实际访问的地址，重启服务。
+2. 签发：每个 Agent 一个令牌，默认只读，需要写入才加 `--access manage`。令牌只显示一次。
+
+```sh
+docker compose exec api shiye agent-add "Claude Code" --access manage    # 本机运行用 scripts/dev.sh run agent-add …
+```
+
+3. 接入：把令牌放进环境变量 `SHIYE_AGENT_TOKEN`，不要写进项目文件。
+
+```sh
+claude mcp add --transport http --scope user shiye https://shiye.example.com/mcp --header 'Authorization: Bearer ${SHIYE_AGENT_TOKEN}'
+codex mcp add shiye --url https://shiye.example.com/mcp --bearer-token-env-var SHIYE_AGENT_TOKEN
+```
+
+4. 撤销：`shiye devices` 找到 Agent 的 ID，再执行 `shiye revoke <ID>`，立即失效。它存过的记录保留并仍标明来源。
+
+反向代理必须保留原始 `Host`，否则 `/mcp` 一律返回 421。nginx 默认会改写，需要：
+
+```nginx
+proxy_set_header Host $http_host;
+```
+
+能在你电脑上执行命令的 Agent 与你同权，这套授权防的是误操作和经由 MCP 的越权。
+
 ## 备份与恢复
 
 ```sh
@@ -115,6 +143,8 @@ docker compose up -d --build --wait
 | 达到每日调用上限 | 次日恢复，或提高 `SHIYE_AI_MAX_CALLS_PER_DAY` |
 | 微信、知乎等提示验证或禁止访问 | 在客户端补录正文 |
 | 检索结果缺失 | 执行 `shiye reindex` |
+| 换了向量模型后语义搜索没有结果 | 执行 `shiye reindex`，由后台进程重算向量 |
+| 想知道检索找得准不准 | 执行 `shiye eval-search <题目文件>`，格式见 `scripts/eval_search.json` |
 | 设备丢失 | 在另一台设备上撤销，或执行 `shiye revoke <设备 ID>` |
 
 ## 测试

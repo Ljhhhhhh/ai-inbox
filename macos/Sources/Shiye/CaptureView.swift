@@ -877,17 +877,29 @@ struct CaptureView: View {
 
     private func send() {
         var remind: Date??
-        if draft.kind == .task {
+        var manualReminder = false
+        if case .manual(let date) = draft.reminder {
+            manualReminder = true
             let now = Date()
             let calendar = reminderCalendar
-            // 手动选的时间在停留期间过去了：挪到之后让用户看一眼，这次先不记。
-            if case .manual(let date) = draft.reminder, date <= now {
+            if date <= now {
                 draft.reminder = .manual(ReminderPick.bump(date, now: now, calendar: calendar))
                 return
             }
+            remind = .some(date)
+        } else if draft.kind == .task {
+            let now = Date()
+            let calendar = reminderCalendar
             remind = .some(draft.reminderDate(now: now, calendar: calendar))
         }
-        if store.capture(draft.text, kind: draft.kind, audioId: voice.audioId, attachments: draft.attachments,
+        // 语音记录在未手动选择类型且未手动定时间时透传 nil，由服务端转写识别；手动选了类型或时间则明确传值。
+        let outboundKind: Kind?
+        if voice.audioId != nil && draft.chosenKind == nil && !manualReminder {
+            outboundKind = nil
+        } else {
+            outboundKind = draft.kind
+        }
+        if store.capture(draft.text, kind: outboundKind, audioId: voice.audioId, attachments: draft.attachments,
                          thoughtful: draft.thoughtful && offersThinking,
                          keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page,
                          remind: remind) {

@@ -275,12 +275,18 @@ struct AttachmentsGalleryView: View {
                             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .onTapGesture { previewAttachment = att }
                             .pointer()
+                            .contextMenu {
+                                Button("复制图片") { Task { await store.copyAttachment(att) } }
+                                Button("查看大图") { previewAttachment = att }
+                            }
+                            .overlay(alignment: .topTrailing) { copyButton(att, title: "复制图片").padding(5) }
                     }
                 }
             }
             if !files.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(files) { att in
+                        HStack(spacing: 8) {
                         Button { openFile(att) } label: {
                             HStack(spacing: 10) {
                                 Image(systemName: "doc.text.fill")
@@ -319,6 +325,12 @@ struct AttachmentsGalleryView: View {
                         }
                         .buttonStyle(.plain)
                         .pointer()
+                        .contextMenu {
+                            Button("复制文件") { Task { await store.copyAttachment(att) } }
+                            Button("打开") { openFile(att) }
+                        }
+                        copyButton(att, title: "复制文件")
+                        }
                     }
                 }
             }
@@ -328,10 +340,26 @@ struct AttachmentsGalleryView: View {
         }
     }
 
+    private func copyButton(_ att: Attachment, title: String) -> some View {
+        Button { Task { await store.copyAttachment(att) } } label: {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(Palette.green)
+                .frame(width: 26, height: 26)
+                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
     private func openFile(_ att: Attachment) {
         let local = store.attachmentURL(att.id)
         if FileManager.default.fileExists(atPath: local.path) {
-            NSWorkspace.shared.open(openableCopy(local, filename: att.filename))
+            open(local, as: att)
             return
         }
         guard !loadingIds.contains(att.id) else { return }
@@ -340,21 +368,15 @@ struct AttachmentsGalleryView: View {
             defer { loadingIds.remove(att.id) }
             do {
                 let downloaded = try await store.downloadAttachment(att)
-                NSWorkspace.shared.open(openableCopy(downloaded, filename: att.filename))
+                open(downloaded, as: att)
             } catch {
                 store.notice = "下载附件失败：\(error.localizedDescription)"
             }
         }
     }
 
-    private func openableCopy(_ source: URL, filename: String) -> URL {
-        let safe = filename.replacingOccurrences(of: "/", with: "_")
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-open", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dest = dir.appendingPathComponent(safe)
-        try? FileManager.default.removeItem(at: dest)
-        try? FileManager.default.copyItem(at: source, to: dest)
-        return FileManager.default.fileExists(atPath: dest.path) ? dest : source
+    private func open(_ source: URL, as att: Attachment) {
+        NSWorkspace.shared.open((try? Clipboard.namedCopy(of: source, for: att)) ?? source)
     }
 }
 
@@ -402,6 +424,7 @@ private struct AttachmentImageSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var image: NSImage?
     @State private var error: String?
+    @State private var copied = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -410,6 +433,9 @@ private struct AttachmentImageSheet: View {
                     .font(Palette.sans(14).weight(.semibold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
+                ActionButton(title: copied ? "已复制" : "复制图片", icon: copied ? "checkmark" : "doc.on.doc", face: .line) { copy() }
+                    .keyboardShortcut("c", modifiers: .command)
+                    .help("复制图片（⌘C）")
                 ActionButton(title: "关闭", face: .quiet) { dismiss() }.keyboardShortcut(.cancelAction)
             }
             if let image {
@@ -452,5 +478,14 @@ private struct AttachmentImageSheet: View {
                 self.error = "无法加载图片：\(error.localizedDescription)"
             }
         }
+    }
+
+    private func copy() {
+        // 正在图内文字里选了一段时，⌘C 仍然复制选中的文字。
+        if let text = NSApp.keyWindow?.firstResponder as? NSTextView, text.selectedRange().length > 0 {
+            text.copy(nil)
+            return
+        }
+        Task { copied = await store.copyAttachment(attachment) }
     }
 }

@@ -118,6 +118,22 @@ final class StoreTests: XCTestCase {
     }
 
     @MainActor
+    func testDeliveredNotificationIsWithdrawnOnceHandledElsewhere() async throws {
+        let store = Store(directory: try profile())
+        let center = TestNotificationCenter()
+        store.updateSettings { $0.localNotifications = true }
+        XCTAssertTrue(store.capture("两端提醒", kind: .task, audioId: nil, thoughtful: false))
+        store.setReminder(try XCTUnwrap(store.current), status: .scheduled, date: Date().addingTimeInterval(86400))
+        let key = try XCTUnwrap(store.current.flatMap(Store.notificationKey))
+        center.shown = [key, "other-app-notice"]
+        await store.refreshNotifications(using: center)
+        XCTAssertEqual(center.shown, [key, "other-app-notice"])
+        store.setReminder(try XCTUnwrap(store.current), status: .completed, date: nil)
+        await store.refreshNotifications(using: center)
+        XCTAssertEqual(center.shown, ["other-app-notice"])
+    }
+
+    @MainActor
     func testNotificationSchedulesReplacesCancelsAndFallsBackWhenDenied() async throws {
         let directory = try profile()
         let store = Store(directory: directory)
@@ -1447,13 +1463,15 @@ private final class TestNotificationCenter: NotificationScheduling {
 
     func authorization() async -> UNAuthorizationStatus { permission }
     func pending() async -> [String] { Array(requests.keys) }
-    func delivered() async -> [String] { [] }
+    var shown: [String] = []
+    func delivered() async -> [String] { shown }
     func add(_ request: UNNotificationRequest) async throws {
         added += 1
         requests[request.identifier] = request
     }
     func remove(_ identifiers: [String]) {
         for id in identifiers { requests.removeValue(forKey: id) }
+        shown.removeAll { identifiers.contains($0) }
     }
 }
 

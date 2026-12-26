@@ -13,7 +13,7 @@
 1. **收录接口保持同步无阻塞**：`POST /v1/items`（`server/shiye/items.py:capture`）严禁发起任何外网请求。短链展开、页面/API 解析与媒体处理全部在 `worker` 的 `extract` 阶段异步执行。
 2. **单 `extract` Job 闭环，禁止拆分异步子作业汇合**：严禁让父 `extract` 完成后再派生独立 `extract_attachment` / `transcribe` 子任务异步汇合。所有步骤（短链展开 → 文本/元数据获取 → 临时媒体下载 → Vision OCR 或 STT 转写 → 生成最终 `Snapshot` → 入队 `analyze`）必须在**同一个 `extract` job 生命周期内**完成，天然复用 `jobs.fence`、`cancel_processing`、`reprocess`、`manual_content` 与 worker 租约续约/取消机制。
 3. **禁止复用用户 `attachments` 表存抓取媒体**：`server/shiye/store.py` 对 `attachments` 使用 `SELECT *`，且 `server/shiye/models.py` 中 `Attachment(Out)` 启用 `extra="forbid"`；同时 `run_reply`、删除、导出与客户端详情页都把 `attachments` 视为用户上传附件。社媒多模态提取只在 `/tmp` 临时目录处理，提取结果写入 `Snapshot` 后立即清理临时文件。若未来需要长期展示社媒原图，必须新建独立表（如 `extracted_assets`）与显式字段投影接口，不得改动用户附件契约。
-4. **枚举演进先双端后服务端**：在服务端输出 `xiaohongshu`、`douyin`、`bilibili` 之前，必须先为 macOS（`macos/Sources/Shiye/Models.swift`）和 Android（`android/app/src/main/java/app/shiye/mobile/Models.kt`、`RecordRow.kt`）补齐新平台定义与未知枚举回退（回退 `.web` / 通用链接），避免旧客户端整条记录解码失败。
+4. **枚举演进先双端后服务端**：在服务端输出 `xiaohongshu`、`douyin`、`bilibili` 之前，必须先为 macOS（`macos/Sources/Shiye/Models.swift`）和 Android（`android/app/src/main/java/app/fubiao/mobile/Models.kt`、`RecordRow.kt`）补齐新平台定义与未知枚举回退（回退 `.web` / 通用链接），避免旧客户端整条记录解码失败。
 5. **全链路 SSRF 防护与子进程隔离**：所有外发 HTTP 请求（短链重定向、第三方 API、媒体 CDN 下载、由 `yt-dlp` 解析出的媒体直链）都必须在 Python 侧通过公网 IP 固定校验、域名白名单、重定向次数上限与流式字节限额。`ffmpeg` 只能读取已落地在 `/tmp` 临时目录的本地文件（`-protocol_whitelist file,pipe`），严禁把任意远端 URL 直接传给 `ffmpeg` 下载。
 6. **原文可溯源与诚实范围**：图文 OCR、平台字幕、口播转写统一按结构化小标题写入 `Snapshot.paragraphs`，不改写作者原文，保证 `run_analyze` 的 `ground()` 逐字核对。**原文用后即弃**：`run_analyze` 写入提炼结果（或 analyze 彻底失败）后调用 `purge_original()` 清空 `Snapshot.paragraphs`，原文不进入检索，也不随提炼保存引文；重新提炼时 `reprocess` 自动改走 `extract` 重新获取（可命中 `social_fetch_cache` 短期缓存，默认 24 小时后由 worker 清理）。任一多模态环节未开启、超限或失败时，明确标为 `coverage="partial"` 并在 `extraction.message` 说明原因（例外：识图未开启的视频，口播转写成功时仍为 `full`，但 `message` 说明未读取画面；`ffprobe` 确认无音轨的视频，画面识别成功且无其他缺失时按 `full` 处理，并在 `message` 说明依据画面提炼）。**识别结果加密暂存 24 小时**（`server/shiye/reccache.py`，表 `recognition_cache`）：成功的配图识别、画面识别和语音转写以 Fernet 密文保存，仅供重新提炼时免去重复调用。缓存键含媒体标识（URL 中不随签名变化的部分）、种类、图片序号、模型、提示词版本，转写还含语言；按 `item_id` 隔离，删除记录时立即清除，到期由 worker 清理且读取时也检查到期。密钥取 `SHIYE_CACHE_KEY`，未设置时在 `/data/cache.key` 生成（0600），不进数据库、日志、导出和备份脚本。密钥丢失或密文损坏按未命中处理并删除该行。命中时不调用模型、不计入调用上限；转写和画面都命中时不再下载视频。暂存不进检索、接口和导出，`purge_original()` 行为不变。
 
@@ -216,7 +216,7 @@ CREATE INDEX IF NOT EXISTS external_fetch_usage_at
 
 1. **客户端先行兼容**：
    - `macos/Sources/Shiye/Models.swift`：`SourceKind` 新增 `xiaohongshu`（小红书）、`douyin`（抖音）、`bilibili`（B站），并实现容错 `init(from:)` 将未来未知值回退为 `.web`。
-   - `android/app/src/main/java/app/shiye/mobile/Models.kt` 与 `RecordRow.kt`：补充 3 个平台域名识别、中文名称与链接图标映射。
+   - `android/app/src/main/java/app/fubiao/mobile/Models.kt` 与 `RecordRow.kt`：补充 3 个平台域名识别、中文名称与链接图标映射。
 2. **服务端模型与契约导出**：
    - 扩展 `server/shiye/models.py` 的 `Source.kind` Literal。
    - 运行 `shiye openapi ../contracts/openapi.json` 重新导出 OpenAPI，并同步更新 `contracts/v1.md`（包含 `source.kind`、`extraction.error_code` 与变更记录）。

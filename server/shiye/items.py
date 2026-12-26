@@ -11,7 +11,7 @@ from .db import J
 from .errors import ApiError, invalid_state, not_found, validation
 from .jobs import cancel, enqueue
 from .store import item_json, reindex, reminder_json, touch, touch_item
-from .timeparse import looks_like_task, parse_time, task_title
+from .timeparse import analyze_voice, looks_like_task, parse_time, task_title
 from .urls import canonicalize, find_url, source_kind
 from .util import clean, clip, iso, now
 
@@ -45,6 +45,10 @@ def start_stage(conn, item_id, stage: str) -> None:
     set_processing(conn, item_id, stage, "queued")
 
 
+def candidate_key(text: str, remind_at: str | None) -> str:
+    return f"{clean(text)[:60]}|{remind_at or ''}"
+
+
 def new_task(text: str, at, tz: str) -> dict:
     c = parse_time(text, at, tz)
     return {"status": "open", "completed_at": None, "candidate": c and {
@@ -61,8 +65,41 @@ def classify(text: str, at, tz: str) -> tuple[str, str, dict | None]:
     return "idea", clip(first, 60), None
 
 
+def classify_voice(text: str, at, tz: str, *, dismissed_key: str | None = None) -> tuple[str, str, dict | None, int]:
+    """语音转写专用分类：返回 (类型, 标题, task, multiple_count)。尊重已拒绝的提醒建议。"""
+    va = analyze_voice(text, at, tz)
+    if va.multiple_count >= 2:
+        return "idea", clip(va.title, 60), None, va.multiple_count
+    if va.negated_reminder:
+        return "idea", clip(va.title, 60), None, 0
+    if va.is_task:
+        cand_dict = None
+        if va.candidate:
+            rem_iso = iso(va.candidate.at)
+            key = candidate_key(text, rem_iso)
+            if key != dismissed_key:
+                cand_dict = {
+                    "remind_at": rem_iso, "timezone": tz, "source_text": va.candidate.source_text,
+                    "needs_confirmation": True, "explanation": va.candidate.explanation,
+                }
+        task = {
+            "status": "open",
+            "completed_at": None,
+            "candidate": cand_dict,
+            "deadline_note": va.deadline_note,
+            "dismissed_candidate_key": dismissed_key,
+            "ambiguous_source": va.ambiguous_source,
+            "ambiguous_times": va.ambiguous_times,
+            "multiple_count": 0,
+        }
+        return "task", clip(va.title, 60), task, 0
+    first = next((ln for ln in text.splitlines() if ln.strip()), "")
+    return "idea", clip(first, 60), None, 0
+
+
 # ---------- 收录 ----------
-def capture(conn, body: m.ItemIn, device_id) -> tuple[int, dict]:
+def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False) -> tuple[int, dict]:
+    """from_agent：Agent 存入的内容常带链接，原样保存，不识别网址，因此也不抓取、不提炼、不并入已有文章。"""
     exists = conn.execute("SELECT deleted_at FROM items WHERE id = %s", (body.id,)).fetchone()
     if exists and exists["deleted_at"] is None:
         return 200, {"result": "exists", "item": item_json(conn, body.id), "merged_from": None}
@@ -75,7 +112,7 @@ def capture(conn, body: m.ItemIn, device_id) -> tuple[int, dict]:
         raise ApiError(410, "item_deleted", GONE)
 
     text = clean(body.text)
-    url = (body.url or "").strip() or find_url(text)
+    url = None if from_agent else (body.url or "").strip() or find_url(text)
     if url and not url.lower().startswith(("http://", "https://")):
         raise validation("url", "只支持 http 或 https 链接。")
     if not (text.strip() or url or body.attachments):
@@ -126,11 +163,12 @@ def capture(conn, body: m.ItemIn, device_id) -> tuple[int, dict]:
     conn.execute(
         """INSERT INTO items (id, type, type_source, title, title_source, raw_text, body_text, note, capture_mode,
              source_kind, url, canonical_url, extraction, transcription, task, captured_at, timezone,
-             created_by_device_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+             created_by_device_id, capture_context_item_id)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (body.id, typ, "user" if body.type else "auto", clean(body.title or "") or auto_title,
          "user" if body.title else "auto", text, text, clean(body.note), body.capture_mode, kind, url, canonical,
          J(extraction), J(transcription) if transcription else None, J(task) if task else None, body.captured_at,
-         body.timezone, device_id))
+         body.timezone, device_id, body.capture_context_item_id))
     for a in body.attachments:
         ext_state = "pending" if a.kind in ("image", "file") else "not_applicable"
         conn.execute("INSERT INTO attachments (id, item_id, kind, filename, mime_type, byte_size, sha256, duration_ms, extract_state) "
@@ -233,6 +271,8 @@ def patch(conn, item_id: UUID, body: m.ItemPatch, device_id, op_id) -> dict:
         if r:
             touch(conn, "reminder", r["id"], r["version"])
     if "body_text" in changes:
+        from .voice_followup import invalidate_source_proposals
+        invalidate_source_proposals(conn, item_id, "来源正文已修改")
         drop_transcript_derivations(conn, item_id)
     touch_item(conn, item_id)
     return item_json(conn, item_id)
@@ -252,8 +292,9 @@ def drop_transcript_derivations(conn, item_id) -> None:
     if not settled:
         snap = conn.execute("SELECT title FROM snapshots WHERE id = %s", (it["extraction"]["snapshot_id"],)).fetchone()
         said = classify(heard, it["captured_at"], it["timezone"])[1]
+        vsaid = classify_voice(heard, it["captured_at"], it["timezone"])[1]
         # 有链接或正文快照时，标题可能来自网页或补录，只撤回与转写推出的一致的那种
-        if it["title_source"] == "auto" and (not (it["url"] or snap) or it["title"] == said):
+        if it["title_source"] == "auto" and (not (it["url"] or snap) or it["title"] in (said, vsaid)):
             title = (snap and snap["title"] != said and snap["title"]) or (
                 clip(it["canonical_url"].split("//", 1)[1], 80) if it["url"] else "语音记录")
             conn.execute("UPDATE items SET title = %s WHERE id = %s", (title, item_id))
@@ -270,6 +311,8 @@ def drop_transcript_derivations(conn, item_id) -> None:
             cancel(conn, kind="reply", entity_id=r["id"])
             touch(conn, "message", r["id"], 0, "delete")
     # 回顾卡片摘录了正文和时间表达，仍然成立的下次按现有内容重新生成
+    from .voice_followup import invalidate_source_proposals
+    invalidate_source_proposals(conn, item_id, "来源正文已清空")
     conn.execute("DELETE FROM review_cards WHERE %s = ANY(item_ids) AND status <> 'dismissed'", (item_id,))
     reindex(conn, item_id)
     touch_item(conn, item_id)
@@ -525,6 +568,23 @@ def cancel_reminder(conn, item_id, base_version: int, device_id) -> dict:
     return reminder_json(conn, r["id"])
 
 
+def dismiss_task_candidate(conn, item_id, body: m.TaskCandidateDismissIn, device_id) -> dict:
+    """用户选择「不提醒了」：持久记录已拒绝的候选，不调用取消提醒，重试转写也不再重提同一建议。"""
+    item = get_item(conn, item_id)
+    if item["type"] != "task" or not item["task"]:
+        raise invalid_state("只有待办可以拒绝提醒建议。")
+    task = dict(item["task"])
+    cand = task.get("candidate")
+    key = body.candidate_key or (cand and candidate_key(item["body_text"] or (item["transcription"] or {}).get("text") or "", cand["remind_at"]))
+    if key:
+        task["dismissed_candidate_key"] = key
+    task["candidate"] = None
+    conn.execute("UPDATE items SET task = %s WHERE id = %s", (J(task), item_id))
+    close_cards(conn, item_id, ("unconfirmed_task",))
+    touch_item(conn, item_id)
+    return item_json(conn, item_id)
+
+
 def set_task_status(conn, item_id, status: str, device_id) -> dict:
     item = get_item(conn, item_id)
     if item["type"] != "task":
@@ -595,6 +655,8 @@ def delete(conn, item_id, remove_external: bool, device_id) -> dict:
         cancel(conn, kind="question", entity_id=q["id"])
         touch(conn, "question", q["id"])
     _strip_relations(conn, item_id)
+    from .voice_followup import cleanup_source_deletion
+    cleanup_source_deletion(conn, item_id)
     copies = []
     for d in conn.execute("SELECT * FROM knowledge_drafts WHERE %s = ANY(source_item_ids)", (item_id,)).fetchall():
         written = [w for w in d["writes"] if w["status"] == "written"]

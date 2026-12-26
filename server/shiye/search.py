@@ -1,6 +1,7 @@
 """全文与语义检索。"""
 import math
 import threading
+import time
 from functools import lru_cache
 
 import httpx
@@ -13,6 +14,8 @@ from .util import clip, iso
 
 FIELD_WEIGHT = {"title": 1.3, "note": 1.1, "body": 1.1, "snapshot": 1.0, "transcript": 1.0, "attachment": 1.0, "message": 0.9, "analysis": 0.8}
 _lock = threading.Lock()
+QUERY_COOLDOWN = 60
+_down_until = 0.0
 
 
 # ---------- 向量 ----------
@@ -61,7 +64,8 @@ def embed(texts: list[str]) -> list[np.ndarray]:
 
 # ---------- 检索 ----------
 def search(conn, q: str, *, mode: str = "hybrid", item_type: str | None = None, archived: str = "all", limit: int = 20,
-           item_ids=None, exclude=None, fields: list[str] | None = None, qvec=None, user_only: bool = False, min_cover: float = 0.2) -> list[dict]:
+           item_ids=None, exclude=None, fields: list[str] | None = None, qvec=None, user_only: bool = False, min_cover: float = 0.2,
+           min_similarity: float | None = None) -> list[dict]:
     """qvec 由调用方在事务外预先计算，为 None 时只用全文。"""
     where, args = ["i.deleted_at IS NULL"], {}
     if item_type:
@@ -104,17 +108,17 @@ def search(conn, q: str, *, mode: str = "hybrid", item_type: str | None = None, 
             if cover >= min_cover:
                 hits[r["id"]] = r
     if mode != "fulltext" and qvec is not None:
-        s = get_settings()
+        floor = get_settings().embed_min_similarity if min_similarity is None else min_similarity
         rows = conn.execute(f"SELECT c.id, c.embedding {base} AND c.embedding_model = %(m)s", args | {"m": embed_model()}).fetchall()
         rows = [r for r in rows if len(r["embedding"]) == qvec.nbytes]
         if rows:
             sims = np.frombuffer(b"".join(r["embedding"] for r in rows), np.float32).reshape(len(rows), -1) @ qvec
-            top = [(rows[i]["id"], float(sims[i])) for i in np.argsort(-sims)[:100] if sims[i] >= s.embed_min_similarity]
+            top = [(rows[i]["id"], float(sims[i])) for i in np.argsort(-sims)[:100] if sims[i] >= floor]
             full = {r["id"]: r for r in conn.execute(f"SELECT {cols} {base} AND c.id = ANY(%(c)s)",
                                                      args | {"c": [i for i, _ in top]})}
             for cid, sim in top:
                 # 把高于阈值的部分映射到 0–1，与词项覆盖率可比
-                sem = (sim - s.embed_min_similarity) / (1 - s.embed_min_similarity)
+                sem = (sim - floor) / (1 - floor)
                 if cid in hits:
                     hits[cid]["matched_by"].append("semantic")
                     hits[cid]["score"] = max(hits[cid]["score"], sem) + 0.2 * min(hits[cid]["score"], sem)
@@ -131,12 +135,15 @@ def search(conn, q: str, *, mode: str = "hybrid", item_type: str | None = None, 
 
 
 def query_vector(q: str):
+    """查询向量。模型出错后冷却一段时间直接走全文，避免每次搜索都卡住；后台建向量另按任务重试。"""
+    global _down_until
     ok, _ = embed_status()
-    if not ok:
+    if not ok or time.monotonic() < _down_until:
         return None
     try:
         return embed([q])[0]
     except JobError:
+        _down_until = time.monotonic() + QUERY_COOLDOWN
         return None
 
 
