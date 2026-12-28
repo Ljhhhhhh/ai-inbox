@@ -46,8 +46,8 @@ class DetailAndDrawerTest {
     @Test fun replyBarHintsMatchPageKinds() {
         assertEquals("问问这一页", replyHint(Kind.article, inTalk = false, hasPendingQuestion = false))
         assertEquals("问问这一页", replyHint(Kind.task, inTalk = false, hasPendingQuestion = false))
-        assertEquals("接着想", replyHint(Kind.idea, inTalk = false, hasPendingQuestion = false))
-        assertEquals("接着想", replyHint(Kind.note, inTalk = false, hasPendingQuestion = false))
+        assertEquals("接着聊", replyHint(Kind.idea, inTalk = false, hasPendingQuestion = false))
+        assertEquals("接着聊", replyHint(Kind.note, inTalk = false, hasPendingQuestion = false))
         assertEquals("写一句", replyHint(Kind.idea, inTalk = true, hasPendingQuestion = false))
         assertEquals("回答这个问题", replyHint(Kind.idea, inTalk = true, hasPendingQuestion = true))
     }

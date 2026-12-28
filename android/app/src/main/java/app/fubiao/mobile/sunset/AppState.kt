@@ -1,5 +1,7 @@
 package app.fubiao.mobile.sunset
 
+import android.view.accessibility.AccessibilityManager
+import android.os.Build
 import android.app.NotificationManager
 import android.content.Context
 import android.os.Looper
@@ -8,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import app.fubiao.mobile.*
 import kotlinx.coroutines.CoroutineScope
@@ -20,7 +23,42 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** 近山上的一句回执。[act] 不为空时后面跟一个可点的词，默认「撤销」。 */
-internal class Receipt(val text: String, val label: String = "撤销", val good: Boolean = true, val act: (() -> Unit)? = null)
+internal class Receipt(val text: String, val label: String = "撤销", val good: Boolean = true, val act: (() -> Unit)? = null) {
+    /** 有值时画成录音提示。 */
+    var voice: VoiceSaved? = null
+        private set
+
+    constructor(voice: VoiceSaved, act: (() -> Unit)?) : this("", act = act) { this.voice = voice }
+}
+
+/** 录音收下后的提示：还停着的时候这条暂缓上传，可以改要不要思考。 */
+@Stable
+internal class VoiceSaved(val id: String, think: Boolean, val timeLine: String, val stayMillis: Long, val route: String) {
+    var think by mutableStateOf(think)
+    /** 改过几次，改一次重新计时。 */
+    var changes by mutableIntStateOf(0)
+    var changing = false
+    /** 撤销自己会放行，不能在删掉之前先传上去。 */
+    var undoing = false
+}
+
+/** 提示停多久：开着辅助功能时按系统建议延长。 */
+internal fun voiceToastMillis(context: Context): Long {
+    val manager = context.getSystemService(AccessibilityManager::class.java)
+    val wanted = when {
+        Build.VERSION.SDK_INT >= 29 -> manager.getRecommendedTimeoutMillis(VoiceToastMillis.toInt(),
+            AccessibilityManager.FLAG_CONTENT_ICONS or AccessibilityManager.FLAG_CONTENT_TEXT or
+                AccessibilityManager.FLAG_CONTENT_CONTROLS).toLong()
+        manager.isTouchExplorationEnabled -> 10_000L
+        else -> VoiceToastMillis
+    }
+    return wanted.coerceIn(VoiceToastMillis, MaxUploadHoldMillis - HoldMarginMillis)
+}
+
+private const val VoiceToastMillis = 4000L
+/** 暂缓比提示多留一点，后台补跑再晚一点。 */
+private const val HoldMarginMillis = 2000L
+private const val ReleaseSlackMillis = 1000L
 
 /** 本机资料的一份快照，读取和解析在后台完成。 */
 internal class Data private constructor(
@@ -28,6 +66,8 @@ internal class Data private constructor(
     val records: List<JSONObject> = emptyList(),
     val queue: List<Pending> = emptyList(),
     val conflicts: Set<String> = emptySet(),
+    /** [conflicts] 里别处删掉、等用户选的那些。 */
+    val gone: Set<String> = emptySet(),
     val paired: Boolean = false,
     val everPaired: Boolean = false,
     val canTranscribe: Boolean = false,
@@ -47,7 +87,9 @@ internal class Data private constructor(
             check(Looper.myLooper() != Looper.getMainLooper()) { "请在后台读取全量快照。" }
             val revision = store.changes.value
             val paired = network.paired
-            val snapshot = Data(revision, store.records(), store.pending(), store.conflictIds(), paired,
+            val conflicts = store.conflictIds()
+            val gone = conflicts.filter { store.conflict(it).heldDeletion }.toSet()
+            val snapshot = Data(revision, store.records(), store.pending(), conflicts, gone, paired,
                 network.everPaired, voiceTranscriptionAvailable(store, paired), store.get("sync_error").isNotBlank())
             Log.d("SunsetSnapshot", "revision=$revision records=${snapshot.records.size} thread=${Thread.currentThread().name}")
             snapshot
@@ -67,8 +109,8 @@ internal class AppState(val context: Context, val store: Store, val network: Net
     /** 详情页等特殊录音入口可覆写未存成录音的归属路由（如待办补充录音 followup:<taskId>）。 */
     var recordingRouteOverride: String? = null
     val recorder = VoiceCaptureController(context.applicationContext, Voice(context.applicationContext), store, recordingScope,
-        show = ::warn, destination = { recordingRouteOverride ?: route }, keepFinalized = { id, duration, target ->
-            recordings.remember(id, duration, target)
+        show = ::warn, destination = { recordingRouteOverride ?: route }, keepFinalized = { id, duration, target, think ->
+            recordings.remember(id, duration, target, think)
         })
     var data by mutableStateOf(Data.Empty)
         private set
@@ -88,7 +130,17 @@ internal class AppState(val context: Context, val store: Store, val network: Net
     /** 返回手势的起始边缘（[androidx.activity.BackEventCompat.EDGE_LEFT] / `EDGE_RIGHT`），非边缘返回为空。 */
     var backEdge by mutableStateOf<Int?>(null)
         private set
-    var receipt by mutableStateOf<Receipt?>(null)
+    private var shownReceipt by mutableStateOf<Receipt?>(null)
+    /** 录音提示一离开（到时、被顶掉、离开页面）就放行上传。 */
+    var receipt: Receipt?
+        get() = shownReceipt
+        set(value) {
+            val old = shownReceipt?.voice
+            shownReceipt = value
+            if (old != null && !old.undoing && value?.voice !== old) release(old.id)
+        }
+    /** 首页的圆点还在飞，录音提示等它落定再升起。 */
+    var landing by mutableStateOf(false)
     /** 旧页面仍在读这个字段。完成状态现在一律来自提交后的记录。 */
     val completing: String get() = ""
     /** 定好时间但手机还不会弹通知时，要解释一次的那个时间。 */
@@ -147,15 +199,70 @@ internal class AppState(val context: Context, val store: Store, val network: Net
 
     fun say(text: String, label: String = "撤销", act: (() -> Unit)? = null) { receipt = Receipt(text, label, true, act) }
     fun warn(text: String) { receipt = Receipt(text, good = false) }
-    fun sync() = SyncWorker.enqueue(context)
+    fun sync() = SyncWorker.enqueue(context, store.space)
+
+    fun dismissVoiceReceipt() { if (receipt?.voice != null) receipt = null }
+
+    // 这两个写入不能跟着页面取消。
+    private fun release(id: String) {
+        val targetStore = store
+        recordingScope.launch(Dispatchers.IO) {
+            runCatching {
+                targetStore.releaseUpload(id)
+                SyncWorker.releaseLater(context.applicationContext, id, 0, targetStore.space)
+            }
+        }
+    }
+
+    /** 提示真正露面时，暂缓从这一刻重新算。 */
+    fun holdWhileShown(voice: VoiceSaved) {
+        val targetStore = store
+        recordingScope.launch(Dispatchers.IO) {
+            runCatching {
+                if (targetStore.extendUpload(voice.id, voice.stayMillis + HoldMarginMillis)) {
+                    scheduleRelease(voice.id, voice.stayMillis)
+                }
+            }
+        }
+    }
+
+    private fun scheduleRelease(id: String, stayMillis: Long) =
+        SyncWorker.releaseLater(context.applicationContext, id, stayMillis + HoldMarginMillis + ReleaseSlackMillis, store.space)
+
+    /** 写进本机后才换样子；没改成要说实话。 */
+    fun rethink(voice: VoiceSaved) {
+        if (voice.changing) return
+        voice.changing = true
+        val next = !voice.think
+        recordingScope.launch {
+            val changed = withContext(Dispatchers.IO) {
+                store.changeHeldThink(voice.id, next, voice.stayMillis + HoldMarginMillis)
+                    .also { if (it) runCatching { scheduleRelease(voice.id, voice.stayMillis) } }
+            }
+            if (changed) {
+                voice.think = next
+                voice.changes++
+            } else if (!voice.undoing && receipt?.good != false) {
+                // 提示已经走了也要说，不然会以为改好了；更新的出错提示不盖。
+                warn(if (voice.think) "没改成，这条还是会主动思考" else "没改成，这条还是只存着")
+            }
+            voice.changing = false
+        }
+    }
     fun record(id: String): JSONObject? = data.record(id)
 
     private fun afterCommit(reminders: Boolean = false, cancelId: String = "") {
+        if (SpaceManager.activeSpace(context) != store.space) return
         if (cancelId.isNotBlank()) runCatching {
             context.getSystemService(NotificationManager::class.java).cancel(cancelId, 10)
         }
-        if (reminders) runCatching { Reminders.refresh(context) }
+        if (reminders) runCatching { Reminders.refresh(context, store.space) }
         runCatching { sync() }
+    }
+
+    /** 「别处删掉了」的二选一。它自己管事务和文件，不能套在 [write] 里。 */
+    suspend fun resolveHeld(id: String, keep: Boolean): Result<KeptCopy?> = withContext(Dispatchers.IO) {
+        sunsetStorageResult { store.resolveDeletion(id, keep) }.onSuccess { afterCommit(reminders = true) }
     }
 
     /** 写入块可调用本地 Store 方法。只有提交完成后才刷新提醒或排同步。 */
@@ -312,6 +419,56 @@ internal class AppState(val context: Context, val store: Store, val network: Net
         store.sunsetTransaction { store.setItemFlag(id, ItemFlag.Bookmark, value) }
     }.onFailure { warn("没能保存书签。") }.getOrDefault(false).also { if (it) sync() }
 
+    /** 长按菜单打开着的记录。 */
+    var rowMenu by mutableStateOf<RowMenuTarget?>(null)
+
+    fun cancelReminder(id: String) {
+        scope.launch {
+            changeTask(id, TaskChange.NoReminder)
+                .onSuccess { token -> say("已在本机取消提醒") { scope.launch { undoOrWarn(id, token) } } }
+                .onFailure { warn(it.message ?: "没能取消提醒，请再试一次。") }
+        }
+    }
+
+    /** 想法、笔记和没定提醒的待办之间改类型。 */
+    fun changeKind(id: String, kind: Kind, undoable: Boolean = true) {
+        scope.launch {
+            var before: Kind? = null
+            commit(reminders = true, cancelId = id) {
+                val current = record(id)?.takeIf { it.str("deleted_at").isBlank() && !it.active() } ?: return@commit
+                before = Kind.from(current.str("type"))
+                save(current.copy().put("type", kind.name).put("type_source", "user")
+                    .put("reminder_state", "unscheduled").put("proposed_at", "").put("proposed_note", ""))
+            }.onSuccess {
+                val old = before ?: return@onSuccess warn("没能改类型，这条已经变了。")
+                val done = if (undoable) "改成${kind.label}了" else "已撤销"
+                say(done, act = if (undoable) ({ changeKind(id, old, undoable = false) }) else null)
+            }.onFailure { warn("没能改类型，请再试一次。") }
+        }
+    }
+
+    /** 列表里直接删：不再问一遍，先扣住不上传，提示还在时能撤销。 */
+    fun deleteWithUndo(id: String) {
+        val stay = voiceToastMillis(context)
+        scope.launch {
+            var operation: String? = null
+            commit(reminders = true, cancelId = id) { operation = deleteSunsetItemHeld(id, stay + HoldMarginMillis) }
+                .onSuccess {
+                    val token = operation ?: return@onSuccess
+                    runCatching { scheduleRelease(id, stay) }
+                    say("删掉了") {
+                        scope.launch {
+                            var restored = false
+                            commit(reminders = true, cancelId = id) { restored = undoDelete(id, token) }
+                                .onSuccess { if (restored) say("已撤销", act = null) else warn("删除已经发出，撤销不了了。") }
+                                .onFailure { warn("没能撤销，请再试一次。") }
+                        }
+                    }
+                }
+                .onFailure { warn("没能删掉，请再试一次。") }
+        }
+    }
+
     fun delete(id: String): Boolean = sunsetStorageResult {
         store.sunsetTransaction { store.deleteSunsetItem(id) }
     }.onFailure { warn("没能删掉，请再试一次。") }.getOrDefault(false).also { deleted ->
@@ -333,12 +490,15 @@ internal class AppState(val context: Context, val store: Store, val network: Net
 
     suspend fun keepVoice(audioId: String, duration: Long): Boolean {
         val target = route
-        val remembered = withContext(Dispatchers.IO) { sunsetStorageResult { recordings.remember(audioId, duration, target) } }
-        if (remembered.isFailure) {
+        // 选择在封存录音时已经记下，重试时照用。
+        val remembered = withContext(Dispatchers.IO) {
+            sunsetStorageResult { recordings.remember(audioId, duration, target); recordings.think(audioId) }
+        }
+        val think = remembered.getOrElse {
             warn("录音暂未保存，请重试。")
             return false
         }
-        val saved = quick.submitSunset(audioId = audioId, duration = duration, persist = ::persistQuick)
+        val saved = quick.submitSunset(audioId = audioId, duration = duration, voiceThink = think, persist = ::persistQuick)
         if (saved is SunsetCaptureResult.Failed) warn(saved.reason)
         else quick.draft.let { quick.editDraft(it.generation, it.afterVoice()) }
         return saved is SunsetCaptureResult.Created
@@ -346,7 +506,11 @@ internal class AppState(val context: Context, val store: Store, val network: Net
 
     private fun persistQuick(input: JSONObject, draft: QuickDraft, remindAt: String, clear: Boolean,
                              checkActive: () -> Unit): SunsetCaptureResult {
-        val result = store.captureSunset(input, draft = draft, clearDraft = clear, checkActive = checkActive) { id ->
+        // 连过服务器的录音收下后先扣住，提示还在时能改要不要思考。
+        val stay = voiceToastMillis(context)
+        val hold = if (input.str("audio_id").isNotBlank() && network.everPaired) stay + HoldMarginMillis else 0
+        val result = store.captureSunset(input, draft = draft, clearDraft = clear, checkActive = checkActive,
+            holdMillis = hold) { id ->
             if (input.str("type") != Kind.task.name) return@captureSunset ""
             if (remindAt.isNotBlank()) {
                 store.persistTask(id, TaskChange.Confirm, remindAt, allowUndo = false)
@@ -358,6 +522,7 @@ internal class AppState(val context: Context, val store: Store, val network: Net
                 ""
             }
         }
+        if (result is SunsetCaptureResult.Created && result.held) runCatching { scheduleRelease(result.id, stay) }
         if (result is SunsetCaptureResult.Created) afterCommit(reminders = result.remindAt.isNotBlank())
         if (result is SunsetCaptureResult.Merged) afterCommit()
         return result

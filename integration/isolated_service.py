@@ -16,7 +16,7 @@ import time
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-sys.path[:0] = [str(ROOT / "verification/quality"), str(ROOT / "macos/Tests")]
+sys.path[:0] = [str(HERE), str(ROOT / "macos/Tests")]
 from isolated import CLI, Instance
 from SyntheticProvider import Handler, QUOTE
 

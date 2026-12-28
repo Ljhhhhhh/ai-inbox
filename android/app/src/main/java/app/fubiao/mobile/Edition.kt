@@ -102,19 +102,45 @@ internal object Edition {
         }, 4000)
     }
 
-    fun dressReminder(builder: NotificationCompat.Builder, context: Context, record: JSONObject,
-                      done: PendingIntent, snooze: PendingIntent) {
+    /** 切换空间时恢复小组件平常态，清掉可能的收下动画残留。 */
+    fun resetWidget(context: Context) {
+        val app = context.applicationContext ?: context
+        val manager = AppWidgetManager.getInstance(app) ?: return
+        val ids = manager.getAppWidgetIds(ComponentName(app, CaptureWidget::class.java))
+        if (ids.isEmpty()) return
+        app.sendBroadcast(
+            Intent(app, CaptureWidget::class.java)
+                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+        )
+    }
+
+    fun dressReminder(
+        builder: NotificationCompat.Builder,
+        context: Context,
+        record: JSONObject,
+        done: PendingIntent,
+        snooze: PendingIntent,
+        space: AccountSpace = SpaceManager.activeSpace(context),
+    ) {
         val copy = safeReminderNotification(record, instantOf(record.str("remind_at")))
         builder.setContentTitle(copy.title)
             .setContentText(copy.body)
             .setColor(AccentColor)
             .addAction(0, "做完了", done)
             .addAction(0, "一小时后", snooze)
-            .addAction(0, "换个时间", open(context, "time:${record.str("id")}"))
+            .addAction(0, "换个时间", open(context, "time:${record.str("id")}", space))
     }
 
-    internal fun open(context: Context, route: String): PendingIntent = PendingIntent.getActivity(context, 0,
-        Intent(context, MainActivity::class.java).setData(Uri.parse("fubiao://open/$route")).putExtra(MainActivity.EXTRA_OPEN_ROUTE, route)
+    internal fun open(
+        context: Context,
+        route: String,
+        space: AccountSpace? = null,
+    ): PendingIntent = PendingIntent.getActivity(context, 0,
+        Intent(context, MainActivity::class.java)
+            .setData(Uri.parse("fubiao://open/$route"))
+            .putExtra(MainActivity.EXTRA_OPEN_ROUTE, route)
+            .apply { if (space != null) putExtra(Reminders.EXTRA_SPACE_ID, space.spaceId) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
@@ -272,7 +298,8 @@ internal object SunsetReminderResponder : Reminders.Responder {
         )
         val copy = snoozeReceiptNotification(updated, fact, newAt, now)
         val timeoutMs = Edition.recommendedReceiptTimeoutMs(context)
-        val undoIntent = Reminders.actionIntent(context, id, newAt.toString(), Reminders.UNDO, undo.plan)
+        val activeSpace = SpaceManager.activeSpace(context)
+        val undoIntent = Reminders.actionIntent(context, id, newAt.toString(), Reminders.UNDO, undo.plan, activeSpace)
         runCatching {
             ensureChannel(context)
             manager(context).notify(
@@ -283,12 +310,13 @@ internal object SunsetReminderResponder : Reminders.Responder {
                     .setContentTitle(copy.title)
                     .setContentText(copy.body)
                     .setColor(Edition.AccentColor)
-                    .setContentIntent(Edition.open(context, "detail:$id"))
+                    .setContentIntent(Edition.open(context, "detail:$id", activeSpace))
                     .setSilent(true)
                     .setOnlyAlertOnce(true)
                     .setAutoCancel(true)
                     .setTimeoutAfter(timeoutMs)
                     .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .addExtras(android.os.Bundle().apply { putString(Reminders.SHOWN_SPACE, activeSpace.spaceId) })
                     .addAction(0, "撤销", undoIntent)
                     .build(),
             )

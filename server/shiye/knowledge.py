@@ -129,6 +129,7 @@ class BasicMemoryTarget:
 
     def __init__(self):
         self.s = get_settings()
+        self._last: tuple[str, str | None, str | None] | None = None
 
     folder = property(lambda self: self.s.basic_memory_folder)
 
@@ -167,20 +168,32 @@ class BasicMemoryTarget:
         try:
             d = self._run("read", pos=rel)
         except FileNotFoundError:
+            self._last = (rel, None, None)
             return None, None
-        return d.get("content"), d.get("checksum")
+        res = d.get("content"), d.get("checksum")
+        self._last = (rel, *res)
+        return res
+
+    def _cached(self, rel: str, before: str | None) -> tuple[str | None, str | None]:
+        # 刚读过同一路径且内容一致时复用其 checksum，由 CLI 的无 --overwrite / --expected-checksum 做原子校验
+        last, self._last = self._last, None
+        if last and last[0] == rel and last[1] == before and (before is None or last[2]):
+            return last[1], last[2]
+        return self._read(rel)
 
     def write(self, rel: str, text: str, before: str | None) -> None:
-        cur, checksum = self._read(rel)
+        cur, checksum = self._cached(rel, before)
         if cur != before:
             raise Conflict
         extra = ["--overwrite", "--expected-checksum", checksum] if before is not None and checksum else []
+        self._last = None
         self._run("write", f"--identifier={rel}", *extra, stdin=text)
 
     def delete(self, rel: str, before: str) -> None:
-        cur, checksum = self._read(rel)
+        cur, checksum = self._cached(rel, before)
         if cur != before:
             raise Conflict
+        self._last = None
         self._run("delete", f"--identifier={rel}", *(["--expected-checksum", checksum] if checksum else []))
 
     def search(self, q: str, limit: int) -> list[dict]:
@@ -280,6 +293,8 @@ def _json(conn, draft_id) -> dict:
 
 # ---------- 草稿 ----------
 def _source(item: dict, quote: str, snapshot_id=None, paragraph_id=None) -> dict:
+    from .items import require_processing
+    require_processing(item)
     return {"item_id": str(item["id"]), "title": item["title"], "url": item["url"],
             "snapshot_id": str(snapshot_id) if snapshot_id else None, "paragraph_id": paragraph_id,
             "quote": clip(quote, 500)}

@@ -28,8 +28,6 @@ enum TodoGroup: String, CaseIterable {
 
 struct ListSection: Identifiable, Equatable {
     enum Style: Equatable {
-        /// 「全部」顶部等用户处理的待办。
-        case attention
         case todo(TodoGroup)
         case day
     }
@@ -41,21 +39,13 @@ struct ListSection: Identifiable, Equatable {
     /// 分组里的总数；折叠或超出上限时比 `entries` 多。
     var total: Int
 
-    static let attentionLimit = 3
-
     /// - Parameter entries: 当前页面的记录，最新收录在前。
     static func make(_ entries: [Entry], inbox: Bool, filter: Kind?, expanded: Set<TodoGroup>,
                      now: Date, calendar: Calendar = .current) -> [ListSection] {
         if inbox, filter == .task { return todoSections(entries, expanded: expanded, now: now) }
-        guard inbox, filter == nil else { return daySections(entries, now: now, calendar: calendar) }
-        let groups = entries.filter { $0.kind == .task }.map { ($0, TodoGroup.of($0, now: now)) }
-        let waiting = byTime(groups.filter { $0.1 == .overdue }.map(\.0))
-            + byTime(groups.filter { $0.1 == .proposed }.map(\.0))
-        guard !waiting.isEmpty else { return daySections(entries, now: now, calendar: calendar) }
-        let ids = Set(waiting.map(\.id))
-        return [ListSection(id: "attention", title: "需要处理", style: .attention,
-                            entries: Array(waiting.prefix(attentionLimit)), total: waiting.count)]
-            + daySections(entries.filter { !ids.contains($0.id) }, now: now, calendar: calendar)
+        // 海面上写着的那条不在「最近收下」里重复出现
+        let onSea = inbox && filter == nil ? SeaPlan.due(entries, now: now).first?.id : nil
+        return daySections(entries.filter { $0.id != onSea }, now: now, calendar: calendar)
     }
 
     private static func byTime(_ entries: [Entry]) -> [Entry] {
@@ -101,13 +91,11 @@ struct ListSection: Identifiable, Equatable {
 enum ListRow: Identifiable, Equatable {
     case header(ListSection)
     case entry(Entry, showsTime: Bool)
-    case more(Int)
 
     var id: String {
         switch self {
         case .header(let section): section.id
         case .entry(let entry, _): entry.id.uuidString
-        case .more: "more"
         }
     }
 
@@ -116,9 +104,6 @@ enum ListRow: Identifiable, Equatable {
         sections.flatMap { section -> [ListRow] in
             var rows: [ListRow] = [.header(section)]
             rows += section.entries.map { .entry($0, showsTime: section.style == .day) }
-            if section.style == .attention, section.total > section.entries.count {
-                rows.append(.more(section.total - section.entries.count))
-            }
             return rows
         }
     }
@@ -156,17 +141,17 @@ struct RowMeta: Equatable {
             }
             let failed = syncFailed || entry.hasProcessingFailure
             return RowMeta(parts: [Part(text: entry.source.label),
-                                   Part(text: syncFailed ? "同步失败" : status, tone: failed ? .rust : .muted)]
+                                   Part(text: syncFailed ? "没同步上" : status, tone: failed ? .rust : .muted)]
                                 .filter { !$0.text.isEmpty },
                            failed: failed)
         case .task:
-            if syncFailed { return RowMeta(parts: [Part(text: "同步失败", tone: .rust)], failed: true) }
+            if syncFailed { return RowMeta(parts: [Part(text: "没同步上", tone: .rust)], failed: true) }
             return RowMeta(parts: [todo(entry, now: now)])
         case .idea, .note:
             var parts = [Part(text: entry.kind.label)]
             let rounds = entry.messages.count { $0.role == .user }
             if rounds > 0 { parts.append(Part(text: "聊过 \(rounds) 轮")) }
-            if syncFailed { return RowMeta(parts: parts + [Part(text: "同步失败", tone: .rust)], failed: true) }
+            if syncFailed { return RowMeta(parts: parts + [Part(text: "没同步上", tone: .rust)], failed: true) }
             if rounds == 0, entry.processingPending { parts.append(Part(text: status)) }
             return RowMeta(parts: parts)
         }
@@ -183,8 +168,8 @@ struct RowMeta: Equatable {
             // 昨天到期的固定写「已过 1 天」，即使还不满 24 小时
             let elapsed = isYesterday(date, now: now, calendar: calendar) ? "已过 1 天"
                 : TodoTime.relative(date, now: now, calendar: calendar)
-            return Part(text: "\(elapsed) · \(time)", tone: .orange)
-        case .proposed: return Part(text: "按 \(time) 提醒？", tone: .orange)
+            return Part(text: "\(time)，\(elapsed)", tone: .orange)
+        case .proposed: return Part(text: (time.first?.isNumber == true ? "按 " : "按") + time + " 提醒？", tone: .orange)
         default: return Part(text: "\(time) 提醒")
         }
     }

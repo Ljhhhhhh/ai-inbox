@@ -35,6 +35,23 @@ internal const val MIN_VOICE_DURATION_MS = 600L
 internal const val INPUT_HOLD_DELAY_MS = 220L
 private const val VOICE_WAVE_BARS = 18
 
+internal const val VoiceCancelDp = 84f
+private const val SaveOnlyEnterDp = 60f
+private const val SaveOnlyLeaveDp = 40f
+
+/** 这一刻松手算什么：收下并思考、只存着、还是取消。 */
+internal enum class VoiceZone { Think, SaveOnly, Cancel }
+
+/**
+ * 按住时按手指离按下处的位移（dp，往左、往上为正）和当前状态判定。
+ * [choice] 为假的录音只有收下和取消。斜着滑偏左的算只存着：宁可多留一条，也不误丢录音。
+ */
+internal fun voiceZone(leftDp: Float, upDp: Float, current: VoiceZone, choice: Boolean): VoiceZone = when {
+    upDp >= VoiceCancelDp && (!choice || upDp >= leftDp) -> VoiceZone.Cancel
+    choice && leftDp >= (if (current == VoiceZone.SaveOnly) SaveOnlyLeaveDp else SaveOnlyEnterDp) -> VoiceZone.SaveOnly
+    else -> VoiceZone.Think
+}
+
 internal fun canHoldToRecord(
     voiceAvailable: Boolean,
     busy: Boolean,
@@ -55,12 +72,25 @@ internal class VoiceCaptureController(
     private val scope: CoroutineScope,
     val show: (String) -> Unit,
     private val destination: () -> String = { "" },
-    private val keepFinalized: (suspend (String, Long, String) -> Unit)? = null
+    private val keepFinalized: (suspend (String, Long, String, Boolean) -> Unit)? = null
 ) {
     var recording by mutableStateOf(false)
         private set
     var cancelling by mutableStateOf(false)
         private set
+    /** 这一段收下后只存着。取消中保留取消前的选择，手势被打断时照它收下。 */
+    var saveOnly by mutableStateOf(false)
+        private set
+    /** 手指离按下处的位移（dp，往左、往上为正），滑块只在绘制阶段读。 */
+    var dragLeftDp by mutableFloatStateOf(0f)
+        private set
+    var dragUpDp by mutableFloatStateOf(0f)
+        private set
+    private val zone get() = when {
+        cancelling -> VoiceZone.Cancel
+        saveOnly -> VoiceZone.SaveOnly
+        else -> VoiceZone.Think
+    }
     var elapsedMs by mutableLongStateOf(0L)
         private set
     var levels by mutableStateOf(List(VOICE_WAVE_BARS) { 0.14f })
@@ -89,6 +119,9 @@ internal class VoiceCaptureController(
         onRecorded = onDone
         recording = true
         cancelling = false
+        saveOnly = false
+        dragLeftDp = 0f
+        dragUpDp = 0f
         elapsedMs = 0L
         levels = List(VOICE_WAVE_BARS) { 0.14f }
         pollJob?.cancel()
@@ -104,8 +137,21 @@ internal class VoiceCaptureController(
         return true
     }
 
-    fun updateCancelling(next: Boolean) {
-        if (recording) cancelling = next
+    /** 返回 true 表示换了状态。 */
+    fun drag(leftDp: Float, upDp: Float, choice: Boolean): Boolean {
+        if (!recording) return false
+        dragLeftDp = leftDp
+        dragUpDp = upDp
+        val next = voiceZone(leftDp, upDp, zone, choice)
+        if (next == zone) return false
+        cancelling = next == VoiceZone.Cancel
+        if (next != VoiceZone.Cancel) saveOnly = next == VoiceZone.SaveOnly
+        return true
+    }
+
+    /** 点开录的两个收下按钮和读屏动作直接选定。 */
+    fun choose(save: Boolean) {
+        if (recording) saveOnly = save
     }
 
     fun finishOrCancel(cancel: Boolean) {
@@ -115,6 +161,7 @@ internal class VoiceCaptureController(
         val audioId = activeAudioId
         val callback = onRecorded
         val target = activeDestination
+        val think = !saveOnly
         recording = false
         cancelling = false
         activeAudioId = ""
@@ -135,7 +182,7 @@ internal class VoiceCaptureController(
             scope.launch {
                 try {
                     val duration = withContext(Dispatchers.IO) {
-                        voice.finish().also { preserve(audioId, it, target) }
+                        voice.finish().also { preserve(audioId, it, target, think) }
                     }
                     callback?.invoke(audioId, maxOf(duration, MIN_VOICE_DURATION_MS))
                 } catch (cancelled: CancellationException) {
@@ -167,17 +214,19 @@ internal fun Modifier.holdToRecord(
     enabled: Boolean,
     controller: VoiceCaptureController,
     holdDelayMs: Long,
+    /** 结束时能不能选要不要思考。 */
+    choice: Boolean = false,
     onShortTap: (() -> Unit)? = null,
     onBeforeStart: () -> Unit = {},
     onRecorded: (audioId: String, durationMs: Long) -> Unit
 ): Modifier = composed {
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentChoice by rememberUpdatedState(choice)
     val currentOnShortTap by rememberUpdatedState(onShortTap)
     val currentOnBeforeStart by rememberUpdatedState(onBeforeStart)
     val currentOnRecorded by rememberUpdatedState(onRecorded)
     val view = LocalView.current
     val density = LocalDensity.current
-    val cancelThresholdPx = with(density) { 84.dp.toPx() }
     val touchSlop = LocalViewConfiguration.current.touchSlop
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -231,23 +280,21 @@ internal fun Modifier.holdToRecord(
             if (!controller.start(currentOnRecorded)) return@awaitEachGesture
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
 
-            var wasCancelling = false
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val change = event.changes.firstOrNull { it.id == pointerId }
                     if (change == null) {
-                        controller.finishOrCancel(cancel = true)
+                        // 能选的录音被系统打断时照当时的选择收下。
+                        controller.finishOrCancel(cancel = !currentChoice)
                         break
                     }
                     change.consume()
-                    val upwardDrag = startPos.y - change.position.y
-                    val isCancelling = upwardDrag >= cancelThresholdPx
-                    if (isCancelling != wasCancelling) {
-                        wasCancelling = isCancelling
-                        controller.updateCancelling(isCancelling)
+                    if (controller.drag((startPos.x - change.position.x) / density.density,
+                            (startPos.y - change.position.y) / density.density, currentChoice)) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     }
+                    val isCancelling = controller.cancelling
                     if (!change.pressed) {
                         controller.finishOrCancel(cancel = isCancelling)
                         if (!isCancelling) {

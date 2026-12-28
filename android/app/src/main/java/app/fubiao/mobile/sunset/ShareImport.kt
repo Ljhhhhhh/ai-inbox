@@ -86,6 +86,13 @@ internal object ShareImport {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val running = HashMap<String, Deferred<ShareSaved>>()
 
+    /** 切换空间时清理已完成的分享提交缓存；仍在途的写入已绑定原 Store，不打断也不串空间。 */
+    internal fun clearCompleted() {
+        synchronized(running) {
+            running.entries.removeAll { it.value.isCompleted }
+        }
+    }
+
     /** 只读，不写任何东西。界面协程里直接调用，内部切到后台。 */
     suspend fun read(context: Context, intent: Intent): ShareDraft = withContext(Dispatchers.IO) {
         try {
@@ -167,7 +174,7 @@ internal object ShareImport {
         }
         // 记录已经落盘，下面两步失败不能再改口说没存成。
         runCatching { if (store.get(Starter.Shared) != "true") store.set(Starter.Shared, "true") }
-        runCatching { SyncWorker.enqueue(context) }
+        runCatching { SyncWorker.enqueue(context, store.space) }
         val merged = result as? SunsetCaptureResult.Merged
         val id = merged?.id ?: (result as SunsetCaptureResult.Created).id
         return ShareSaved(id, merged != null, containsNullCharacter(record), imported.size, draft.skipped, failed)

@@ -1,11 +1,9 @@
 import Foundation
 import UserNotifications
 
-@MainActor private var hydratedSnapshots = Set<String>()
-
 extension Store {
     func loadDetails(_ id: UUID) async {
-        guard let api, let entry = entries.first(where: { $0.id == id }) else { return }
+        guard isActiveSpace, let api, let entry = entries.first(where: { $0.id == id }) else { return }
         do {
             if let snapshot = entry.snapshotId {
                 let needsHydrate = entry.paragraphs.isEmpty
@@ -72,7 +70,8 @@ extension Store {
         Task { await sync() }
     }
 
-    func retrieve(_ query: String, answer: Bool, externalKnowledge: Bool = false, includeKnowledge: Bool = false) async {
+    func retrieve(_ query: String, answer: Bool, externalKnowledge: Bool = false, includeKnowledge: Bool = false,
+                  itemIds: [UUID]? = nil) async {
         let question = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !asking else { return }
         asking = true
@@ -108,15 +107,20 @@ extension Store {
             searchHits = remote + local.filter { hit in !remote.contains { $0.id == hit.id } }
             guard answer else { return }
             let id = UUID()
-            let submitted = try await api.request("POST", "/questions", ["id": id.wire, "question": question,
-                "include_knowledge": includeKnowledge, "timezone": TimeZone.current.identifier], id: UUID())
+            var body: JSON = ["id": id.wire, "question": question,
+                "include_knowledge": includeKnowledge, "timezone": TimeZone.current.identifier]
+            // 「接着问」只在上一答引用的记录里找。
+            if let itemIds { body["item_ids"] = itemIds.map(\.wire) }
+            let submitted = try await api.request("POST", "/questions", body, id: UUID())
             if let result = WireMapping.question(submitted) { searchAnswer = result; return }
             for _ in 0..<35 {
                 try await Task.sleep(for: .seconds(1))
+                guard isActiveSpace else { return }
                 let data = try await api.request("GET", "/questions/\(id.wire)")
+                guard isActiveSpace else { return }
                 if let result = WireMapping.question(data) { searchAnswer = result; return }
             }
-            remoteQuestionIds.append(id)
+            askedQuestions.insert(AskedQuestion(id: id, text: question, date: Date()), at: 0)
             notice = "问答仍在处理。可从问答历史查看进度。"
         } catch {
             notice = "搜索或问答未完成。\(error.localizedDescription)"
@@ -144,7 +148,7 @@ extension Store {
             knowledgeUnavailable = result.objects("unavailable").compactMap {
                 guard let target = $0.string("target").flatMap(KnowledgeTarget.init(rawValue:)),
                       let reason = $0.string("reason") else { return nil }
-                return target.label + " · " + reason
+                return target.label + "：" + reason
             }
         } catch { knowledgeUnavailable = [error.localizedDescription] }
     }
@@ -153,7 +157,10 @@ extension Store {
         guard let api else { return }
         do {
             let data = try await api.request("GET", "/questions?limit=20")
-            remoteQuestionIds = data.objects("questions").compactMap { $0.uuid("id") }
+            askedQuestions = data.objects("questions").compactMap {
+                guard let id = $0.uuid("id"), let text = $0.string("question") else { return nil }
+                return AskedQuestion(id: id, text: text, date: $0.date("created_at") ?? Date())
+            }
         } catch { notice = error.localizedDescription }
     }
 
@@ -170,7 +177,7 @@ extension Store {
     }
 
     func loadReview(quiet: Bool = false) async {
-        guard library.settings.showReview, let api else { return }
+        guard isActiveSpace, library.settings.showReview, let api else { return }
         lastReviewAttempt = Date()
         let timezone = TimeZone.current.identifier
         let requestedAt = Date()
@@ -178,7 +185,7 @@ extension Store {
             let data = try await api.request("GET", API.query("/review/today", [
                 .init(name: "timezone", value: timezone)
             ]))
-            guard library.settings.showReview else { return }
+            guard isActiveSpace, library.settings.showReview else { return }
             guard (library.dailyReview?.date ?? .distantPast) <= requestedAt else { return }
             let held = Set((library.intents + library.failedIntents).filter { $0.action == .reviewAction }.map(\.entryId))
             let cards = data.objects("cards").compactMap(ReviewCard.init).filter { !held.contains($0.id) }
@@ -295,11 +302,11 @@ extension Store {
         } catch { notice = error.localizedDescription }
     }
 
-    func setPrimaryReminder() async {
+    func setPrimaryReminder(_ on: Bool = true) async {
         guard let api else { return }
         do {
-            let response = try await api.request("PATCH", "/devices/me", ["is_primary_reminder": true], id: UUID())
-            updateSettings { $0.isPrimary = response.flag("is_primary_reminder"); $0.localNotifications = true }
+            let response = try await api.request("PATCH", "/devices/me", ["is_primary_reminder": on], id: UUID())
+            updateSettings { $0.isPrimary = response.flag("is_primary_reminder"); if on { $0.localNotifications = true } }
             await refreshNotifications()
         } catch { notice = error.localizedDescription }
     }
@@ -316,6 +323,7 @@ extension Store {
     }
 
     func refreshNotifications(using scheduler: (any NotificationScheduling)? = nil) async {
+        guard isActiveSpace else { return }
         guard scheduler != nil || (!fixture && !isolated && Bundle.main.bundleIdentifier != nil) else { return }
         guard !refreshingNotifications else {
             notificationsNeedRefresh = true
@@ -325,13 +333,16 @@ extension Store {
         let center = scheduler ?? SystemNotifications(center: UNUserNotificationCenter.current())
         repeat {
             notificationsNeedRefresh = false
+            guard isActiveSpace else { break }
             await reconcileNotifications(center)
-        } while notificationsNeedRefresh
+        } while notificationsNeedRefresh && isActiveSpace
         refreshingNotifications = false
     }
 
     private func reconcileNotifications(_ center: any NotificationScheduling) async {
+        guard isActiveSpace else { return }
         let authorization = await center.authorization()
+        guard isActiveSpace else { return }
         let allowed = authorization == .authorized || authorization == .provisional
         let permission = allowed ? "granted" : authorization == .denied ? "denied" : "unknown"
         if let api, permission != library.settings.lastReportedPermission || library.settings.isPrimary == nil {
@@ -347,6 +358,12 @@ extension Store {
                 if let current = response.objects("devices").first(where: { $0.flag("is_current") }) {
                     let primary = current.flag("is_primary_reminder")
                     if primary != library.settings.isPrimary { updateSettings { $0.isPrimary = primary } }
+                    // 服务器记的权限和本机不一致（比如另一份程序用同一身份报过），下一轮重新上报
+                    if let known = current.string("notification_permission"), known != permission,
+                       library.settings.lastReportedPermission != nil {
+                        updateSettings { $0.lastReportedPermission = nil }
+                        notificationsNeedRefresh = true
+                    }
                 }
                 nextDeviceRefresh = Date().addingTimeInterval(25)
             } catch { notificationStatus = "提醒设置待同步。" }
@@ -355,8 +372,10 @@ extension Store {
         let localOn = library.settings.localNotifications && (standalone || (credentials != nil && library.settings.isPrimary == true))
         notificationStatus = localOn && allowed ? "Mac 系统通知已授权。" : "站内提醒可用，Mac 系统通知未启用。"
         let pending = await center.pending().filter { Self.notificationEntryId($0) != nil }
+        guard isActiveSpace else { return }
         var keep: Set<String> = []
         for entry in entries where entry.kind == .task {
+            guard isActiveSpace else { return }
             let offlineEdit = credentials != nil && localOn && allowed && entry.reminder?.status == .scheduled &&
                 library.intents.contains { $0.entryId == entry.id && Self.reminderChange($0) }
             if offlineEdit {
@@ -389,9 +408,12 @@ extension Store {
             keep.insert(key)
             await reportDelivery(entry, state: "registered", key: key)
         }
+        guard isActiveSpace else { return }
         center.remove(pending.filter { !keep.contains($0) })
         let delivered = await center.delivered()
+        guard isActiveSpace else { return }
         for key in delivered { await reportDelivered(key) }
+        guard isActiveSpace else { return }
         // 在手机或别处完成、取消、改期后，撤掉本机已经弹出的旧通知。
         center.remove(delivered.filter { key in
             guard let id = Self.notificationEntryId(key) else { return false }
@@ -401,6 +423,7 @@ extension Store {
     }
 
     func reportDelivered(_ key: String) async {
+        guard isActiveSpace else { return }
         guard let id = Self.notificationEntryId(key), let entry = entries.first(where: { $0.id == id }),
               entry.reminder?.status == .scheduled, Self.notificationKey(entry) == key else { return }
         await reportDelivery(entry, state: "delivered", key: key)
@@ -411,7 +434,7 @@ extension Store {
         return entry.id.wire + ":" + (plan.planVersion.map(String.init) ?? API.timestamp(date))
     }
 
-    private static func notificationEntryId(_ key: String) -> UUID? {
+    static func notificationEntryId(_ key: String) -> UUID? {
         guard let delimiter = key.firstIndex(of: ":") else { return nil }
         return UUID(uuidString: String(key[..<delimiter]))
     }

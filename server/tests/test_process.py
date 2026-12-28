@@ -8,13 +8,14 @@ import uuid
 
 import httpx
 import stubs
-from conftest import free_port, pair
+from conftest import MULTI, free_port, pair
 
 U = lambda: str(uuid.uuid4())  # noqa: E731
 
 
 def spawn(cmd, **env):
-    return subprocess.Popen([sys.executable, "-m", "shiye.cli", cmd], env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    base = {k: v for k, v in os.environ.items() if not (MULTI and k == "SHIYE_FETCH_ALLOW_PRIVATE_HOSTS")}
+    return subprocess.Popen([sys.executable, "-m", "shiye.cli", cmd], env={**base, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def until(fn, timeout=20):
@@ -40,8 +41,13 @@ def test_kill_worker_and_api(http, web):
     try:
         until(lambda: httpx.get(base + "/v1/ready", trust_env=False).status_code == 200)
         i = U()
-        body = {"id": i, "url": web + "/article", "captured_at": "2026-12-19T01:00:00Z", "timezone": "Asia/Taipei"}
+        # 多用户模式启动时不允许访问内网测试网页，改用补充正文触发同样的提炼
+        source = {"text": "交接记录"} if MULTI else {"url": web + "/article"}
+        body = {"id": i, **source, "captured_at": "2026-12-19T01:00:00Z", "timezone": "Asia/Taipei"}
         assert httpx.post(base + "/v1/items", json=body, headers=h(), trust_env=False).status_code == 201
+        if MULTI:
+            manual = {"base_version": 1, "text": "夜班交接要核对温度和压力，记录异常并签字确认。" * 20}
+            assert httpx.put(f"{base}/v1/items/{i}/manual-content", json=manual, headers=h(), trust_env=False).status_code < 300
         until(lambda: stubs.Llm.calls)
         w.send_signal(signal.SIGKILL)
         w.wait()

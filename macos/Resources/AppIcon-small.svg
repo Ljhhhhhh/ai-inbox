@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 16 和 32 像素用：浮标放大，环改成实心，只留一道浪。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F0F6FC"/>
+      <stop offset="1" stop-color="#DDE9F6"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sky)"/>
+  <g transform="rotate(8 512 600)">
+    <circle cx="512" cy="232" r="76" fill="#1A4C8F"/>
+    <rect x="466" y="280" width="92" height="80" fill="#1A4C8F"/>
+    <path d="M262 660L334 410C348 362 386 334 440 334H584C638 334 676 362 690 410L762 660Z" fill="#E04E36"/>
+    <path d="M316 473H708L739 581H285Z" fill="#FFFFFF"/>
+  </g>
+  <path d="M188 752Q350 692 512 752T836 752" fill="none" stroke="#1A4C8F" stroke-width="112" stroke-linecap="round"/>
+</svg>

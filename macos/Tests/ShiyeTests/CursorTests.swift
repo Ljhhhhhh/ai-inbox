@@ -136,6 +136,18 @@ final class CursorTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testPaperScrollerAppearsImmediatelyWithReduceMotion() {
+        let scroller = PaperScroller(frame: NSRect(x: 0, y: 0, width: 14, height: 200))
+        scroller.isEnabled = true
+        scroller.knobProportion = 0.2
+        XCTAssertTrue(scroller.isScrollable)
+        scroller.reduceMotion = true
+        XCTAssertEqual(scroller.visualAlpha, 0)
+        scroller.handleScrollOffsetChanged(20)
+        XCTAssertEqual(scroller.visualAlpha, 1)
+    }
+
     private func collectScrollViews(in view: NSView) -> [NSScrollView] {
         var found: [NSScrollView] = []
         if let sv = view as? NSScrollView { found.append(sv) }

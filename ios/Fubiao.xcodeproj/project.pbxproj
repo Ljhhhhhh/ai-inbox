@@ -1,0 +1,948 @@
+// !$*UTF8*$!
+{
+	"archiveVersion" = 1;
+	"classes" = {
+
+	};
+	"objectVersion" = 77;
+	"objects" = {
+		"A3032DEBC11D8E79CEC0668F" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "ShareExtension/ShareIntake.swift";
+			"sourceTree" = "<group>";
+		};
+		"C698374CD1DB5D1319329082" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "ShareExtension/ShareSession.swift";
+			"sourceTree" = "<group>";
+		};
+		"9B4DB2F9CF11F168C884E869" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Widget/WidgetFace.swift";
+			"sourceTree" = "<group>";
+		};
+		"6D1B5198B6156372AC7A4CA5" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/WidgetRequest.swift";
+			"sourceTree" = "<group>";
+		};
+		"B492370ECCC51CBBD492DCA8" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "App/RecordFromWidgetIntent.swift";
+			"sourceTree" = "<group>";
+		};
+		"9699BC96D806AE1281876A8E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/Theme.swift";
+			"sourceTree" = "<group>";
+		};
+		"D5363EFD53C2AE06CAD7A02E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/SVGPath.swift";
+			"sourceTree" = "<group>";
+		};
+		"7CE6463A75E4F1B2C7889BD7" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/SeaPaths.swift";
+			"sourceTree" = "<group>";
+		};
+		"B41C1426ECCBEB5DB27D7466" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/SeaGeometry.swift";
+			"sourceTree" = "<group>";
+		};
+		"89D2B4235AF6D495ED1B9BD7" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/SeaScene.swift";
+			"sourceTree" = "<group>";
+		};
+		"E2E706980126A60C4AE9F2D5" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/BuoyPhysics.swift";
+			"sourceTree" = "<group>";
+		};
+		"5B34F4823B49CB97E6701D80" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/BuoyLayer.swift";
+			"sourceTree" = "<group>";
+		};
+		"BCFE7557F5C18861B7AB5236" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Services/ShareHandoff.swift";
+			"sourceTree" = "<group>";
+		};
+		"50F1CD52EEEB6B7F90FABEAF" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Core/InboxStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"F62C44444FC9ABB2A1A0F39E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Core/CaptureMedia.swift";
+			"sourceTree" = "<group>";
+		};
+		"14E6B5708C83B735C69CB8B0" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Core/VoiceTodo.swift";
+			"sourceTree" = "<group>";
+		};
+		"160A2B071302B5B6960BFF7B" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Storage/CaptureKind.swift";
+			"sourceTree" = "<group>";
+		};
+		"AD857185B3A47A11BC6C141C" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/Typography.swift";
+			"sourceTree" = "<group>";
+		};
+		"B520609E23002639EC738257" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/Glyphs.swift";
+			"sourceTree" = "<group>";
+		};
+		"6034802A67DBBF3815CA72DA" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"path" = "Design/Components.swift";
+			"sourceTree" = "<group>";
+		};
+		"A2932BBCCD55FE761AC914ED" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "net.daringfireball.markdown";
+			"name" = "privacy-policy.md";
+			"path" = "../docs/privacy-policy.md";
+			"sourceTree" = "<group>";
+		};
+		"CF7ACE60B43DFDAC2AC33507" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.application";
+			"includeInIndex" = 0;
+			"path" = "Fubiao.app";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"AD28A248541A23F31CA9ADE1" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "App";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"E5FF6E74D1520FA5D9475E4D" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Core";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"E8CCD544DADE4E6B71C9D456" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Storage";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"38B178B39C4F594C4408D8CA" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Services";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"CC1688E2D85DBEE9D7946850" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Design";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"9BEDDE46FE53DD4BD6BDB695" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Features";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"AD0BDCE1401BD75248AD78AB" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Resources";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"FF078621D00CEBB19DBB92A8" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "A3032DEBC11D8E79CEC0668F";
+		};
+		"9F3E87579452F0DF4E945621" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C698374CD1DB5D1319329082";
+		};
+		"0C4FF4029931FE24E8819FFA" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "9B4DB2F9CF11F168C884E869";
+		};
+		"D88B052130778245572370B3" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "A2932BBCCD55FE761AC914ED";
+		};
+		"110C87372E218493744F348E" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ("FF078621D00CEBB19DBB92A8", "9F3E87579452F0DF4E945621", "0C4FF4029931FE24E8819FFA");
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"B48B2AF6E195CF5E8F8B1274" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"BE1978748770A4649DD4A171" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ("D88B052130778245572370B3");
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"ADEFF8F0348FA656E8AED044" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "122409B9DAAF1AD8D7A61E28";
+			"settings" = {
+				"ATTRIBUTES" = ("RemoveHeadersOnCopy");
+			};
+		};
+		"673D224F5866E22750C461A4" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "8862B9BB0CBDA45478CB6448";
+			"settings" = {
+				"ATTRIBUTES" = ("RemoveHeadersOnCopy");
+			};
+		};
+		"EF94D56A7722788841991230" = {
+			"isa" = "PBXCopyFilesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ("ADEFF8F0348FA656E8AED044", "673D224F5866E22750C461A4");
+			"runOnlyForDeploymentPostprocessing" = 0;
+			"dstPath" = "";
+			"dstSubfolderSpec" = 13;
+			"name" = "Embed App Extensions";
+		};
+		"30EF6DEBD5719365380AAEAB" = {
+			"isa" = "PBXContainerItemProxy";
+			"containerPortal" = "244210E48437B6556980A702";
+			"proxyType" = 1;
+			"remoteGlobalIDString" = "7E4E5D74255A652C80B74988";
+			"remoteInfo" = "FubiaoShare";
+		};
+		"857AC9097C83E0738D8F82AE" = {
+			"isa" = "PBXTargetDependency";
+			"target" = "7E4E5D74255A652C80B74988";
+			"targetProxy" = "30EF6DEBD5719365380AAEAB";
+		};
+		"78AE8422D82E3BAFA7E71670" = {
+			"isa" = "PBXContainerItemProxy";
+			"containerPortal" = "244210E48437B6556980A702";
+			"proxyType" = 1;
+			"remoteGlobalIDString" = "D33904316FF957C273AED3EB";
+			"remoteInfo" = "FubiaoWidget";
+		};
+		"5C966E22C9ADF45063C1FCA4" = {
+			"isa" = "PBXTargetDependency";
+			"target" = "D33904316FF957C273AED3EB";
+			"targetProxy" = "78AE8422D82E3BAFA7E71670";
+		};
+		"05F7D9E9C6ABC3D14F0F7C55" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "Fubiao";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID)";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"INFOPLIST_FILE" = "Configuration/Fubiao.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"OTHER_LDFLAGS" = ("$(inherited)", "-lsqlite3");
+			};
+			"name" = "Debug";
+		};
+		"819D08C7D42A407E320B9B2E" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "Fubiao";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID)";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"INFOPLIST_FILE" = "Configuration/Fubiao.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"OTHER_LDFLAGS" = ("$(inherited)", "-lsqlite3");
+			};
+			"name" = "Acceptance";
+		};
+		"2D14C3DB154B95F6B35453E1" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "Fubiao";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID)";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"INFOPLIST_FILE" = "Configuration/Fubiao.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"OTHER_LDFLAGS" = ("$(inherited)", "-lsqlite3");
+			};
+			"name" = "Release";
+		};
+		"C37C71003509CAFE5C90F217" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("05F7D9E9C6ABC3D14F0F7C55", "819D08C7D42A407E320B9B2E", "2D14C3DB154B95F6B35453E1");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"879C6CF4A974FF88A917029E" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "C37C71003509CAFE5C90F217";
+			"buildPhases" = ("110C87372E218493744F348E", "B48B2AF6E195CF5E8F8B1274", "BE1978748770A4649DD4A171", "EF94D56A7722788841991230");
+			"buildRules" = ();
+			"dependencies" = ("857AC9097C83E0738D8F82AE", "5C966E22C9ADF45063C1FCA4");
+			"fileSystemSynchronizedGroups" = ("AD28A248541A23F31CA9ADE1", "E5FF6E74D1520FA5D9475E4D", "E8CCD544DADE4E6B71C9D456", "38B178B39C4F594C4408D8CA", "CC1688E2D85DBEE9D7946850", "9BEDDE46FE53DD4BD6BDB695", "AD0BDCE1401BD75248AD78AB");
+			"name" = "Fubiao";
+			"productName" = "Fubiao";
+			"productReference" = "CF7ACE60B43DFDAC2AC33507";
+			"productType" = "com.apple.product-type.application";
+		};
+		"122409B9DAAF1AD8D7A61E28" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.app-extension";
+			"includeInIndex" = 0;
+			"path" = "FubiaoShare.appex";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"89D2B59476E36401E8CD43BF" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "ShareExtension";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"4BCA4CFE27AA8138914A6A01" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "BCFE7557F5C18861B7AB5236";
+		};
+		"656F7466AB71FC765174DE4F" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "50F1CD52EEEB6B7F90FABEAF";
+		};
+		"C880ECF4A95A931D74D63B6A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "F62C44444FC9ABB2A1A0F39E";
+		};
+		"3BB0DB262F6926AFA2BF511F" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "14E6B5708C83B735C69CB8B0";
+		};
+		"7629B67A10D3C94BBA8A8D04" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "160A2B071302B5B6960BFF7B";
+		};
+		"6CB98F75941889D6C930F0F7" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "9699BC96D806AE1281876A8E";
+		};
+		"7ACD3305E602F0FC671CEEF3" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "D5363EFD53C2AE06CAD7A02E";
+		};
+		"9011FA3DBE0BC2AF7319516A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7CE6463A75E4F1B2C7889BD7";
+		};
+		"57B3486115A74BC5123BB7AB" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B41C1426ECCBEB5DB27D7466";
+		};
+		"F578F95244B3B23EC733B687" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "89D2B4235AF6D495ED1B9BD7";
+		};
+		"7F350C536E9EE69619867C1E" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "AD857185B3A47A11BC6C141C";
+		};
+		"C32972102E45C2EF87F9F47B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B520609E23002639EC738257";
+		};
+		"9727D11F2B9ABB87B93D7269" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "6034802A67DBBF3815CA72DA";
+		};
+		"0E4CDC5CC7F9C9C8BA646D47" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E2E706980126A60C4AE9F2D5";
+		};
+		"ED9E25DA1D19984130FE7A8C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "5B34F4823B49CB97E6701D80";
+		};
+		"C45E8857BDD41FB10C4AD061" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ("4BCA4CFE27AA8138914A6A01", "656F7466AB71FC765174DE4F", "C880ECF4A95A931D74D63B6A", "3BB0DB262F6926AFA2BF511F", "7629B67A10D3C94BBA8A8D04", "6CB98F75941889D6C930F0F7", "7ACD3305E602F0FC671CEEF3", "9011FA3DBE0BC2AF7319516A", "57B3486115A74BC5123BB7AB", "F578F95244B3B23EC733B687", "7F350C536E9EE69619867C1E", "C32972102E45C2EF87F9F47B", "9727D11F2B9ABB87B93D7269", "0E4CDC5CC7F9C9C8BA646D47", "ED9E25DA1D19984130FE7A8C");
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"A60B24EE8D03302ECA8B5F0E" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"F8519986B8D4BF10DF12FC5A" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"AD857781D88597ADD8D8A83B" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoShare";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).share";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoShare.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Debug";
+		};
+		"FFC2BBF831E6A3AAFDAC9B24" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoShare";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).share";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoShare.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Acceptance";
+		};
+		"7BB6F0A7AF47CCEEFFDD15FE" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoShare";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).share";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoShare.plist";
+				"CODE_SIGN_ENTITLEMENTS" = "Configuration/ShareGroup.entitlements";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Release";
+		};
+		"98CB0952209D9CAAE94065BF" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("AD857781D88597ADD8D8A83B", "FFC2BBF831E6A3AAFDAC9B24", "7BB6F0A7AF47CCEEFFDD15FE");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"7E4E5D74255A652C80B74988" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "98CB0952209D9CAAE94065BF";
+			"buildPhases" = ("C45E8857BDD41FB10C4AD061", "A60B24EE8D03302ECA8B5F0E", "F8519986B8D4BF10DF12FC5A");
+			"buildRules" = ();
+			"dependencies" = ();
+			"fileSystemSynchronizedGroups" = ("89D2B59476E36401E8CD43BF");
+			"name" = "FubiaoShare";
+			"productName" = "FubiaoShare";
+			"productReference" = "122409B9DAAF1AD8D7A61E28";
+			"productType" = "com.apple.product-type.app-extension";
+		};
+		"8862B9BB0CBDA45478CB6448" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.app-extension";
+			"includeInIndex" = 0;
+			"path" = "FubiaoWidget.appex";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"410350E4069E98EB98553DB0" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Widget";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"2232407BBDD19FC436582F53" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "6D1B5198B6156372AC7A4CA5";
+		};
+		"C2B6EF43F32344D72D720799" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B492370ECCC51CBBD492DCA8";
+		};
+		"7E628B85E6F49958443A74ED" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "9699BC96D806AE1281876A8E";
+		};
+		"C4B3893B0704999DBABF07AF" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "D5363EFD53C2AE06CAD7A02E";
+		};
+		"D0A39E264FABF95A20EE6692" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7CE6463A75E4F1B2C7889BD7";
+		};
+		"FF884D81FAB851E37D4E329A" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "B41C1426ECCBEB5DB27D7466";
+		};
+		"DF25293CD0EE8BC861F8BD67" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "89D2B4235AF6D495ED1B9BD7";
+		};
+		"BBB7C68653DDC36C0C6B1F58" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "E2E706980126A60C4AE9F2D5";
+		};
+		"A3B495FA86F2B4F3A3879A9B" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "5B34F4823B49CB97E6701D80";
+		};
+		"87C05E5B34BB0C466FA1D1BB" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ("2232407BBDD19FC436582F53", "C2B6EF43F32344D72D720799", "7E628B85E6F49958443A74ED", "C4B3893B0704999DBABF07AF", "D0A39E264FABF95A20EE6692", "FF884D81FAB851E37D4E329A", "DF25293CD0EE8BC861F8BD67", "BBB7C68653DDC36C0C6B1F58", "A3B495FA86F2B4F3A3879A9B");
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"A854B85FB22941AAA287C452" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"0F12DDB1BCA1613EE1AF5E45" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"8926CB22A55EF441B5680011" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoWidget";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).widget";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoWidget.plist";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Debug";
+		};
+		"D83F4C95A9E7CC5F93533B92" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoWidget";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).widget";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoWidget.plist";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Acceptance";
+		};
+		"2353BC6772BAE336421546AA" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoWidget";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).widget";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks");
+				"INFOPLIST_FILE" = "Configuration/FubiaoWidget.plist";
+				"APPLICATION_EXTENSION_API_ONLY" = "YES";
+				"SKIP_INSTALL" = "YES";
+			};
+			"name" = "Release";
+		};
+		"6806408DA36EBA5D6771C322" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("8926CB22A55EF441B5680011", "D83F4C95A9E7CC5F93533B92", "2353BC6772BAE336421546AA");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"D33904316FF957C273AED3EB" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "6806408DA36EBA5D6771C322";
+			"buildPhases" = ("87C05E5B34BB0C466FA1D1BB", "A854B85FB22941AAA287C452", "0F12DDB1BCA1613EE1AF5E45");
+			"buildRules" = ();
+			"dependencies" = ();
+			"fileSystemSynchronizedGroups" = ("410350E4069E98EB98553DB0");
+			"name" = "FubiaoWidget";
+			"productName" = "FubiaoWidget";
+			"productReference" = "8862B9BB0CBDA45478CB6448";
+			"productType" = "com.apple.product-type.app-extension";
+		};
+		"3ECE623FDF61C8B611059742" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.cfbundle";
+			"includeInIndex" = 0;
+			"path" = "FubiaoTests.xctest";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"8B7C291FA2A9772CE7350201" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Tests/Store";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"1B0703FAB4F35245B328B1A9" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Tests/Home";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"C3E02D013CBDCE900C774BDE" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "Tests/App";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"36C06F13D1B5A552AE0691F8" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"06D2E549D6D8F39528B19D6A" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"D66B22F575A9FDDEC1FDF03E" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"E7EF5B655127F5B26A8C53E4" = {
+			"isa" = "PBXContainerItemProxy";
+			"containerPortal" = "244210E48437B6556980A702";
+			"proxyType" = 1;
+			"remoteGlobalIDString" = "879C6CF4A974FF88A917029E";
+			"remoteInfo" = "Fubiao";
+		};
+		"DABB96AA48B25F58E9CAEC1D" = {
+			"isa" = "PBXTargetDependency";
+			"target" = "879C6CF4A974FF88A917029E";
+			"targetProxy" = "E7EF5B655127F5B26A8C53E4";
+		};
+		"CC06607FC7BB1C87ED460E7C" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoTests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).tests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/Fubiao.app/Fubiao";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+			};
+			"name" = "Debug";
+		};
+		"0457805448C7626292C973E5" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoTests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).tests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/Fubiao.app/Fubiao";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+			};
+			"name" = "Acceptance";
+		};
+		"B2C4535A0288898A92ECF73E" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoTests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).tests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_HOST" = "$(BUILT_PRODUCTS_DIR)/Fubiao.app/Fubiao";
+				"BUNDLE_LOADER" = "$(TEST_HOST)";
+			};
+			"name" = "Release";
+		};
+		"5021E1AF04F84920ABB56BA0" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("CC06607FC7BB1C87ED460E7C", "0457805448C7626292C973E5", "B2C4535A0288898A92ECF73E");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"E763026CF87CCAA5BCF34767" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "5021E1AF04F84920ABB56BA0";
+			"buildPhases" = ("36C06F13D1B5A552AE0691F8", "06D2E549D6D8F39528B19D6A", "D66B22F575A9FDDEC1FDF03E");
+			"buildRules" = ();
+			"dependencies" = ("DABB96AA48B25F58E9CAEC1D");
+			"fileSystemSynchronizedGroups" = ("8B7C291FA2A9772CE7350201", "1B0703FAB4F35245B328B1A9", "C3E02D013CBDCE900C774BDE");
+			"name" = "FubiaoTests";
+			"productName" = "FubiaoTests";
+			"productReference" = "3ECE623FDF61C8B611059742";
+			"productType" = "com.apple.product-type.bundle.unit-test";
+		};
+		"E0E2F1680DE008599BC1878D" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.cfbundle";
+			"includeInIndex" = 0;
+			"path" = "FubiaoUITests.xctest";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"FA2A0DD94862452D0B0DEFDA" = {
+			"isa" = "PBXFileSystemSynchronizedRootGroup";
+			"path" = "UITests";
+			"sourceTree" = "<group>";
+			"explicitFileTypes" = {
+
+			};
+			"explicitFolders" = ();
+		};
+		"D108DE2D0E7EA138AAB57753" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"35731AD933BB233060C7DD81" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"B8ECFD2397E57D40DE4BD01E" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = 2147483647;
+			"files" = ();
+			"runOnlyForDeploymentPostprocessing" = 0;
+		};
+		"E08C3B0735647075F5EC0ECE" = {
+			"isa" = "PBXContainerItemProxy";
+			"containerPortal" = "244210E48437B6556980A702";
+			"proxyType" = 1;
+			"remoteGlobalIDString" = "879C6CF4A974FF88A917029E";
+			"remoteInfo" = "Fubiao";
+		};
+		"7DCB0452CAEDC66EF35D16FE" = {
+			"isa" = "PBXTargetDependency";
+			"target" = "879C6CF4A974FF88A917029E";
+			"targetProxy" = "E08C3B0735647075F5EC0ECE";
+		};
+		"373DC4898049E877BA8C13BF" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoUITests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).uitests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_TARGET_NAME" = "Fubiao";
+			};
+			"name" = "Debug";
+		};
+		"81980ABF24DBBEFA068989B5" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoUITests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).uitests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_TARGET_NAME" = "Fubiao";
+			};
+			"name" = "Acceptance";
+		};
+		"314415FE738032EE152F6EE6" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"PRODUCT_NAME" = "FubiaoUITests";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "$(FUBIAO_APP_ID).uitests";
+				"LD_RUNPATH_SEARCH_PATHS" = ("$(inherited)", "@executable_path/Frameworks");
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"TEST_TARGET_NAME" = "Fubiao";
+			};
+			"name" = "Release";
+		};
+		"6A8337E53900328477D2E23A" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("373DC4898049E877BA8C13BF", "81980ABF24DBBEFA068989B5", "314415FE738032EE152F6EE6");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"C5AB95D0FF31489C44B3235F" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "6A8337E53900328477D2E23A";
+			"buildPhases" = ("D108DE2D0E7EA138AAB57753", "35731AD933BB233060C7DD81", "B8ECFD2397E57D40DE4BD01E");
+			"buildRules" = ();
+			"dependencies" = ("7DCB0452CAEDC66EF35D16FE");
+			"fileSystemSynchronizedGroups" = ("FA2A0DD94862452D0B0DEFDA");
+			"name" = "FubiaoUITests";
+			"productName" = "FubiaoUITests";
+			"productReference" = "E0E2F1680DE008599BC1878D";
+			"productType" = "com.apple.product-type.bundle.ui-testing";
+		};
+		"0A3E27B8CA818264D75C8D81" = {
+			"isa" = "PBXGroup";
+			"children" = ("CF7ACE60B43DFDAC2AC33507", "122409B9DAAF1AD8D7A61E28", "8862B9BB0CBDA45478CB6448", "3ECE623FDF61C8B611059742", "E0E2F1680DE008599BC1878D");
+			"name" = "Products";
+			"sourceTree" = "<group>";
+		};
+		"19F479106CE8C3BA8C106518" = {
+			"isa" = "PBXGroup";
+			"children" = ("AD28A248541A23F31CA9ADE1", "E5FF6E74D1520FA5D9475E4D", "E8CCD544DADE4E6B71C9D456", "38B178B39C4F594C4408D8CA", "CC1688E2D85DBEE9D7946850", "9BEDDE46FE53DD4BD6BDB695", "AD0BDCE1401BD75248AD78AB", "89D2B59476E36401E8CD43BF", "410350E4069E98EB98553DB0", "8B7C291FA2A9772CE7350201", "1B0703FAB4F35245B328B1A9", "C3E02D013CBDCE900C774BDE", "FA2A0DD94862452D0B0DEFDA", "A3032DEBC11D8E79CEC0668F", "C698374CD1DB5D1319329082", "9B4DB2F9CF11F168C884E869", "6D1B5198B6156372AC7A4CA5", "B492370ECCC51CBBD492DCA8", "9699BC96D806AE1281876A8E", "D5363EFD53C2AE06CAD7A02E", "7CE6463A75E4F1B2C7889BD7", "B41C1426ECCBEB5DB27D7466", "89D2B4235AF6D495ED1B9BD7", "E2E706980126A60C4AE9F2D5", "5B34F4823B49CB97E6701D80", "BCFE7557F5C18861B7AB5236", "50F1CD52EEEB6B7F90FABEAF", "F62C44444FC9ABB2A1A0F39E", "14E6B5708C83B735C69CB8B0", "160A2B071302B5B6960BFF7B", "AD857185B3A47A11BC6C141C", "B520609E23002639EC738257", "6034802A67DBBF3815CA72DA", "A2932BBCCD55FE761AC914ED", "0A3E27B8CA818264D75C8D81");
+			"sourceTree" = "<group>";
+		};
+		"7F9AE05E3825FA86833232B9" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"SDKROOT" = "iphoneos";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SWIFT_VERSION" = "5.0";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"MARKETING_VERSION" = "0.1";
+				"ENABLE_TESTABILITY" = "YES";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"FUBIAO_APP_ID" = "app.fubiao.ios.dev";
+				"FUBIAO_PROFILE" = "development";
+				"FUBIAO_GROUP" = "group.app.fubiao.ios.dev.share";
+			};
+			"name" = "Debug";
+		};
+		"1E62063346720CB049A3888B" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"SDKROOT" = "iphoneos";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SWIFT_VERSION" = "5.0";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"MARKETING_VERSION" = "0.1";
+				"ENABLE_TESTABILITY" = "YES";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG ACCEPTANCE";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"FUBIAO_APP_ID" = "app.fubiao.ios.acceptance";
+				"FUBIAO_PROFILE" = "acceptance";
+				"FUBIAO_GROUP" = "group.app.fubiao.ios.acceptance.share";
+			};
+			"name" = "Acceptance";
+		};
+		"4534FC4BE2919499F565BD2F" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"SDKROOT" = "iphoneos";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"TARGETED_DEVICE_FAMILY" = "1";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SWIFT_VERSION" = "5.0";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"MARKETING_VERSION" = "0.1";
+				"ENABLE_TESTABILITY" = "NO";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-O";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf-with-dsym";
+				"FUBIAO_APP_ID" = "app.fubiao.ios";
+				"FUBIAO_PROFILE" = "personal";
+				"FUBIAO_GROUP" = "group.app.fubiao.ios.share";
+			};
+			"name" = "Release";
+		};
+		"27AAA063996B675BABBC14DE" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = ("7F9AE05E3825FA86833232B9", "1E62063346720CB049A3888B", "4534FC4BE2919499F565BD2F");
+			"defaultConfigurationIsVisible" = 0;
+			"defaultConfigurationName" = "Release";
+		};
+		"244210E48437B6556980A702" = {
+			"isa" = "PBXProject";
+			"attributes" = {
+				"BuildIndependentTargetsInParallel" = "YES";
+				"LastUpgradeCheck" = "1600";
+				"TargetAttributes" = {
+					"E763026CF87CCAA5BCF34767" = {
+						"TestTargetID" = "879C6CF4A974FF88A917029E";
+					};
+					"C5AB95D0FF31489C44B3235F" = {
+						"TestTargetID" = "879C6CF4A974FF88A917029E";
+					};
+				};
+			};
+			"buildConfigurationList" = "27AAA063996B675BABBC14DE";
+			"compatibilityVersion" = "Xcode 16.0";
+			"developmentRegion" = "zh-Hans";
+			"hasScannedForEncodings" = 0;
+			"knownRegions" = ("zh-Hans", "en", "Base");
+			"mainGroup" = "19F479106CE8C3BA8C106518";
+			"preferredProjectObjectVersion" = 77;
+			"productRefGroup" = "0A3E27B8CA818264D75C8D81";
+			"projectDirPath" = "";
+			"projectRoot" = "";
+			"targets" = ("879C6CF4A974FF88A917029E", "7E4E5D74255A652C80B74988", "D33904316FF957C273AED3EB", "E763026CF87CCAA5BCF34767", "C5AB95D0FF31489C44B3235F");
+		};
+	};
+	"rootObject" = "244210E48437B6556980A702";
+}

@@ -1,6 +1,24 @@
 import AppKit
 import SwiftUI
 
+/// 记录行出现于原生列表时，给这一轮收下反馈提供圆点的落点。
+struct CaptureLandingProbe: View {
+    let flightID: UUID
+    let land: (CGPoint) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear.task(id: flightID) {
+                guard !Task.isCancelled else { return }
+                let frame = proxy.frame(in: .named(MainView.space))
+                land(CGPoint(x: frame.minX + 30, y: frame.minY + 28))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - 分组标题
 
 struct ListSectionHeader: View {
@@ -10,7 +28,7 @@ struct ListSectionHeader: View {
 
     private var needsAction: Bool {
         switch section.style {
-        case .attention, .todo(.overdue), .todo(.proposed): true
+        case .todo(.overdue), .todo(.proposed): true
         default: false
         }
     }
@@ -20,13 +38,12 @@ struct ListSectionHeader: View {
             Button(action: toggle) {
                 HStack(spacing: 6) {
                     Text("\(section.title) \(section.total)")
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                    LineIcon(.right, size: 11, weight: 2).rotationEffect(.degrees(expanded ? 90 : 0))
                     Spacer()
                 }
-                .font(Palette.sans(11.5).weight(.medium))
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 10)
+                .font(.ui(12, .medium))
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 12)
                 .frame(height: 30)
                 .contentShape(Rectangle())
             }
@@ -35,15 +52,16 @@ struct ListSectionHeader: View {
             .accessibilityValue(expanded ? "已展开" : "已收起")
         } else {
             HStack(spacing: 6) {
-                if needsAction { Circle().fill(Palette.orange).frame(width: 6, height: 6) }
-                Text(section.title)
+                if needsAction { Circle().fill(Palette.dueInk).frame(width: 6, height: 6) }
+                // 到期和待确认要看得出有几条
+                Text(needsAction ? "\(section.title) \(section.total)" : section.title)
                 Spacer()
             }
-            .font(Palette.sans(11.5).weight(.semibold))
-            .foregroundStyle(needsAction ? Palette.badgeOrange : Palette.muted)
-            .padding(.horizontal, 10)
-            .padding(.top, 8)
-            .padding(.bottom, 3)
+            .font(.ui(12, .semibold))
+            .foregroundStyle(needsAction ? Palette.rust : Palette.sub)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
         }
     }
@@ -57,127 +75,163 @@ struct EntryRow: View {
     let isSelected: Bool
     let showsTime: Bool
     let delete: () -> Void
+    /// 「选别的时间…」
+    let pickTime: () -> Void
+    /// 图标底板上撤销刚做完的那条。
+    let undone: () -> Void
+    @State private var hovering = false
 
     private var syncFailed: Bool { store.library.failedIntents.contains { $0.entryId == entry.id } }
 
-    /// 已到期和待确认的待办，图标换成橙色。
-    private var waiting: Bool {
-        guard entry.kind == .task else { return false }
-        let group = TodoGroup.of(entry, now: Date())
-        return group == .overdue || group == .proposed
+    private var closed: Bool { entry.kind == .task && Store.isClosed(entry) }
+
+    private var group: TodoGroup? { entry.kind == .task ? TodoGroup.of(entry, now: Date()) : nil }
+
+    /// 链接刚收下，标题还没取回来。
+    private var fetchingTitle: Bool {
+        entry.kind == .article && store.connected && !syncFailed && entry.processingPending
+            && !entry.hasProcessingFailure && entry.displayTitle.lowercased().hasPrefix("http")
     }
 
-    private func color(_ tone: RowMeta.Tone) -> Color {
-        switch tone {
-        case .muted: Palette.muted
-        case .green: Palette.green
-        case .rust: Palette.rust
-        // 选中底上橙色小字对比度不够，改用锈红。
-        case .orange: isSelected ? Palette.rust : Palette.badgeOrange
-        }
-    }
+    private var changeWaiting: Bool { entry.voiceProposals?.contains { $0.status == "pending" } == true }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Button { store.select(entry.id) } label: { content }
-                .buttonStyle(.plain)
-                .pointer()
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .contextMenu { menu }
-            if !isSelected {
-                Rectangle()
-                    .fill(Palette.line.opacity(0.6))
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-            }
-        }
+        Button { store.select(entry.id) } label: { content }
+            .buttonStyle(.plain)
+            .pointer()
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .contextMenu { menu }
+            .overlay(alignment: .topLeading) { if entry.kind == .task { tileButton } }
+            .onHover { hovering = $0 }
     }
 
     private var content: some View {
         let meta = RowMeta.make(entry, connected: store.connected, syncFailed: syncFailed, now: Date(),
                                 inCategory: store.categoryScope != nil)
-        return HStack(alignment: .top, spacing: 10) {
+        // 图标已经说明是想法还是笔记
+        let parts = meta.parts.filter { !(($0.text == entry.kind.label) && (entry.kind == .idea || entry.kind == .note)) }
+        let preview = fetchingTitle ? URL(string: entry.displayTitle)?.host() : entry.kind == .task ? nil : entry.listPreview
+        return HStack(alignment: .top, spacing: 12) {
             tile
+                // 待办的图标是单独的按钮
+                .opacity(entry.kind == .task ? 0 : 1)
                 .accessibilityElement()
                 .accessibilityLabel(entry.kind.label)
-            VStack(alignment: .leading, spacing: 4) {
+                .accessibilityHidden(entry.kind == .task)
+            VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 6) {
-                    if entry.isUnread {
-                        Circle().fill(Palette.green)
-                            .frame(width: 7, height: 7)
-                            .padding(.top, 6)
-                            .accessibilityElement()
-                            .accessibilityLabel("未读")
-                    }
-                    Text(entry.displayTitle)
-                        .font(Palette.sans(13.5).weight(entry.kind == .article && entry.read != false ? .regular : .semibold))
-                        .foregroundStyle(Palette.ink)
+                    title
+                        .font(.ui(14, .medium))
+                        .strikethrough(closed, color: Palette.off)
+                        .foregroundStyle(closed ? Palette.sub : Palette.ink)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .accessibilityLabel(entry.isUnread ? "未读，" + entry.displayTitle : entry.displayTitle)
                     Spacer(minLength: 4)
+                    if let time {
+                        Text(time).font(.ui(12)).foregroundStyle(Palette.sub).fixedSize().padding(.top, 1)
+                    }
                     if entry.bookmarked == true {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(Palette.green)
-                            .padding(.top, 4)
+                        LineIcon(.markFilled, size: 12)
+                            .foregroundStyle(Palette.teal)
+                            .padding(.top, 3)
                             .accessibilityLabel("有书签")
                     }
-                    if showsTime {
-                        Text(entry.createdAt.formatted(.dateTime.hour().minute()))
-                            .font(Palette.sans(11))
-                            .foregroundStyle(Palette.muted)
-                            .padding(.top, 2)
-                    }
                 }
-                if let preview = entry.listPreview {
+                if changeWaiting {
+                    Text("有一处改动等你确认")
+                        .font(.ui(12.5, .semibold))
+                        .foregroundStyle(Palette.teal)
+                        .padding(.top, 1)
+                } else if let preview {
                     Text(preview)
-                        .font(Palette.sans(12))
+                        .font(.ui(12.5))
                         .lineLimit(1)
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(Palette.sub)
+                        .padding(.top, 1)
                 }
-                HStack(spacing: 5) {
-                    if entry.voiceProposals?.contains(where: { $0.status == "pending" }) == true {
-                        Text("有一处改动待确认")
-                            .fontWeight(.medium)
-                            .foregroundStyle(isSelected ? Palette.rust : Palette.badgeOrange)
-                        Text("·").foregroundStyle(Palette.muted.opacity(0.6))
-                    }
-                    ForEach(Array(meta.parts.enumerated()), id: \.offset) { index, part in
-                        if index > 0 { Text("·").foregroundStyle(Palette.muted.opacity(0.6)) }
-                        if meta.failed && part.tone == .rust {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(Palette.rust)
-                                .accessibilityLabel("需处理")
-                        }
-                        Text(part.text)
-                            .fontWeight(part.tone == .muted ? .regular : .medium)
+                if !parts.isEmpty, !fetchingTitle {
+                    HStack(spacing: 10) {
+                        ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                            HStack(spacing: 3) {
+                                if meta.failed && part.tone == .rust {
+                                    LineIcon(.warn, size: 11, weight: 2)
+                                        .accessibilityLabel("需处理")
+                                }
+                                Text(part.text)
+                                    .font(.ui(12, part.tone == .muted ? .regular : .semibold))
+                            }
                             .foregroundStyle(color(part.tone))
+                        }
                     }
+                    .lineLimit(1)
+                    .padding(.top, 2)
                 }
-                .font(Palette.sans(11))
-                .lineLimit(1)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isSelected ? Palette.selected : .clear)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(isSelected ? Palette.mint : hovering ? Palette.hover : .clear)
         )
-        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    @ViewBuilder
-    private var tile: some View {
-        let glyph = entry.source == .voice ? Glyph.voice : entry.glyph
-        if waiting {
-            KindGlyph(glyph: glyph, color: Palette.orange, size: 17)
-                .frame(width: 28, height: 28)
-                .background(Palette.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        } else {
-            KindTile(kind: entry.kind, glyph: glyph)
+    /// 未读圆点排在字里，第二行不跟着缩进。
+    private var title: Text {
+        let text = Text(fetchingTitle ? "正在取标题" : entry.displayTitle)
+        guard entry.isUnread else { return text }
+        return Text(Image(systemName: "circle.fill")).font(.system(size: 7)).baselineOffset(1.5)
+            .foregroundColor(Palette.teal) + Text(" ") + text
+    }
+
+    /// 待办写提醒时刻，别的写收下时刻。
+    private var time: String? {
+        if entry.kind == .task, let reminder = entry.reminder, reminder.status == .scheduled, let date = reminder.date {
+            return TodoTime.format(date, "HH:mm", TodoTime.calendar(reminder.timezone))
         }
+        return showsTime ? entry.createdAt.formatted(.dateTime.hour().minute()) : nil
+    }
+
+    private func color(_ tone: RowMeta.Tone) -> Color {
+        if tone == .muted { return Palette.sub }
+        if entry.kind == .article && entry.reading != nil && !syncFailed {
+            return tone == .green ? Palette.good : Palette.fair
+        }
+        if entry.kind == .task && group == .proposed && !syncFailed { return Palette.teal }
+        return tone == .green ? Palette.teal : Palette.rust
+    }
+
+    private var tile: some View {
+        KindTile(kind: entry.kind, glyph: entry.source == .voice ? .voice : entry.glyph,
+                 due: group == .overdue || group == .proposed, muted: closed)
+    }
+
+    private var tileButton: some View {
+        Button {
+            switch TileAction.of(entry) {
+            case .complete:
+                if store.changeReminder(entry, .completed) != nil { Task { await store.sync() } }
+            case .reopen:
+                if let receipt = store.finishedReceipt ?? store.reminderReceipt, receipt.entryId == entry.id, receipt.completed {
+                    if store.undoReminder(receipt) { undone(); Task { await store.sync() } }
+                } else {
+                    act { store.reopen(entry) }
+                }
+            case .open:
+                store.select(entry.id)
+            }
+        } label: {
+            tile.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .help(closed ? "恢复待办" : "完成")
+        .accessibilityLabel(closed ? "恢复待办：\(entry.displayTitle)" : "完成：\(entry.displayTitle)")
+        .padding(.leading, 12)
+        .padding(.top, 10)
     }
 
     @ViewBuilder
@@ -186,7 +240,18 @@ struct EntryRow: View {
             if Store.isClosed(entry) {
                 Button("恢复") { act { store.reopen(entry) } }
             } else {
-                Button("标为完成") { act { store.setReminder(entry, status: .completed) } }
+                Button("标为完成") { act { store.changeReminder(entry, .completed) } }
+                Menu("改时间") {
+                    ForEach(QuickTime.options(now: Date())) { option in
+                        Button("\(option.title) \(option.detail)") {
+                            // 菜单开着时时间可能已经走过去
+                            guard let fresh = QuickTime.options(now: Date()).first(where: { $0.kind == option.kind }) else { return }
+                            act { store.changeReminder(entry, .scheduled, date: fresh.date) }
+                        }
+                    }
+                    Divider()
+                    Button("选别的时间…", action: pickTime)
+                }
             }
         }
         Button("复制内容") { store.copyContent(entry) }
@@ -242,14 +307,20 @@ struct MarkReadAfterDisplay: ViewModifier {
 /// 焦点不在输入框、主窗口上没有弹层时，上下键切换列表选中项。
 struct ListArrowKeys: NSViewRepresentable {
     let move: (Int) -> Bool
+    /// Esc：从归档、书签、同类列表返回，或收起右栏。
+    var escape: () -> Bool = { false }
 
     func makeNSView(context: Context) -> KeyView {
         let view = KeyView()
         view.move = move
+        view.escape = escape
         return view
     }
 
-    func updateNSView(_ nsView: KeyView, context: Context) { nsView.move = move }
+    func updateNSView(_ nsView: KeyView, context: Context) {
+        nsView.move = move
+        nsView.escape = escape
+    }
 
     static func dismantleNSView(_ nsView: KeyView, coordinator: ()) { nsView.stop() }
 
@@ -260,6 +331,7 @@ struct ListArrowKeys: NSViewRepresentable {
 
     final class KeyView: NSView {
         var move: ((Int) -> Bool)?
+        var escape: (() -> Bool)?
         private var monitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -269,51 +341,25 @@ struct ListArrowKeys: NSViewRepresentable {
             stop()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                // 弹出框和确认对话框有自己的窗口，不在这里处理
-                guard let self, let window, event.window === window, window.attachedSheet == nil,
-                      let step = ListArrowKeys.step(keyCode: event.keyCode, modifiers: event.modifierFlags,
-                                                    editingText: (window.firstResponder as? NSText)?.isEditable == true),
-                      move?(step) == true else { return event }
-                return nil
+                guard let self else { return event }
+                return handle(event)
             }
+        }
+
+        func handle(_ event: NSEvent) -> NSEvent? {
+            // 弹出框和确认对话框有自己的窗口，不在这里处理
+            guard let window, event.window === window, window.attachedSheet == nil else { return event }
+            let editing = (window.firstResponder as? NSText)?.isEditable == true
+            if event.keyCode == 53, !editing { return escape?() == true ? nil : event }
+            guard let step = ListArrowKeys.step(keyCode: event.keyCode, modifiers: event.modifierFlags,
+                                                editingText: editing),
+                  move?(step) == true else { return event }
+            return nil
         }
 
         func stop() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
         }
-    }
-}
-
-// MARK: - 归档后的撤销提示
-
-struct ArchivedToast: View {
-    let undo: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Text("已归档")
-                .font(Palette.sans(12.5))
-                .foregroundStyle(Palette.ink)
-            Text("·").foregroundStyle(Palette.muted)
-            Button(action: undo) {
-                Text("撤销")
-                    .font(Palette.sans(12.5).weight(.semibold))
-                    .foregroundStyle(Palette.green)
-                    .padding(.horizontal, 4)
-                    .frame(height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .pointer()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(
-            Capsule()
-                .fill(Palette.elevated)
-                .shadow(color: .black.opacity(0.10), radius: 10, y: 4)
-        )
-        .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
     }
 }

@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 import pytest
 import stubs
+from conftest import in_context
 from PIL import Image
 
 from shiye import config, db, fetch, proc, social, transcribe, worker
@@ -535,7 +536,7 @@ def test_media_concurrency_semaphore_bounds_parallel_downloads(media_stub, monke
         out = social.enrich_fetched(f)
         assert out.coverage == "full"
 
-    threads = [threading.Thread(target=run_one, args=(i,)) for i in range(5)]
+    threads = [threading.Thread(target=in_context(run_one), args=(i,)) for i in range(5)]
     for t in threads:
         t.start()
     for t in threads:
@@ -567,7 +568,7 @@ def test_cancel_during_multimodal_enrichment_leaves_no_temp_files(phone, capture
     with db.tx() as conn:
         job = worker.claim(conn, "test-worker")
     stop = threading.Event()
-    t = threading.Thread(target=worker.execute, args=(job, stop))
+    t = threading.Thread(target=in_context(worker.execute), args=(job, stop))
     t.start()
     assert entered.wait(5)
 

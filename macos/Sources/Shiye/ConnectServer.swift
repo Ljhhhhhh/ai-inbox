@@ -6,16 +6,22 @@ struct ConnectServerCard: View {
     static let pairCommand = "docker compose exec api shiye pair-code"
     static let guide = URL(string: "https://github.com/Ljhhhhhh/ai-inbox#%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B")!
 
+    @ObservedObject var session: AccountSession
     @ObservedObject var store: Store
+    var onSwitchToEmail: (() -> Void)?
     @State private var server: String
     @State private var code = ""
-    @State private var deviceName = Self.defaultDeviceName
+    @State private var deviceName: String
     @State private var editingName = false
     @State private var copied = false
+    @State private var pairingDeviceId = UUID()
 
-    init(store: Store) {
+    init(session: AccountSession, store: Store, onSwitchToEmail: (() -> Void)? = nil) {
+        self.session = session
         self.store = store
+        self.onSwitchToEmail = onSwitchToEmail
         _server = State(initialValue: Self.initialServer(store.library.settings))
+        _deviceName = State(initialValue: store.fixture ? "验收 Mac" : Self.defaultDeviceName)
     }
 
     static var defaultDeviceName: String {
@@ -29,174 +35,168 @@ struct ConnectServerCard: View {
     }
 
     private var ready: Bool {
-        !store.syncing && ![server, code].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        !busy && ![server, code].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
+
+    private var busy: Bool { store.syncing || session.authenticating }
 
     private var intro: String {
         if store.authBlocked { return "这台 Mac 的登录已失效。用新的配对码重新连接即可，本机内容都还在。" }
         if store.everPaired { return "已断开服务器。用新的配对码可以重新连接，本机内容都还在。" }
-        return "连接自己的服务器后，可以在多台设备间同步。不连接也能一直在这台 Mac 上使用。"
+        return "连上后几台设备一起用。不连也能一直在这台 Mac 上用。"
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(store.everPaired ? "重新连接服务器" : "连接服务器")
-                    .font(Palette.title(18).weight(.bold))
-                    .foregroundStyle(Palette.green)
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    if store.authBlocked {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
-                    }
-                    Text(intro)
-                        .font(Palette.sans(12.5))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .foregroundStyle(store.authBlocked ? Palette.rust : Palette.muted)
-            }
-
-            step(1, "填写服务器地址") {
-                HStack(spacing: 10) {
-                    TextField("https://inbox.example.com", text: $server)
-                        .textFieldStyle(.roundedBorder)
-                        .font(Palette.sans(13))
-                        .accessibilityLabel("服务器地址")
-                        .accessibilityIdentifier("server-url")
-                    smallButton("服务器就在这台 Mac 上") { server = Settings.localServer }
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(store.everPaired ? "重新连接服务器" : "连上自己的服务器")
+                    .font(.ui(18, .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let onSwitchToEmail {
+                    ActionButton(title: "邮箱登录", icon: .mail, face: .quiet, height: .small, action: onSwitchToEmail)
+                        .disabled(busy)
+                        .accessibilityIdentifier("switch-to-email-login")
                 }
             }
+            if store.authBlocked {
+                FailureLabel(intro, size: 13).padding(.top, 2)
+            } else {
+                Text(intro).font(.ui(13)).foregroundStyle(Palette.sub).padding(.top, 2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            step(2, "填写一次性配对码") {
-                Text("在服务器上运行这条命令，会得到一个配对码：")
-                    .font(Palette.sans(12.5))
-                    .foregroundStyle(Palette.muted)
+            step(1, "服务器地址") {
+                SettingsField(prompt: "https://shiye.example.com", text: $server, invalid: failed(1))
+                    .disabled(busy)
+                    .accessibilityLabel("服务器地址")
+                    .accessibilityIdentifier("server-url")
+                ActionButton(title: "服务器就在这台 Mac 上", face: .plain, height: .small) { server = Settings.localServer }
+                    .disabled(busy)
+                    .padding(.leading, -11)
+                errorBlock(1)
+            }
+
+            step(2, "配对码") {
+                Text("在服务器上运行这条命令").font(.ui(12)).foregroundStyle(Palette.sub)
                 HStack(spacing: 8) {
                     Text(Self.pairCommand)
                         .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                     Spacer(minLength: 8)
-                    smallButton(copied ? "已复制" : "复制", icon: copied ? "checkmark" : "doc.on.doc", action: copyCommand)
-                        .accessibilityLabel(copied ? "命令已复制" : "复制命令")
+                    if copied { Text("已复制").font(.ui(12)).foregroundStyle(Palette.teal) }
+                    IconButton(icon: copied ? .tick : .copy, help: copied ? "命令已复制" : "复制命令", action: copyCommand)
                 }
                 .padding(.leading, 12)
-                .padding(.trailing, 6)
-                .padding(.vertical, 6)
-                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                SecureField("例如 ABCD-1234", text: $code)
-                    .textFieldStyle(.roundedBorder)
-                    .font(Palette.sans(13))
-                    .frame(maxWidth: 220)
+                .padding(.trailing, 4)
+                .padding(.vertical, 2)
+                .background(Palette.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                SettingsField(prompt: "例如 ABCD-1234", text: $code, secure: true, invalid: failed(2))
+                    .disabled(busy)
                     .onSubmit(connect)
                     .accessibilityLabel("一次性配对码")
                     .accessibilityIdentifier("pairing-code")
+                errorBlock(2)
             }
 
-            step(3, "完成") {
-                HStack(spacing: 8) {
-                    if editingName {
-                        TextField("设备名称", text: $deviceName)
-                            .textFieldStyle(.roundedBorder)
-                            .font(Palette.sans(13))
-                            .frame(maxWidth: 220)
-                            .accessibilityIdentifier("device-name")
-                    } else {
+            step(3, "连接", active: ready || busy) {
+                if editingName {
+                    SettingsField(prompt: "设备名称", text: $deviceName)
+                        .disabled(busy)
+                        .frame(maxWidth: 240)
+                        .accessibilityLabel("设备名称")
+                        .accessibilityIdentifier("device-name")
+                } else {
+                    HStack(spacing: 4) {
                         Text("这台设备会显示为「\(deviceName)」")
-                            .font(Palette.sans(12.5))
-                            .foregroundStyle(Palette.muted)
+                            .font(.ui(12)).foregroundStyle(Palette.sub)
                             .lineLimit(1)
-                        Button("修改") { editingName = true }
-                            .buttonStyle(.plain)
-                            .font(Palette.sans(12.5).weight(.medium))
-                            .foregroundStyle(Palette.green)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 3)
-                            .contentShape(Rectangle())
-                            .pointer()
+                        ActionButton(title: "改名", face: .plain, height: .small) { editingName = true }
+                            .disabled(busy)
                             .accessibilityLabel("修改设备名称")
                     }
-                    Spacer(minLength: 8)
-                    ActionButton(title: store.syncing ? "正在连接…" : "连接", face: .solid, action: connect)
-                        .disabled(!ready)
-                        .accessibilityIdentifier("pair-connect")
                 }
-                if let error = store.pairingError {
-                    HStack(alignment: .firstTextBaseline, spacing: 7) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11.5))
-                        Text(error)
-                            .font(Palette.sans(12.5))
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(Palette.rust)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(Palette.warm, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.warmBorder, lineWidth: 1))
-                    .accessibilityIdentifier("pairing-error")
-                }
+                errorBlock(3)
             }
 
-            Link(destination: Self.guide) {
-                HStack(spacing: 5) {
-                    Text("还没有服务器？看部署说明")
-                    Image(systemName: "arrow.up.right")
-                        .font(.system(size: 10, weight: .semibold))
+            HStack(spacing: 8) {
+                Link(destination: Self.guide) {
+                    HStack(spacing: 6) {
+                        LineIcon(.ext, size: 16, weight: 2)
+                        Text("还没有服务器？看部署说明")
+                    }
+                    .font(.ui(12.5, .medium))
+                    .foregroundStyle(Palette.sub)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .font(Palette.sans(12.5).weight(.medium))
-                .foregroundStyle(Palette.green)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+                .pointer()
+                Spacer()
+                ActionButton(title: busy ? "正在连接…" : "连接", face: .solid, action: connect)
+                    .disabled(!ready)
+                    .accessibilityIdentifier("pair-connect")
             }
-            .pointer()
-            .padding(.leading, 34)
+            .padding(.top, 10)
         }
-        .padding(20)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line.opacity(0.9), lineWidth: 1))
+        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        .onChange(of: server) { _, _ in pairingDeviceId = UUID() }
+        .onChange(of: code) { _, _ in pairingDeviceId = UUID() }
+        #if DEBUG
+        .onAppear { if !SetBoard.current.pairingCode.isEmpty { code = SetBoard.current.pairingCode } }
+        #endif
     }
 
-    private func step<Content: View>(_ number: Int, _ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func failed(_ number: Int) -> Bool {
+        store.pairingError != nil && store.pairingStep == number
+    }
+
+    /// 错误写在对应那一步下面。
+    @ViewBuilder
+    private func errorBlock(_ number: Int) -> some View {
+        if failed(number), let error = store.pairingError {
+            let text = Self.errorText(step: number, message: error)
+            HStack(alignment: .top, spacing: 10) {
+                LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(text.title).font(.ui(13, .semibold)).foregroundStyle(Palette.rust)
+                    Text(text.detail).font(.ui(12)).foregroundStyle(Palette.sub)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.top, 2)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("pairing-error")
+        }
+    }
+
+    static func errorText(step: Int, message: String) -> (title: String, detail: String) {
+        if step == 2 { return ("配对码不对，或者已经用过了", "在服务器上再运行一次命令，拿个新的") }
+        let detail = message.hasPrefix("没有连上。") ? String(message.dropFirst(5)) : message
+        return (step == 1 ? "这个地址用不了" : "没有连上", detail)
+    }
+
+    private func step<Content: View>(_ number: Int, _ title: String, active: Bool = true,
+                                     @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text("\(number)")
-                .font(Palette.sans(12).weight(.semibold))
-                .foregroundStyle(Palette.green)
-                .frame(width: 22, height: 22)
-                .background(Palette.selected, in: Circle())
+                .font(.ui(12.5, .semibold))
+                .foregroundStyle(active ? Palette.onFill : Palette.hint)
+                .frame(width: 24, height: 24)
+                .background(active ? Palette.fill : Palette.field, in: Circle())
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 9) {
-                Text(title)
-                    .font(Palette.sans(13.5).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                    .frame(minHeight: 22)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).font(.ui(13.5, .semibold)).frame(minHeight: 24)
                 content()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func smallButton(_ title: String, icon: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).font(.system(size: 10.5, weight: .medium)) }
-                Text(title).font(Palette.sans(12).weight(.medium))
-            }
-            .fixedSize()
-            .foregroundStyle(Palette.green)
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .pointer()
+        .padding(.top, 12)
     }
 
     private func copyCommand() {
@@ -210,7 +210,25 @@ struct ConnectServerCard: View {
 
     private func connect() {
         guard ready else { return }
+        let address = server
+        let pairingCode = code
+        let deviceId = pairingDeviceId
         let name = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-        Task { await store.pair(server: server, code: code, deviceName: name.isEmpty ? Self.defaultDeviceName : name) }
+        Task {
+            guard !busy, session.store === store else { return }
+            store.pairingError = nil
+            store.pairingStep = 1
+            do {
+                _ = try await session.completeLogin(server: address, pairingCode: pairingCode,
+                                                    deviceName: name.isEmpty ? Self.defaultDeviceName : name,
+                                                    pairingDeviceId: deviceId)
+                if session.store === store { await store.sync() }
+            } catch {
+                guard session.store === store, store.isActiveSpace else { return }
+                let detail = SecretRedaction.sanitize(error.localizedDescription, secrets: [pairingCode])
+                if (error as? ServerFailure)?.code == "pairing_code_invalid" { store.pairingStep = 2 }
+                store.pairingError = "没有连上。\(detail)"
+            }
+        }
     }
 }

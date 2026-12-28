@@ -122,7 +122,7 @@ def _from_analysis(conn, day, limit: int) -> int:
 def _relations(conn, day, limit: int) -> int:
     made = _from_analysis(conn, day, limit)
     for i in conn.execute("SELECT * FROM items WHERE deleted_at IS NULL AND NOT archived AND type IN ('idea','note','task') "
-                          "AND captured_at > now() - interval '60 days' ORDER BY captured_at DESC LIMIT 15").fetchall():
+                          "AND NOT storage_only AND captured_at > now() - interval '60 days' ORDER BY captured_at DESC LIMIT 15").fetchall():
         if made >= limit:
             break
         q = f"{i['title']} {i['body_text'][:200]}"

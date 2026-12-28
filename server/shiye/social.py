@@ -11,6 +11,7 @@ import time
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,11 +21,11 @@ from urllib.parse import urlencode, urlsplit
 from lxml import html as lhtml
 from pydantic import BaseModel
 
-from . import db, frames, llm, media, proc, reccache, transcribe
+from . import db, frames, llm, media, proc, quota, reccache, transcribe
 from .config import get_settings
 from .db import J
 from .extract import blocks_from_article, numbered, paragraphs_from_text
-from .jobs import JobError, Superseded
+from .jobs import JobError, Superseded, operator_only, unbilled_status
 from .urls import (
     BILIBILI_HOSTS,
     canonical_key,
@@ -299,6 +300,10 @@ def _html_to_markdown_text(markup: str) -> str:
         else:
             lines.append(p["text"])
     return "\n\n".join(lines)
+
+
+# 运营者账户或配置的问题，多用户模式下对用户统一这样说
+_DOWN = "这个平台的解析暂时不可用，已保存链接，可以稍后重试或补充正文。"
 
 
 # ---------- 缓存、原子配额与审计 ----------
@@ -624,7 +629,7 @@ def fetch_bilibili_ytdlp(url: str, *, job_id=None, item_id=None,
                 cancelled=cancelled,
             )
         except proc.ProcMissing:
-            raise JobError("provider_unavailable", "服务器未安装 yt-dlp，暂时无法免费解析 B站。") from None
+            raise JobError("provider_unavailable", operator_only("服务器未安装 yt-dlp，暂时无法免费解析 B站。", _DOWN)) from None
         except proc.ProcTimeout:
             raise JobError("timeout", "B站页面解析超时。", retryable=True) from None
         except proc.ProcCancelled:
@@ -739,7 +744,7 @@ class TikHubProvider(SocialProvider):
               cancelled: threading.Event | None = None) -> SocialPayload:
         ok, why, _ = provider_status()
         if not ok:
-            raise JobError("provider_unavailable", why or "未配置 TikHub 社媒解析服务。")
+            raise JobError("provider_unavailable", operator_only(why or "未配置 TikHub 社媒解析服务。", _DOWN))
 
         _, key = canonical_key(url)
         method, endpoint, params = self._build_request(platform, url)
@@ -752,17 +757,24 @@ class TikHubProvider(SocialProvider):
             return cached
 
         s = get_settings()
-        if not reserve_quota(self.name, s.social_max_calls_per_day):
+        price = quota.price("social_price_per_call") if db.multi() else 0.0
+        entry = None  # 当前这次请求的账目
+        try:
+            if db.multi():  # 按等级次数和全站费用
+                entry = quota.charge("social", self.name, price)
+            elif not reserve_quota(self.name, s.social_max_calls_per_day):
+                raise JobError("provider_budget_exceeded", "今天的社媒解析调用次数已达上限，可以明天重试或补充正文。")
+        except JobError as e:
             record_usage(
                 job_id=job_id, item_id=item_id, provider=self.name, platform=platform, endpoint=endpoint,
-                cache_hit=False, ok=False, error_code="provider_budget_exceeded", latency_ms=0,
+                cache_hit=False, ok=False, error_code=e.code, latency_ms=0,
             )
-            raise JobError("provider_budget_exceeded", "今天的社媒解析调用次数已达上限，可以明天重试或补充正文。")
+            raise
 
         t0 = time.monotonic()
         err_code: str | None = None
         try:
-            data = self._request_json(method, endpoint, params, cancelled=cancelled)
+            data = self._request_json(method, endpoint, params, cancelled=cancelled, entry=entry)
             if (
                 platform == "xiaohongshu"
                 and endpoint == "/api/v1/xiaohongshu/web_v3/fetch_note_detail"
@@ -771,7 +783,9 @@ class TikHubProvider(SocialProvider):
             ):
                 # xsec_token 过期时自动回退到免 token 的 app_v2/get_note_detail
                 endpoint = "/api/v1/xiaohongshu/app_v2/get_note_detail"
-                data = self._request_json("GET", endpoint, {"note_id": params["note_id"]}, cancelled=cancelled)
+                if db.multi():  # 第二次请求同样付费，只记费用不多算次数
+                    entry = quota.charge("social_extra", self.name, price)
+                data = self._request_json("GET", endpoint, {"note_id": params["note_id"]}, cancelled=cancelled, entry=entry)
             payload = self._parse(platform, url, data, cancelled=cancelled)
             cache_put(self.name, platform, key, payload)
             return payload
@@ -815,7 +829,7 @@ class TikHubProvider(SocialProvider):
         raise JobError("unsupported_content", f"暂不支持通过 TikHub 解析平台：{platform}。")
 
     def _request_json(self, method: str, endpoint: str, params: dict[str, Any], *,
-                      cancelled: threading.Event | None = None) -> dict[str, Any]:
+                      cancelled: threading.Event | None = None, entry: int | None = None) -> dict[str, Any]:
         from . import fetch
 
         s = get_settings()
@@ -824,17 +838,25 @@ class TikHubProvider(SocialProvider):
             "Authorization": f"Bearer {s.tikhub_api_key.get_secret_value()}",
             "Accept": "application/json",
         }
-        if method == "POST":
-            code, resp_headers, body, _ = fetch.post_json(
-                req_url, params, headers=headers, timeout=s.social_timeout_seconds, cancelled=cancelled
-            )
-        else:
-            if params:
-                req_url += "?" + urlencode(params)
-            code, resp_headers, body, _ = fetch.get_with_options(
-                req_url, headers=headers, timeout=s.social_timeout_seconds, cancelled=cancelled
-            )
-        self._check_http_status(code, resp_headers)
+        # TikHub 只对返回 200 的请求计费：没发出去或被 4xx 拒绝记 0；超时、5xx 和 200 里包的错误保留估价
+        rejected = False
+        try:
+            if method == "POST":
+                code, resp_headers, body, _ = fetch.post_json(
+                    req_url, params, headers=headers, timeout=s.social_timeout_seconds, cancelled=cancelled
+                )
+            else:
+                if params:
+                    req_url += "?" + urlencode(params)
+                code, resp_headers, body, _ = fetch.get_with_options(
+                    req_url, headers=headers, timeout=s.social_timeout_seconds, cancelled=cancelled
+                )
+            rejected = unbilled_status(code)
+            self._check_http_status(code, resp_headers)
+        except JobError as e:
+            if entry is not None and (rejected or e.unbilled):
+                quota.settle(entry, cost=0)
+            raise
         try:
             envelope = json.loads(body)
         except ValueError:
@@ -858,9 +880,10 @@ class TikHubProvider(SocialProvider):
         if code < 400:
             return
         if code == 401:
-            raise JobError("provider_unauthorized", "社媒解析服务密钥无效，请检查配置。")
+            raise JobError("provider_unauthorized", operator_only("社媒解析服务密钥无效，请检查配置。", _DOWN))
         if code == 402:
-            raise JobError("provider_unauthorized", "社媒解析服务余额不足（该接口不支持免费额度），请前往 TikHub 充值。")
+            raise JobError("provider_unauthorized",
+                           operator_only("社媒解析服务余额不足（该接口不支持免费额度），请前往 TikHub 充值。", _DOWN))
         if code == 404:
             raise JobError("not_found", "社媒内容不存在、已删除或不可公开访问。可以补充正文。")
         if code == 429:
@@ -1225,7 +1248,7 @@ def fetch_via_provider(platform: str, url: str, *, job_id=None, item_id=None,
     provider = get_provider()
     if provider is None:
         _, why, _ = provider_status()
-        raise JobError("provider_unavailable", f"{why or '未配置社媒解析服务。'}可以补充正文。")
+        raise JobError("provider_unavailable", operator_only(f"{why or '未配置社媒解析服务。'}可以补充正文。", _DOWN))
     payload = provider.fetch(platform, url, job_id=job_id, item_id=item_id, cancelled=cancelled)
     return payload.to_fetched(final_url=url)
 
@@ -1257,7 +1280,7 @@ def fetch_bilibili(url: str, *, job_id=None, item_id=None,
         return free_payload.to_fetched(final_url=url)
     if free_err is not None:
         raise free_err
-    raise JobError("provider_unavailable", "未启用 B站解析或聚合服务。可以补充正文。")
+    raise JobError("provider_unavailable", operator_only("未启用 B站解析或聚合服务。可以补充正文。", _DOWN))
 
 
 def fetch_xiaohongshu(url: str, *, job_id=None, item_id=None,
@@ -1434,7 +1457,8 @@ def _enrich_images(fetched, *, job=None, cancelled: threading.Event | None = Non
     with _acquire_media_slot(cancelled), tempfile.TemporaryDirectory(prefix="shiye-social-") as tmp_dir:
         tmp = Path(tmp_dir)
         with ThreadPoolExecutor(max_workers=max(1, int(s.social_image_concurrency))) as pool:
-            futures = [pool.submit(one, tmp, idx, url) for idx, url in enumerate(targets, 1)]
+            # 线程池不继承 contextvar：逐个带上当前用户，否则识别缓存和用量记不到人
+            futures = [pool.submit(copy_context().run, one, tmp, idx, url) for idx, url in enumerate(targets, 1)]
             results = [f.result() for f in futures]  # 按原图顺序收取
 
     image_sections = [v for k, v in results if k == "ok" and v]
@@ -1522,6 +1546,8 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
     speech_url, video_url = fetched.media_audio, fetched.media_video
     same_media = bool(video_url) and (not speech_url or speech_url == video_url)
     stt_ok, stt_why = transcribe.status()
+    if db.multi() and stt_why:  # 这里处理的是链接里的音视频，不是用户录音
+        stt_why = _DOWN
     vis_ok, _, vis_provider, vis_model = llm.vision_status() if video_url else (False, None, None, None)
     tr_key = fr_key = None
     transcript: str | None = None
@@ -1582,6 +1608,8 @@ def _enrich_video(fetched, *, job=None, cancelled: threading.Event | None = None
                         else:
                             raise JobError("no_speech", "未识别到有效人声。")
                 except JobError as e:
+                    if db.multi() and e.code == "transcription_unavailable":
+                        e.message = _DOWN
                     speech_err = e
             if need_frames:
                 try:

@@ -12,6 +12,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -21,8 +22,6 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val quickCapture by viewModels<QuickCapture>()
-    private lateinit var store: Store
-    private lateinit var network: Network
     private lateinit var voice: Voice
     private var destination by mutableStateOf("")
     private var destinationCount by mutableStateOf(0)
@@ -30,17 +29,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = Store.of(this)
-        network = Network(this)
+        SpaceManager.ensureInitialized(this)
         voice = Voice(this)
         enableEdgeToEdge()
         setContent {
-            val revision by store.changes.collectAsState()
-            val themeMode = remember(revision) { ThemeMode.from(store.get("theme_mode")) }
+            val session by SpaceManager.sessionFlow(this).collectAsState()
+            val themeFlow by DevicePrefs.themeMode.collectAsState()
+            val themeMode = themeFlow ?: remember { DevicePrefs.readThemeMode(this) }
             val darkTheme = when (themeMode) {
                 ThemeMode.dark -> true
                 ThemeMode.light -> false
                 ThemeMode.system -> isSystemInDarkTheme()
+            }
+            DisposableEffect(session.generation) {
+                quickCapture.rebind(session)
+                voice.closePlayback()
+                onDispose {}
             }
             DisposableEffect(darkTheme) {
                 val barStyle = if (darkTheme) {
@@ -51,7 +55,18 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
                 onDispose {}
             }
-            Edition.App(darkTheme, store, network, voice, quickCapture, destination, destinationCount, foreground)
+            key(session.generation) {
+                Edition.App(
+                    darkTheme,
+                    session.store,
+                    session.network,
+                    voice,
+                    quickCapture,
+                    destination,
+                    destinationCount,
+                    foreground,
+                )
+            }
         }
         if (savedInstanceState == null) receive(intent)
         SyncWorker.periodic(this)
@@ -85,6 +100,11 @@ class MainActivity : ComponentActivity() {
     private fun receive(intent: Intent) {
         // 经清单里的别名进来的是外部调用（只有别名对外开放）：只打开应用，不认路由，也不收录。
         if (intent.component?.className.let { it != null && it != MainActivity::class.java.name }) return
+        val intentSpaceId = intent.getStringExtra(Reminders.EXTRA_SPACE_ID)
+        if (!intentSpaceId.isNullOrBlank() &&
+            !Reminders.shouldHandleSpace(intentSpaceId, SpaceManager.activeSpace(this))) {
+            return
+        }
         val openRoute = intent.getStringExtra(EXTRA_OPEN_ROUTE).orEmpty()
         if (openRoute.isNotBlank()) {
             destination = openRoute

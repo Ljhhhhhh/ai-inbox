@@ -36,7 +36,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/v1/audio/transcriptions":
             request = self.rfile.read(int(self.headers["Content-Length"]))
-            if b"RIFF" not in request or b"WAVE" not in request:
+            # 服务端把录音压成 MP3 再上传
+            if b'filename="' not in request or b"audio/mpeg" not in request:
                 self.send_error(422)
                 return
             self.send_payload(json.dumps({"text": SPEECH_FIXTURE}, ensure_ascii=False).encode(),
@@ -48,15 +49,19 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         fields = request["response_format"]["json_schema"]["schema"]["properties"]
         user = request["messages"][-1]["content"]
-        if "verdict" in fields:
+        if "key_points" in fields:
             line = next((x for x in user.splitlines() if QUOTE in x and x.startswith("[")), "")
             paragraph = re.match(r"\[([^ \]]+)", line)
             key = paragraph[1].rstrip(":") if paragraph else "p1"
-            evidence = {"paragraph_id": key, "quote": QUOTE}
-            result = {"one_line": QUOTE, "summary": QUOTE + "。", "verdict": "selective_read",
-                      "reason": "可核查负责人和复查时间。",
-                      "recommended_sections": [evidence | {"title": "交接字段", "reason": "可直接核对。"}],
-                      "evidence": [evidence], "relations": [], "limitations": "合成验收样例。", "repository": None}
+            result = {"one_line": QUOTE, "summary": QUOTE + "。",
+                      "key_points": [{"text": QUOTE + "。", "quotes": [{"paragraph_id": key, "quote": QUOTE}]}],
+                      "category": "", "assessments": [], "relations": [],
+                      "limitations": "合成验收样例。", "repository": None}
+        elif "verdict_points" in fields:
+            fine = {"supported": True, "problem": ""}
+            result = {"verdict_one_line": fine, "verdict_summary": fine,
+                      "verdict_points": [{"index": int(n), "supported": True} for n in re.findall(r"^要点 (\d+)：", user, re.M)],
+                      "verdict_reasons": [{"dimension": x, "supported": True} for x in re.findall(r"^理由 ([^：]+)：", user, re.M)]}
         elif "answerable" in fields:
             number = None
             quote = KNOWLEDGE_QUOTE if KNOWLEDGE_QUOTE in user else QUOTE

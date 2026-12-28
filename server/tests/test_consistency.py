@@ -50,7 +50,7 @@ def test_restore_revokes_devices_by_default(phone, http):
         code = auth.new_code(c)["code"]
     assert recover(keep=False) == []
     phone("GET", "/v1/items", expect=401)
-    b = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC"}
+    b = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC", "account_isolation": True}
     assert http.post("/v1/pairing/claim", json=b).status_code == 403
 
 
@@ -292,7 +292,7 @@ def test_queue_resumes_after_restore(phone, mac, capture, http, keep):
             assert e["code"] == "device_revoked" and not e["retryable"]
             with db.write() as c:
                 code = auth.new_code(c)["code"]
-            r = http.post("/v1/pairing/claim", json={"code": code, "device_id": d.device_id, "device_name": "x", "platform": "other", "timezone": "UTC"})
+            r = http.post("/v1/pairing/claim", json={"code": code, "device_id": d.device_id, "device_name": "x", "platform": "other", "timezone": "UTC", "account_isolation": True})
             d.token = r.json()["token"]
     for d in (phone, mac):
         assert d("GET", f"/v1/sync/changes?cursor={cur}", expect=410)["error"]["code"] == "cursor_expired"
@@ -315,7 +315,7 @@ def test_revoking_one_device_leaves_others_and_its_queue_intact(phone, mac, capt
     capture("手机继续收录，也许")
     assert phone("GET", f"/v1/sync/changes?cursor={cur}")["changes"]
     code = phone("POST", "/v1/pairing/codes", expect=201)["code"]
-    r = http.post("/v1/pairing/claim", json={"code": code, "device_id": mac.device_id, "device_name": "x", "platform": "macos", "timezone": "UTC"})
+    r = http.post("/v1/pairing/claim", json={"code": code, "device_id": mac.device_id, "device_name": "x", "platform": "macos", "timezone": "UTC", "account_isolation": True})
     mac.token = r.json()["token"]
     for m, path, b, op, ok in queue:
         mac(m, path, b, op=op, expect=ok)

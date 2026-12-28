@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 浮标应用图标。浮标图形和安卓启动图标同一套坐标；圆角方块按 macOS 图标网格留边（1024 画布里 824）。 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F0F6FC"/>
+      <stop offset="1" stop-color="#DDE9F6"/>
+    </linearGradient>
+    <clipPath id="above"><path d="M0 0H1024V589H800Q704 561 608 589T416 589T224 589H0Z"/></clipPath>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#sky)"/>
+  <g transform="translate(512 512) scale(0.97) translate(-512 -495)">
+    <g clip-path="url(#above)">
+      <g transform="rotate(8 512 608)">
+        <circle cx="512" cy="282" r="46" fill="none" stroke="#1A4C8F" stroke-width="32"/>
+        <rect x="478" y="328" width="68" height="48" rx="14" fill="#1A4C8F"/>
+        <path d="M332 650L378 430C386 392 416 368 456 368H568C608 368 638 392 646 430L692 650Z" fill="#E04E36"/>
+        <path d="M369 476H655L669 547H354Z" fill="#FFFFFF"/>
+      </g>
+    </g>
+    <path d="M224 640Q320 612 416 640T608 640T800 640" fill="none" stroke="#1A4C8F" stroke-width="62" stroke-linecap="round"/>
+    <path d="M322 746Q417 724 512 746T702 746" fill="none" stroke="#1A4C8F" stroke-width="48" stroke-linecap="round" opacity="0.65"/>
+  </g>
+</svg>

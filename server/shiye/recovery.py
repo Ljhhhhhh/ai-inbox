@@ -1,4 +1,5 @@
 """从备份恢复之后的收尾。"""
+from .auth import drop_codes
 from .store import SETTINGS_ID, touch
 
 
@@ -18,7 +19,7 @@ def after_restore(conn, keep_devices: bool, version_floor: int = 0) -> list[dict
     # 各端的闹钟可能是恢复前的时间，全部重新登记
     conn.execute("DELETE FROM reminder_deliveries WHERE reminder_id IN (SELECT id FROM reminders WHERE status = 'scheduled')")
     conn.execute(f"UPDATE reminders SET plan_version = {up.format('plan_version')} WHERE status = 'scheduled'", (version_floor,))
-    conn.execute("DELETE FROM pairing_codes")
+    drop_codes(conn)
     if not keep_devices:
         conn.execute("UPDATE devices SET revoked_at = now(), is_primary_reminder = false WHERE revoked_at IS NULL")
     return conn.execute("SELECT * FROM devices WHERE revoked_at IS NULL ORDER BY paired_at").fetchall()

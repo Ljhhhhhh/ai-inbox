@@ -1,0 +1,71 @@
+{
+  "name": "22_ios_pairing",
+  "title": "iOS 平台发现与同库配对",
+  "contract_version": "1.0",
+  "steps": [
+    {
+      "device": "ios",
+      "request": {
+        "method": "GET",
+        "path": "/v1/health",
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "status": "ok",
+          "service": "shiye",
+          "version": "1.0.0",
+          "contract_version": "1.0",
+          "server_id": "6f0e7190-1ae9-45b9-8ee5-978efea5bc00",
+          "time": "2026-12-26T04:00:00Z",
+          "supported_platforms": [
+            "android",
+            "macos",
+            "ios",
+            "other"
+          ]
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "POST",
+        "path": "/v1/pairing/claim",
+        "headers": {},
+        "body": {
+          "code": "K7QF-9M2X",
+          "device_id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+          "device_name": "iPhone",
+          "platform": "ios",
+          "timezone": "Asia/Taipei",
+          "expected_server_id": "6f0e7190-1ae9-45b9-8ee5-978efea5bc00"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "token": "<device_token>",
+          "device": {
+            "id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+            "name": "iPhone",
+            "platform": "ios",
+            "app_version": null,
+            "timezone": "Asia/Taipei",
+            "is_primary_reminder": true,
+            "notification_permission": "unknown",
+            "paired_at": "2026-12-26T04:00:00Z",
+            "last_seen_at": "2026-12-26T04:00:00Z",
+            "revoked_at": null,
+            "is_current": true
+          },
+          "server_id": "6f0e7190-1ae9-45b9-8ee5-978efea5bc00"
+        }
+      }
+    }
+  ]
+}

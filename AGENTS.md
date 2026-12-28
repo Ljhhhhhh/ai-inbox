@@ -64,7 +64,7 @@
    - 不得换写法绕过，包括：`HStack` 首位放窄 `Rectangle` 再 `clipShape`、`.overlay(alignment: .leading)` 叠竖条、Compose `drawBehind` / 窄 `Box`、CSS `border-left`、设计稿中贴边的窄矩形或单边描边。
    - 圆角容器只能四边同色同宽描边，或不描边。状态与分类改用标签前的小圆点或图标、标签文字颜色、整体底色、四边统一的描边颜色来表达。
    - 需要装饰时使用「淡彩远山」：低对比的松绿山影，可配一轮淡橙暖日，放在卡片右下留白处，画在内容之下、描边之内。不得压到文字和按钮，不得盖住描边；留白不足时只用整体淡渐变底色。高频列表行和正文阅读区不加图案。参考画板 24B、26B。
-   - 安卓「浮标」界面用海景，不用「淡彩远山」；海景出现在哪里以 [docs/android-fubiao.md](docs/android-fubiao.md) 为准，阅读和写作的地方不放。
+   - 安卓和 Mac 的「浮标」界面用海景，不用「淡彩远山」；海景出现在哪里以 [docs/android-fubiao.md](docs/android-fubiao.md) 和 [docs/macos-fubiao.md](docs/macos-fubiao.md) 为准，阅读和写作的地方不放。
    - 新增或修改界面、更新 `openpencil-v1/Shiye.fig` 时须逐项自查；发现存量违规应一并改掉，不得沿用或复制。
 8. **安卓界面标准「浮标」**：
    - 安卓只继续开发「浮标」（包名 `app.fubiao.mobile`，界面代码在 `android/app/src/main/java/app/fubiao/mobile/sunset`）。新增或修改它的页面、浮层、小组件、图标或设计稿前，**必须先阅读并遵守** [docs/android-fubiao.md](docs/android-fubiao.md)；保存、同步和提醒规则见 [android/SUNSET.md](android/SUNSET.md)。
@@ -74,6 +74,8 @@
    - `dev` 是服务端、Mac 和安卓唯一的开发主线，只留在本地；它的历史含内网地址和未公开的设计稿，**严禁推送**。`archive/*` 标签同样只留本地，不要用 `git push --tags`。部署服务端也从 `dev` 出发，部署前先提交。
    - `main` 只跟随公开仓库的 `origin/main`。公开发布时从 `origin/main` 另开分支，把要公开的改动整理过去。
    - 新工作从 `dev` 开短分支，合回后删除分支和工作区。
+10. **Mac 界面标准「浮标」**：
+    - 新增或修改 macOS 的页面、浮层、图标或设计稿前，**必须先阅读并遵守** [docs/macos-fubiao.md](docs/macos-fubiao.md)。
 
 ## 常用验证命令
 

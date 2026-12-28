@@ -25,6 +25,7 @@ object Reminders {
     const val DONE = "app.fubiao.mobile.REMINDER_DONE"
     const val SNOOZE = "app.fubiao.mobile.REMINDER_SNOOZE"
     const val UNDO = "app.fubiao.mobile.REMINDER_UNDO"
+    const val EXTRA_SPACE_ID = "space_id"
 
     internal interface Responder {
         fun respond(context: Context, event: String, id: String, revision: String, plan: String): Boolean
@@ -40,11 +41,29 @@ object Reminders {
     @Volatile
     internal var sunsetBroadcastDispatcher: BroadcastDispatcher? = null
 
-    /** 到点通知带上它对应的时间；别处完成、取消或改期后据此撤掉。 */
+    /** 到点通知带上它对应的时间和空间；别处完成、取消、改期或切换账号后据此撤掉。 */
     private const val SHOWN_REVISION = "fubiao.revision"
+    internal const val SHOWN_SPACE = "fubiao.space"
+
+    internal fun shouldHandleSpace(intentSpaceId: String?, activeSpace: AccountSpace): Boolean {
+        val target = runCatching { AccountSpace.fromId(intentSpaceId) }.getOrNull() ?: return false
+        return target == activeSpace
+    }
+
+    internal fun shouldWithdrawNotification(
+        shownSpaceId: String?,
+        shownRevision: String,
+        activeSpace: AccountSpace,
+        record: JSONObject?,
+    ): Boolean = !shouldHandleSpace(shownSpaceId, activeSpace) || outdated(shownRevision, record)
 
     internal fun outdated(shownRevision: String, record: JSONObject?): Boolean =
         record?.active() != true || revision(record) != shownRevision
+
+    internal fun alarmUri(space: AccountSpace, id: String): Uri = when (space) {
+        AccountSpace.Default -> Uri.parse("fubiao://reminder/$id")
+        is AccountSpace.Account -> Uri.parse("fubiao://reminder/${space.spaceId}/$id")
+    }
 
     private fun manager(context: Context) = context.getSystemService(NotificationManager::class.java)
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
@@ -58,8 +77,13 @@ object Reminders {
 
     fun revision(record: JSONObject): String = record.str("remind_at")
 
-    private fun alarm(context: Context, id: String, revision: String, event: String = ACTION): PendingIntent =
-        actionIntent(context, id, revision, event)
+    private fun alarm(
+        context: Context,
+        id: String,
+        revision: String,
+        event: String = ACTION,
+        space: AccountSpace = SpaceManager.activeSpace(context),
+    ): PendingIntent = actionIntent(context, id, revision, event, space = space)
 
     internal fun actionIntent(
         context: Context,
@@ -67,11 +91,13 @@ object Reminders {
         revision: String,
         event: String = ACTION,
         plan: String = "",
+        space: AccountSpace = SpaceManager.activeSpace(context),
     ): PendingIntent =
         PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java).apply {
             action = event
-            data = Uri.parse("fubiao://reminder/$id")
+            data = alarmUri(space, id)
             putExtra("revision", revision)
+            putExtra(EXTRA_SPACE_ID, space.spaceId)
             if (plan.isNotBlank()) putExtra("plan", plan)
         }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
@@ -131,11 +157,37 @@ object Reminders {
         SyncWorker.enqueue(context)
     }
 
-    fun refresh(context: Context) {
+    /** 撤销指定空间在系统里登记的全部闹钟与通知，不改动该空间数据库里的提醒记录。 */
+    fun clearForSpace(context: Context, space: AccountSpace) {
         val appContext = context.applicationContext ?: context
-        val store = Store.of(appContext)
+        val store = Store.of(appContext, space)
+        val alarmIds = store.atomicRead {
+            store.get("alarms").split(':').filter(String::isNotBlank).toSet()
+        }
+        val alarmManager = alarms(appContext)
+        for (id in alarmIds) {
+            val pendingIntent = alarm(appContext, id, "", ACTION, space)
+            alarmManager.cancel(pendingIntent)
+            pendingIntent.cancel()
+        }
+        val notificationManager = manager(appContext)
+        for (shown in notificationManager.activeNotifications) {
+            val shownSpace = shown.notification.extras.getString(SHOWN_SPACE)
+            if (shouldHandleSpace(shownSpace, space)) {
+                val tag = shown.tag
+                if (tag != null) notificationManager.cancel(tag, shown.id)
+                else notificationManager.cancel(shown.id)
+            }
+        }
+    }
+
+    fun refresh(context: Context, space: AccountSpace = SpaceManager.activeSpace(context)) {
+        val appContext = context.applicationContext ?: context
+        if (SpaceManager.activeSpace(appContext) != space) return
+        val store = Store.of(appContext, space)
         store.atomicRead {
-            val network = Network(appContext)
+            if (SpaceManager.activeSpace(appContext) != space) return@atomicRead
+            val network = Network.forSpace(appContext, space)
             val device = runCatching { JSONObject(store.get("device")) }.getOrDefault(JSONObject())
             val primary = !network.paired || device.optBoolean("is_primary_reminder", true)
             val oldIds = store.get("alarms").split(':').filter(String::isNotBlank).toSet()
@@ -151,7 +203,7 @@ object Reminders {
                     continue
                 }
                 if (at <= System.currentTimeMillis()) continue
-                val intent = alarm(appContext, id, revision(record))
+                val intent = alarm(appContext, id, revision(record), ACTION, space)
                 val state = when {
                     !canNotify(appContext) -> "permission_denied"
                     else -> runCatching {
@@ -173,7 +225,7 @@ object Reminders {
                 }
             }
             for (id in oldIds - valid) {
-                val pendingIntent = alarm(appContext, id, "")
+                val pendingIntent = alarm(appContext, id, "", ACTION, space)
                 alarms(appContext).cancel(pendingIntent)
                 pendingIntent.cancel()
                 val current = store.record(id)
@@ -184,9 +236,12 @@ object Reminders {
             }
             val shownManager = manager(appContext)
             for (shown in shownManager.activeNotifications) {
-                val at = shown.notification.extras.getString(SHOWN_REVISION) ?: continue
+                val shownSpace = shown.notification.extras.getString(SHOWN_SPACE)
+                val at = shown.notification.extras.getString(SHOWN_REVISION).orEmpty()
                 val id = shown.tag ?: continue
-                if (outdated(at, store.record(id))) shownManager.cancel(id, 10)
+                if (shouldWithdrawNotification(shownSpace, at, space, store.record(id))) {
+                    shownManager.cancel(id, 10)
+                }
             }
             val joined = valid.joinToString(":")
             if (store.get("alarms") != joined) store.set("alarms", joined)
@@ -227,49 +282,68 @@ object Reminders {
         }
     }
 
-    fun fire(context: Context, id: String, revision: String) {
-        val store = Store.of(context)
+    fun fire(context: Context, id: String, revision: String, space: AccountSpace = SpaceManager.activeSpace(context)) {
+        val appContext = context.applicationContext ?: context
+        if (SpaceManager.activeSpace(appContext) != space) return
+        val store = Store.of(appContext, space)
         store.atomicRead {
+            if (SpaceManager.activeSpace(appContext) != space) return@atomicRead
             val record = store.record(id) ?: return@atomicRead
             if (!record.active() || revision(record) != revision || store.delivered(id, revision)) return@atomicRead
             val at = epoch(record.str("remind_at")) ?: return@atomicRead
             val delta = System.currentTimeMillis() - at
-            if (delta < 0 || delta > 60 * 60 * 1000 || !canNotify(context)) return@atomicRead
-            val manager = manager(context)
+            if (delta < 0 || delta > 60 * 60 * 1000 || !canNotify(appContext)) return@atomicRead
+            val manager = manager(appContext)
             manager.createNotificationChannel(NotificationChannel(CHANNEL, "已确认的待办", NotificationManager.IMPORTANCE_HIGH))
-            val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).apply {
+            val open = PendingIntent.getActivity(appContext, 0, Intent(appContext, MainActivity::class.java).apply {
                 action = OPEN
                 data = Uri.parse("fubiao://item/$id")
+                putExtra(EXTRA_SPACE_ID, space.spaceId)
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            manager.notify(id, 10, NotificationCompat.Builder(context, CHANNEL)
+            manager.notify(id, 10, NotificationCompat.Builder(appContext, CHANNEL)
                 .setSmallIcon(app.fubiao.mobile.R.drawable.fubiao_notification_icon)
                 .setContentIntent(open)
-                .apply { Edition.dressReminder(this, context, record, alarm(context, id, revision, DONE), alarm(context, id, revision, SNOOZE)) }
+                .apply {
+                    Edition.dressReminder(
+                        this,
+                        appContext,
+                        record,
+                        alarm(appContext, id, revision, DONE, space),
+                        alarm(appContext, id, revision, SNOOZE, space),
+                        space,
+                    )
+                }
                 .setAutoCancel(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .addExtras(Bundle().apply { putString(SHOWN_REVISION, revision) })
+                .addExtras(Bundle().apply {
+                    putString(SHOWN_REVISION, revision)
+                    putString(SHOWN_SPACE, space.spaceId)
+                })
                 .build())
             store.markDelivered(id, revision)
-            val network = Network(context)
+            val network = Network.forSpace(appContext, space)
             if (network.paired && !store.activePending().any { it.target == id && it.kind in listOf("reminder", "task") }) {
                 report(network, record, "delivered")
             }
-            SyncWorker.enqueue(context)
+            SyncWorker.enqueue(appContext, space)
         }
     }
     internal fun handleBroadcast(context: Context, intent: Intent) {
         val appContext = context.applicationContext ?: context
+        val activeSpace = SpaceManager.activeSpace(appContext)
         val event = intent.action.orEmpty()
         if (event in listOf(ACTION, DONE, SNOOZE, UNDO)) {
+            val intentSpaceId = intent.getStringExtra(EXTRA_SPACE_ID)
+            if (!shouldHandleSpace(intentSpaceId, activeSpace)) return
             val id = intent.data?.lastPathSegment ?: return
             val revision = intent.getStringExtra("revision").orEmpty()
             val plan = intent.getStringExtra("plan").orEmpty()
-            if (event == ACTION) fire(appContext, id, revision)
+            if (event == ACTION) fire(appContext, id, revision, activeSpace)
             else respond(appContext, event, id, revision, plan)
         } else {
-            refresh(appContext)
-            SyncWorker.enqueue(appContext)
+            refresh(appContext, activeSpace)
+            SyncWorker.enqueue(appContext, activeSpace)
         }
     }
 }

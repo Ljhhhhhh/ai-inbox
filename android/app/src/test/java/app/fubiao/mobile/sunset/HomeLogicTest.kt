@@ -108,12 +108,10 @@ class HomeLogicTest {
         assertTrue(pullSearchReady(deep))
         assertEquals("松手进入搜索", pullSearchLabel(true))
 
-        assertEquals("存为「想法」 · 松手收下", voiceCaptureBannerText(Kind.idea, thinkActive = false, cancelling = false))
-        assertEquals("存为「想法」 · 松手收下并主动思考", voiceCaptureBannerText(Kind.idea, thinkActive = true, cancelling = false))
-        assertEquals("松开手指，取消录音", voiceCaptureBannerText(Kind.task, thinkActive = true, cancelling = true))
-        assertEquals("存为「想法」", voiceCaptureBannerText(Kind.idea, thinkActive = false, cancelling = false, tapped = true))
-        assertEquals("存为「想法」 · 收下后主动思考", voiceCaptureBannerText(Kind.idea, thinkActive = true, cancelling = false, tapped = true))
-        assertEquals("取消录音", voiceCaptureBannerText(Kind.task, thinkActive = true, cancelling = true, tapped = true))
+        assertEquals("存为「想法」 · 松手收下", voiceCaptureBannerText(Kind.idea, cancelling = false))
+        assertEquals("松开手指，取消录音", voiceCaptureBannerText(Kind.task, cancelling = true))
+        assertEquals("存为「想法」", voiceCaptureBannerText(Kind.idea, cancelling = false, tapped = true))
+        assertEquals("取消录音", voiceCaptureBannerText(Kind.task, cancelling = true, tapped = true))
     }
 
     private fun task(

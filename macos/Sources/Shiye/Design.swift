@@ -19,262 +19,133 @@ extension ThemeMode {
     }
 }
 
+/// 「浮标」色板，数值取自 `openpencil-v1/Mac浮标/src/lib.css`（`.fb` 日间，`.fb.night` 夜间）。
 enum Palette {
-    private static func dynamic(_ light: (CGFloat, CGFloat, CGFloat), _ dark: (CGFloat, CGFloat, CGFloat)) -> NSColor {
+    private static func rgb(_ hex: UInt32, _ alpha: CGFloat) -> NSColor {
+        NSColor(srgbRed: CGFloat(hex >> 16 & 0xFF) / 255, green: CGFloat(hex >> 8 & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+
+    private static func ns(_ light: UInt32, _ dark: UInt32, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> NSColor {
         NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let c = isDark ? dark : light
-            return NSColor(srgbRed: c.0 / 255, green: c.1 / 255, blue: c.2 / 255, alpha: 1)
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? rgb(dark, darkAlpha) : rgb(light, lightAlpha)
         }
     }
 
-    static let nsPaper = dynamic((252, 251, 246), (17, 24, 22))
-    static let green = Color(nsColor: dynamic((20, 62, 53), (140, 197, 179)))
-    static let greenPressed = Color(nsColor: dynamic((28, 48, 42), (111, 169, 151)))
-    static let onGreen = Color(nsColor: dynamic((252, 251, 246), (14, 36, 30)))
-    static let paper = Color(nsColor: nsPaper)
-    /// 橙：品牌（折角、光标）和「需要你处理」的图形，不用于小字。
-    static let nsDue = dynamic((218, 83, 43), (235, 111, 73))
-    static let orange = Color(nsColor: nsDue)
-    static let ink = Color(nsColor: dynamic((28, 48, 42), (230, 236, 232)))
-    static let muted = Color(nsColor: dynamic((96, 113, 106), (148, 168, 160)))
-    static let selected = Color(nsColor: dynamic((227, 238, 230), (27, 40, 36)))
-    static let sidebar = Color(nsColor: dynamic((235, 237, 229), (11, 16, 14)))
-    static let sidebarHover = Color(nsColor: dynamic((224, 229, 220), (21, 30, 27)))
-    static let sidebarDock = Color(nsColor: dynamic((227, 232, 223), (27, 40, 36)))
-    static let elevated = Color(nsColor: dynamic((252, 251, 246), (33, 48, 43)))
-    /// 锈红：失败与删除，失败时同时配警示图标。也用于暖色底上的小字。
-    static let rust = Color(nsColor: dynamic((155, 55, 30), (242, 149, 121)))
-    static let warm = Color(nsColor: dynamic((247, 237, 227), (51, 32, 26)))
-    static let warmBorder = Color(nsColor: dynamic((235, 211, 190), (90, 51, 38)))
-    static let syncBorder = Color(nsColor: dynamic((199, 218, 205), (42, 59, 53)))
-    static let dotHalo = Color(nsColor: dynamic((212, 229, 217), (36, 59, 52)))
-    static let line = Color(nsColor: dynamic((207, 218, 208), (42, 59, 53)))
+    private static func color(_ light: UInt32, _ dark: UInt32, _ lightAlpha: CGFloat = 1, _ darkAlpha: CGFloat = 1) -> Color {
+        Color(nsColor: ns(light, dark, lightAlpha, darkAlpha))
+    }
 
-    /// 四类内容的识别色，与安卓端一致。
+    // MARK: 纸面
+
+    static let nsPaper = ns(0xFFFEFB, 0x0F252C)
+    static let paper = Color(nsColor: nsPaper)
+    static let raised = color(0xFFFFFF, 0x17313A)
+    static let mint = color(0xE4F3EF, 0x1C3E41)
+    static let field = color(0xEDF3F1, 0x1E3841)
+    static let warn = color(0xFFF0E2, 0x3A2E28)
+    static let err = color(0xF9E6DE, 0x43291F)
+    static let line = color(0xE6ECE9, 0x274049)
+    /// 浅色底面板里的分隔线；夜间用半透明青色。
+    static let groupLine = color(0xE6ECE9, 0x9EE0CD, 1, 0.1)
+    static let stroke = color(0xDFE9E5, 0x2A4C53)
+    static let scrim = color(0x0E2632, 0x06141A, 0.24, 0.5)
+
+    // MARK: 文字与图形
+
+    static let ink = color(0x132F37, 0xF2F4EA)
+    static let body = color(0x2B454C, 0xD5DFDA)
+    static let sub = color(0x536A70, 0xA6C4C2)
+    static let hint = color(0x5A6F73, 0x9FBAB8)
+    static let nsTeal = ns(0x006D6B, 0x9EE0CD)
+    static let teal = Color(nsColor: nsTeal)
+    static let rust = color(0xA8431F, 0xFFB08F)
+    /// 关着的开关、不可用的图标。只用于图形。
+    /// 夜间比设计稿的 7F9B99 略深，白色圆点在上面才够 3:1。
+    static let off = color(0x7F9290, 0x7D9997)
+
+    // MARK: 实心与状态底色
+
+    static let fill = color(0x14575A, 0x227168)
+    static let fillPressed = color(0x0E4346, 0x1B5C55)
+    /// CSS `color-mix(fill 88%, fillPressed)`。
+    static let fillHover = color(0x13555A, 0x216E65)
+    static let onFill = Color.white
+    /// 浅绿按钮按下时的字：日间底色变深，青字不够 4.5:1，换成更深的。
+    static let mintPressedInk = color(0x0E4346, 0x9EE0CD)
+    /// 面板上的浅绿按钮和键帽：日间用纸白，夜间用描边色。
+    static let tintedMint = color(0xFFFFFF, 0x2A4C53)
+    /// CSS `color-mix(mint 88%, teal)` 与 `78%`。
+    static let mintHover = color(0xC9E3DF, 0x2C5151)
+    static let mintPressed = color(0xB2D5D2, 0x39625F)
+    /// CSS `color-mix(field 90%, teal)`。
+    static let chipHover = color(0xD5E6E4, 0x2B494F)
+    static let cancel = color(0xB54B28, 0xB54B28)
+    static let toast = color(0x153D41, 0x2A4C53)
+    static let toastAction = color(0xADF2DA, 0xADF2DA)
+    static let toastError = color(0x924128, 0x924128)
+    static let hover = color(0x006D6B, 0x9EE0CD, 0.06, 0.07)
+    static let press = color(0x006D6B, 0x9EE0CD, 0.13, 0.15)
+    /// 实心按钮里的键帽底。夜间比设计稿淡，保证白字 4.5:1。
+    static let onFillKey = color(0xFFFFFF, 0xFFFFFF, 0.18, 0.08)
+    static let shadow = color(0x0A2832, 0x000000, 0.16, 0.42)
+    static let popEdge = color(0x0A2832, 0x9EE0CD, 0.08, 0.12)
+
+    // MARK: 海面上的文字
+
+    static let sky = color(0x132F37, 0xF2F4EA)
+    static let skyLink = color(0x2F5053, 0xDCE8E2)
+    static let skyTeal = color(0x006D6B, 0xDCE8E2)
+    static let skyDue = color(0xA8431F, 0xFFC2A6)
+    static let skyHover = color(0x132F37, 0xF2F4EA, 0.08, 0.12)
+
+    // MARK: 类型底板
+
+    static let readTile = color(0xE1EFF6, 0x1B3D4E)
+    static let readInk = color(0x2A6A8C, 0x8CC4E3)
+    static let ideaTile = color(0xEBE9FA, 0x332F4E)
+    static let ideaInk = color(0x6A58A6, 0xC2B5EE)
+    static let taskTile = color(0xDBF2E9, 0x1C4542)
+    static let taskInk = color(0x006D6B, 0x9EE0CD)
+    static let noteTile = color(0xFAEEDB, 0x42341F)
+    static let noteInk = color(0x8F5A1E, 0xEDC189)
+    static let dueTile = color(0xFBE5DA, 0x4A2E24)
+    static let nsDue = ns(0xA8431F, 0xFFB08F)
+    static let dueInk = Color(nsColor: nsDue)
+
     static func kind(_ kind: Kind) -> Color {
         switch kind {
-        case .article: kindRead
-        case .idea: kindIdea
-        case .task: kindTask
-        case .note: kindNote
-        }
-    }
-    private static let kindRead = Color(nsColor: dynamic((36, 112, 90), (129, 205, 176)))
-    private static let kindIdea = Color(nsColor: dynamic((146, 84, 0), (244, 186, 98)))
-    private static let kindTask = Color(nsColor: dynamic((40, 96, 149), (145, 197, 252)))
-    private static let kindNote = Color(nsColor: dynamic((114, 81, 152), (198, 167, 239)))
-    static let index = Color(nsColor: dynamic((255, 255, 251), (15, 21, 19)))
-    static let settingsNav = Color(nsColor: dynamic((244, 244, 237), (14, 20, 18)))
-    static let parchment = Color(nsColor: dynamic((243, 244, 235), (27, 40, 36)))
-    static let card = Color(nsColor: dynamic((255, 255, 255), (23, 34, 31)))
-    static let tagFill = Color(nsColor: dynamic((237, 242, 238), (27, 40, 36)))
-    static let tagBorder = Color(nsColor: dynamic((201, 215, 206), (42, 59, 53)))
-    /// 橙色小字与数字角标：浅色底上达到 4.5:1。暖色底和选中底上的小字用 `rust`。
-    static let badgeOrange = Color(nsColor: dynamic((199, 69, 31), (235, 111, 73)))
-    static let veil = Color(nsColor: NSColor(name: nil) { appearance in
-        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return isDark
-            ? NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.52)
-            : NSColor(srgbRed: 20 / 255, green: 62 / 255, blue: 53 / 255, alpha: 0.14)
-    })
-
-    // 淡彩远山与渐变底色
-    static let hillFar = Color(nsColor: dynamic((237, 244, 238), (38, 56, 50)))
-    static let hillMid = Color(nsColor: dynamic((225, 237, 228), (43, 64, 57)))
-    static let hillNear = Color(nsColor: dynamic((211, 228, 216), (49, 73, 63)))
-    static let sun = Color(nsColor: dynamic((250, 227, 214), (77, 53, 43)))
-    static let cardFade = Color(nsColor: dynamic((239, 246, 241), (38, 58, 51)))
-    static let answerFade = Color(nsColor: dynamic((233, 242, 236), (42, 61, 55)))
-    static let seekFadeTop = Color(nsColor: dynamic((237, 245, 239), (33, 48, 43)))
-    static let seekFadeBottom = Color(nsColor: dynamic((220, 235, 225), (42, 64, 56)))
-    static let unsavedFade = Color(nsColor: dynamic((253, 242, 234), (49, 46, 39)))
-
-    static func title(_ size: CGFloat) -> Font { .custom("Songti SC", size: size, relativeTo: .title) }
-    static func sans(_ size: CGFloat = 15) -> Font { .custom("PingFang SC", size: size, relativeTo: .body) }
-}
-
-struct BrandMark: View {
-    var size: CGFloat = 31
-    /// 数值变化时折角轻翻一次；系统开启「减弱动态效果」时不动。
-    var flips = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var played = 0
-
-    var body: some View {
-        ZStack {
-            flap
-                .keyframeAnimator(initialValue: 0.0, trigger: played) { view, angle in
-                    // 沿折线（左上到右下）翻起再落回。
-                    view.rotation3DEffect(.degrees(angle), axis: (x: 1, y: 1, z: 0),
-                                          anchor: UnitPoint(x: 160 / 240, y: 70 / 240), perspective: 0.4)
-                } keyframes: { _ in
-                    CubicKeyframe(68, duration: 0.09)
-                    CubicKeyframe(0, duration: 0.11)
-                }
-            outline
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-        .onChange(of: flips) { _, _ in if !reduceMotion { played += 1 } }
-    }
-
-    private var flap: some View {
-        Canvas { context, canvasSize in
-            let sx = canvasSize.width / 240
-            let sy = canvasSize.height / 240
-            let scale = CGAffineTransform(scaleX: sx, y: sy)
-
-            let flap = CGMutablePath()
-            flap.move(to: CGPoint(x: 118, y: 28))
-            flap.addCurve(to: CGPoint(x: 202, y: 112), control1: CGPoint(x: 158, y: 28), control2: CGPoint(x: 202, y: 72))
-            flap.addCurve(to: CGPoint(x: 132, y: 98), control1: CGPoint(x: 180, y: 113), control2: CGPoint(x: 148, y: 114))
-            flap.addCurve(to: CGPoint(x: 118, y: 28), control1: CGPoint(x: 116, y: 82), control2: CGPoint(x: 117, y: 50))
-            flap.closeSubpath()
-            context.fill(Path(flap).applying(scale), with: .color(Palette.orange))
+        case .article: readInk
+        case .idea: ideaInk
+        case .task: taskInk
+        case .note: noteInk
         }
     }
 
-    private var outline: some View {
-        Canvas { context, canvasSize in
-            let sx = canvasSize.width / 240
-            let sy = canvasSize.height / 240
-            let scale = CGAffineTransform(scaleX: sx, y: sy)
-            let contour = CGMutablePath()
-            contour.move(to: CGPoint(x: 38, y: 158))
-            contour.addLine(to: CGPoint(x: 38, y: 68))
-            contour.addCurve(to: CGPoint(x: 78, y: 28), control1: CGPoint(x: 38, y: 44), control2: CGPoint(x: 54, y: 28))
-            contour.addLine(to: CGPoint(x: 118, y: 28))
-            contour.addCurve(to: CGPoint(x: 202, y: 112), control1: CGPoint(x: 158, y: 28), control2: CGPoint(x: 202, y: 72))
-            contour.addLine(to: CGPoint(x: 202, y: 172))
-            contour.addCurve(to: CGPoint(x: 162, y: 212), control1: CGPoint(x: 202, y: 196), control2: CGPoint(x: 186, y: 212))
-            contour.addLine(to: CGPoint(x: 92, y: 212))
-
-            context.stroke(
-                Path(contour).applying(scale),
-                with: .color(Palette.green),
-                style: StrokeStyle(lineWidth: 22 * sx, lineCap: .round, lineJoin: .round)
-            )
-        }
-    }
-}
-
-// MARK: - 淡彩远山
-
-/// 三层山影。路径按 260×66 归一化，映射到绘制区域。
-struct HillLayer: Shape {
-    enum Depth { case far, mid, near }
-    let depth: Depth
-
-    func path(in rect: CGRect) -> Path {
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: rect.minX + x / 260 * rect.width, y: rect.minY + y / 66 * rect.height)
-        }
-        var path = Path()
-        func curve(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
-            path.addCurve(to: p(x, y), control1: p(a, b), control2: p(c, d))
-        }
-        switch depth {
-        case .far:
-            path.move(to: p(0, 66))
-            curve(34, 58, 58, 28, 92, 24)
-            curve(122, 21, 138, 44, 164, 32)
-            curve(196, 17, 220, 0, 260, 6)
-        case .mid:
-            path.move(to: p(44, 66))
-            curve(78, 62, 104, 42, 134, 44)
-            curve(166, 46, 184, 54, 208, 40)
-            curve(228, 29, 244, 26, 260, 28)
-        case .near:
-            path.move(to: p(104, 66))
-            curve(140, 64, 164, 56, 192, 58)
-            curve(218, 60, 240, 52, 260, 48)
-        }
-        path.addLine(to: p(260, 66))
-        path.closeSubpath()
-        return path
-    }
-}
-
-/// 卡片右下角装饰：画在内容之下（作为背景使用），不响应点击，对无障碍隐藏。
-struct DistantHills: View {
-    let size: CGSize
-    var sun = false
-    /// 小卡片上的暖日：圆心到右边、下边的距离与半径。给出时即绘制。
-    var sunOffset: CGSize?
-    var sunSize: CGFloat?
-
-    static let sunRadius: CGFloat = 15
-    /// 暖日圆心到卡片右边、下边的距离。
-    static let sunCenter = CGSize(width: 87, height: 71)
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Color.clear
-            if sun || sunOffset != nil {
-                let radius = sunSize ?? Self.sunRadius
-                let center = sunOffset ?? Self.sunCenter
-                Circle().fill(Palette.sun)
-                    .frame(width: radius * 2, height: radius * 2)
-                    .padding(.trailing, center.width - radius)
-                    .padding(.bottom, center.height - radius)
-            }
-            ZStack {
-                HillLayer(depth: .far).fill(Palette.hillFar)
-                HillLayer(depth: .mid).fill(Palette.hillMid)
-                HillLayer(depth: .near).fill(Palette.hillNear)
-            }
-            .frame(width: size.width, height: size.height)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-/// 回顾卡片的装饰方案。山影高度低于「操作按钮行 + 间距」，因此不会碰到上方文字。
-struct ReviewDecor: Equatable {
-    enum Kind {
-        /// 操作按钮都靠左：山影加暖日。
-        case leadingActions
-        /// 内容占满但按钮行右侧留白：只画矮山影。
-        case fullContent
-        /// 右下有按钮：只用淡渐变。
-        case noRoom
-    }
-
-    var hills: CGSize?
-    var sun = false
-    /// 按钮上方文字需要让出的右侧空位。
-    var textInset: CGFloat = 0
-    var gradient: Bool { hills == nil }
-
-    static func plan(_ kind: Kind, cardWidth: CGFloat) -> ReviewDecor {
-        // 按钮行右缘约 170（含卡片内边距），山影不得伸到它下面。
-        let room = cardWidth - 170
+    static func kindTile(_ kind: Kind) -> Color {
         switch kind {
-        case .noRoom:
-            return ReviewDecor()
-        case .fullContent:
-            return room >= 140 ? ReviewDecor(hills: CGSize(width: min(200, room), height: 34)) : ReviewDecor()
-        case .leadingActions:
-            guard room >= 140 else { return ReviewDecor() }
-            let sun = cardWidth >= 520
-            // 暖日左缘距卡片右边 102，卡片内边距 18，再留 8。
-            return ReviewDecor(hills: CGSize(width: min(280, room), height: 62), sun: sun, textInset: sun ? 92 : 0)
+        case .article: readTile
+        case .idea: ideaTile
+        case .task: taskTile
+        case .note: noteTile
         }
     }
+
+    // MARK: 内容判断
+
+    static let good = color(0x1F7A57, 0x8FD6B8)
+    static let fair = color(0x8A5A12, 0xEDC189)
+    static let goodBar = color(0x3B957C, 0x5FB595)
+    static let fairBar = color(0xB7802A, 0xC79A55)
+    static let warnBar = color(0xC25232, 0xE08A6B)
+    static let muteBar = color(0xBCCAC5, 0x3F5B60)
 }
 
 // MARK: - 窗口头部
 
 enum HeaderMetrics {
     static let height: CGFloat = 52
-    static let brandGap: CGFloat = 16
     static let compactPaneWidth: CGFloat = 340
-
-    static func brandLeading(trafficLightsMaxX: CGFloat, fullScreen: Bool) -> CGFloat {
-        fullScreen ? 16 : trafficLightsMaxX + brandGap
-    }
 
     /// 左栏过窄时，同步胶囊只留图标和数字。
     static func isCompact(paneWidth: CGFloat) -> Bool { paneWidth < compactPaneWidth }
@@ -302,15 +173,9 @@ enum TitlebarDoubleClick: Equatable {
 
 /// 头部空白处：拖动窗口，连按执行系统标题栏动作。
 struct HeaderDragRegion: NSViewRepresentable {
-    var toolTip: String?
+    func makeNSView(context: Context) -> DragView { DragView() }
 
-    func makeNSView(context: Context) -> DragView {
-        let view = DragView()
-        view.toolTip = toolTip
-        return view
-    }
-
-    func updateNSView(_ nsView: DragView, context: Context) { nsView.toolTip = toolTip }
+    func updateNSView(_ nsView: DragView, context: Context) {}
 
     final class DragView: NSView {
         override var mouseDownCanMoveWindow: Bool { false }
@@ -323,54 +188,6 @@ struct HeaderDragRegion: NSViewRepresentable {
             case .minimize: window.performMiniaturize(nil)
             case .none: break
             }
-        }
-    }
-}
-
-/// 读取系统红绿灯的实际位置，决定品牌起点。
-struct TrafficLightReader: NSViewRepresentable {
-    @Binding var brandLeading: CGFloat
-
-    func makeNSView(context: Context) -> ReaderView { ReaderView() }
-
-    func updateNSView(_ nsView: ReaderView, context: Context) {
-        nsView.report = { value in
-            if brandLeading != value { brandLeading = value }
-        }
-        nsView.measure()
-    }
-
-    final class ReaderView: NSView {
-        var report: ((CGFloat) -> Void)?
-        private var observers: [NSObjectProtocol] = []
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            observers.forEach(NotificationCenter.default.removeObserver)
-            observers = []
-            guard let window else { return }
-            let names: [Notification.Name] = [
-                NSWindow.willEnterFullScreenNotification, NSWindow.didEnterFullScreenNotification,
-                NSWindow.didExitFullScreenNotification, NSWindow.didResizeNotification,
-                NSWindow.didBecomeKeyNotification
-            ]
-            observers = names.map { name in
-                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
-                    let entering = note.name == NSWindow.willEnterFullScreenNotification
-                    MainActor.assumeIsolated { self?.measure(enteringFullScreen: entering) }
-                }
-            }
-            measure()
-        }
-
-        func measure(enteringFullScreen: Bool = false) {
-            guard let window, let zoom = window.standardWindowButton(.zoomButton) else { return }
-            let value = HeaderMetrics.brandLeading(
-                trafficLightsMaxX: zoom.convert(zoom.bounds, to: nil).maxX,
-                fullScreen: enteringFullScreen || window.styleMask.contains(.fullScreen))
-            DispatchQueue.main.async { [weak self] in self?.report?(value) }
         }
     }
 }
@@ -640,85 +457,122 @@ struct FailureLabel: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: size - 1.5)).accessibilityHidden(true)
-            Text(text).font(Palette.sans(size)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            LineIcon(.warn, size: size + 1.5, weight: 2)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            Text(text).font(.ui(size)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(Palette.rust)
     }
 }
 
-enum ControlFace { case solid, soft, quiet, line, tab, row }
+enum ControlFace {
+    case solid, mint, plain, quiet, text, sky, danger, dangerSolid, outlined
+}
 
-struct PaperStyle: ButtonStyle {
+enum ControlHeight: CGFloat {
+    case small = 28, regular = 32, large = 36
+    var padding: CGFloat { self == .small ? 11 : self == .regular ? 14 : 18 }
+    var fontSize: CGFloat { self == .small ? 12.5 : self == .regular ? 13 : 13.5 }
+    /// 半径等于半高时必须用圆弧，连续曲率会在两端画出竖直短线。
+    var shape: RoundedRectangle { RoundedRectangle(cornerRadius: rawValue / 2, style: .circular) }
+}
+
+/// 胶囊按钮。状态与取色对应 `lib.css` 的 `.b`。
+struct PaperStyle: PrimitiveButtonStyle {
     var face: ControlFace
-    var selected = false
-    @Environment(\.isEnabled) private var enabled
+    var height: ControlHeight = .regular
 
     func makeBody(configuration: Configuration) -> some View {
+        Button(configuration)
+            .buttonStyle(PaperLook(face: face, height: height))
+            .modifier(FocusRing(shape: height.shape))
+            .padding(.horizontal, face == .text ? -8 : 0)
+    }
+}
+
+/// 胶囊的外观。
+private struct PaperLook: ButtonStyle {
+    let face: ControlFace
+    let height: ControlHeight
+
+    func makeBody(configuration: Configuration) -> some View {
+        PaperFace(face: face, height: height, configuration: configuration)
+    }
+}
+
+private struct PaperFace: View {
+    let face: ControlFace
+    let height: ControlHeight
+    let configuration: ButtonStyle.Configuration
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.controlPreview) private var preview
+    @Environment(\.onTintedSurface) private var tinted
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    private var pressed: Bool { enabled && (configuration.isPressed || preview == .pressed) }
+    private var hovered: Bool { enabled && (hovering || preview == .hover) }
+
+    var body: some View {
+        let shape = height.shape
         configuration.label
-            .font(Palette.sans(13).weight(face == .solid || selected ? .semibold : .medium))
-            .foregroundStyle(!enabled ? Palette.muted : face == .solid ? Palette.onGreen : Palette.green)
-            .padding(.horizontal, face == .row ? 10 : face == .tab ? 0 : 13)
-            .padding(.vertical, face == .row ? 8 : 7)
-            .frame(minHeight: 30)
-            .background(background(configuration.isPressed), in: RoundedRectangle(cornerRadius: face == .row ? 8 : 15))
-            .overlay(alignment: .bottom) {
-                if face == .tab && selected { Rectangle().fill(Palette.green).frame(height: 2) }
-            }
+            .font(.ui(height.fontSize, .medium))
+            .foregroundStyle(face == .mint && pressed ? Palette.mintPressedInk : foreground)
+            .environment(\.keyCapSurface, !enabled ? .disabled : face == .solid || face == .dangerSolid ? .solid : .field)
+            .padding(.horizontal, face == .text ? 8 : height.padding)
+            .padding(.vertical, 4)
+            .frame(minHeight: height.rawValue)
+            .background(background, in: shape)
             .overlay {
-                if face == .line { Capsule().strokeBorder(Palette.line, lineWidth: 1) }
+                if face == .outlined && enabled { shape.strokeBorder(Palette.stroke, lineWidth: 1) }
             }
-            .contentShape(Rectangle())
+            .contentShape(shape)
+            .onHover { hovering = $0 }
+            .animation(reduceMotion ? nil : .linear(duration: 0.12), value: hovered)
             .pointer()
     }
 
-    private func background(_ isPressed: Bool) -> Color {
-        if !enabled && (face == .solid || face == .soft) { return Palette.parchment }
-        if isPressed && face != .solid { return Palette.line }
-        if face == .solid { return isPressed ? Palette.greenPressed : Palette.green }
-        if face == .soft || (face == .row && selected) { return Palette.selected }
-        return .clear
+    private var foreground: Color {
+        guard enabled else { return Palette.hint }
+        return switch face {
+        case .solid, .dangerSolid: Palette.onFill
+        case .mint, .plain, .text, .outlined: Palette.teal
+        case .quiet: Palette.sub
+        case .sky: Palette.skyLink
+        case .danger: Palette.rust
+        }
+    }
+
+    private var background: Color {
+        guard enabled else { return Palette.field }
+        switch face {
+        case .solid: return pressed ? Palette.fillPressed : hovered ? Palette.fillHover : Palette.fill
+        case .mint:
+            // 在浅绿或浅灰面板上，浅绿按钮换成浮起的底色。
+            if tinted { return pressed ? Palette.mintPressed : hovered ? Palette.paper : Palette.tintedMint }
+            return pressed ? Palette.mintPressed : hovered ? Palette.mintHover : Palette.mint
+        case .dangerSolid: return Palette.cancel
+        case .outlined: return Palette.raised
+        case .sky: return pressed ? Palette.press : hovered ? Palette.skyHover : .clear
+        case .plain, .quiet, .text, .danger: return pressed ? Palette.press : hovered ? Palette.hover : .clear
+        }
     }
 }
 
 struct ActionButton: View {
     let title: String
-    var icon: String?
-    var face: ControlFace = .soft
+    var icon: Icon?
+    var face: ControlFace = .mint
+    var height: ControlHeight = .regular
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            if let icon { Label(title, systemImage: icon) }
-            else { Text(title) }
+            HStack(spacing: 6) {
+                if let icon { LineIcon(icon, size: 16, weight: 2) }
+                Text(title)
+            }
         }
-        .buttonStyle(PaperStyle(face: face))
-    }
-}
-
-struct PaperMenu<Content: View>: View {
-    let title: String
-    @ViewBuilder var content: () -> Content
-    var body: some View {
-        Menu(title, content: content)
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .pointer()
-    }
-}
-
-struct PageTitle: View {
-    let title: String
-    var caption: String?
-    var body: some View {
-        HStack {
-            Text(title).font(Palette.title(22)).foregroundStyle(Palette.green)
-            Spacer()
-            if let caption { Text(caption).foregroundStyle(Palette.muted).font(Palette.sans(13)) }
-        }
-        .padding(.horizontal, 26).frame(height: 54)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.line).frame(height: 1) }
+        .buttonStyle(PaperStyle(face: face, height: height))
     }
 }

@@ -13,7 +13,7 @@ import httpx2
 import pytest
 import stubs
 import uvicorn
-from conftest import free_port
+from conftest import free_port, startable, user_args
 from fastapi.testclient import TestClient
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -28,9 +28,10 @@ def live():
     port = free_port()
     srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
     t = threading.Thread(target=srv.run)
-    t.start()
-    while not srv.started:
-        time.sleep(0.02)
+    with startable():
+        t.start()
+        while not srv.started:
+            time.sleep(0.02)
     try:
         yield f"http://127.0.0.1:{port}"
     finally:
@@ -100,7 +101,8 @@ def test_tokens_do_not_mix(base, phone, http):
     assert httpx2.post(base + "/mcp", json=init, headers=hd | {"Authorization": f"Bearer {phone.token}"}).status_code == 401
     # 用应用自己的路由表逐个试，新增接口时不会漏掉
     from shiye.main import app
-    free = {"/v1/health", "/v1/ready", "/v1/pairing/claim", "/v1/docs", "/v1/openapi.json", "/v1/docs/oauth2-redirect"}
+    free = {"/v1/health", "/v1/ready", "/v1/pairing/claim", "/v1/auth/email/code", "/v1/auth/email/verify", "/v1/docs",
+            "/v1/openapi.json", "/v1/docs/oauth2-redirect"}
     tried, uid = 0, "00000000-0000-4000-8000-0000000000aa"
     for path, ops in app.openapi()["paths"].items():
         if path in free:
@@ -133,13 +135,13 @@ def test_existing_routes_and_restart(monkeypatch):
     monkeypatch.setattr(get_settings(), "mcp_enabled", True)
     good = {"base_url": "http://127.0.0.1:1"}
     for _ in range(3):  # 会话管理器只能启动一次，应用可以反复启停
-        with TestClient(app, **good) as c:
+        with startable(), TestClient(app, **good) as c:
             assert c.get("/v1/health").status_code == 200
             assert c.get("/nope").json()["error"]["code"] == "not_found"
             assert c.post("/mcp").status_code == 401
             assert c.post("/mcp", headers={"Authorization": f"Bearer {agent()}"}, json={}).status_code == 400
     monkeypatch.setattr(get_settings(), "mcp_enabled", False)
-    with TestClient(app, **good) as c:
+    with startable(), TestClient(app, **good) as c:
         assert c.post("/mcp", headers={"Authorization": f"Bearer {agent()}"}).status_code == 503
 
 
@@ -528,7 +530,7 @@ def test_agent_id_cannot_be_claimed(base, phone, http):
     did = str(rows("SELECT id FROM devices WHERE kind = 'agent'")[0]["id"])
     code = phone("POST", "/v1/pairing/codes", expect=201)["code"]
     r = http.post("/v1/pairing/claim", json={"code": code, "device_id": did, "device_name": "x", "platform": "android",
-                                            "timezone": "Asia/Taipei"})
+                                            "timezone": "Asia/Taipei", "account_isolation": True})
     assert r.status_code == 422
 
 
@@ -604,7 +606,7 @@ def test_cli_agent_add_and_devices(monkeypatch, capsys):
     from shiye import cli
 
     def run(*argv, tty=False):
-        monkeypatch.setattr("sys.argv", ["shiye", *argv])
+        monkeypatch.setattr("sys.argv", ["shiye", *argv, *user_args()])
         monkeypatch.setattr("sys.stdout.isatty", lambda: tty)
         with pytest.raises(SystemExit) as e:
             cli.main()

@@ -3,8 +3,14 @@ import json
 import logging
 import sys
 from pathlib import Path
+from uuid import UUID
 
+from . import admin
 from .config import get_settings
+
+# 多用户模式下这些命令只作用于 --user 指定的用户
+PER_USER = ("pair-code", "devices", "revoke", "agent-add", "new-epoch", "reindex", "purge-originals", "usage", "eval-search",
+            "import")
 
 
 def agent_help(s) -> str:
@@ -34,6 +40,8 @@ def main() -> None:
     e.add_argument("--version-floor", type=int, default=0, help="恢复前旧库对外发布的最大实体或提醒计划版本")
     sub.add_parser("reindex", help="重建检索索引")
     sub.add_parser("purge-originals", help="丢弃已提炼记录中保存的原文正文（不可恢复），并重建这些记录的索引")
+    imp = sub.add_parser("import", help="从导出 ZIP 无损导入到空数据库或空用户空间")
+    imp.add_argument("zip_path", type=Path)
     v = sub.add_parser("eval-search", help="用题目文件测检索命中率，不改动任何数据")
     v.add_argument("path", type=Path)
     v.add_argument("--mode", choices=["hybrid", "fulltext"], default="hybrid")
@@ -44,18 +52,54 @@ def main() -> None:
     g = sub.add_parser("agent-add", help="签发 Agent 令牌，只显示一次")
     g.add_argument("name")
     g.add_argument("--access", choices=["read", "manage"], default="read")
+    admin.add_parsers(sub)
+    for name in PER_USER:
+        sub.choices[name].add_argument("--user", help="用户编号，多用户模式必填")
     a = p.parse_args()
     s = get_settings()
     logging.basicConfig(level=s.log_level, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     for noisy in ("httpx", "httpcore", "trafilatura"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     from . import db
-    if a.cmd == "migrate":
+    user = None
+    if a.cmd in admin.COMMANDS and not s.multi_user:
+        p.error(f"{a.cmd} 只用于多用户模式。")
+    if a.cmd in PER_USER:
+        if not s.multi_user and a.user is not None:
+            p.error("单人模式不接受 --user。")
+        if s.multi_user:
+            if a.user is None:
+                p.error(f"多用户模式下 {a.cmd} 需要 --user <用户编号>。")
+            user = find_user(p, a.user)
+    with db.use_user(user):
+        run_command(p, a, s)
+    db.close_pool()
+    sys.exit(0)
+
+
+def find_user(p: argparse.ArgumentParser, text: str) -> UUID:
+    from . import db
+    try:
+        uid = UUID(text)
+    except ValueError:
+        p.error("用户编号格式不对。")
+    with db.control_tx() as conn:
+        if not conn.execute("SELECT 1 FROM users WHERE id = %s", (uid,)).fetchone():
+            p.error("没有这个用户。")
+    return uid
+
+
+def run_command(p: argparse.ArgumentParser, a: argparse.Namespace, s) -> None:
+    from . import db
+    if a.cmd in admin.COMMANDS:
+        admin.run(p, a)
+    elif a.cmd == "migrate":
         done = db.migrate()
         print("已执行：" + ", ".join(done) if done else "数据库已是最新版本。")
     elif a.cmd == "api":
         import uvicorn
-        uvicorn.run("shiye.main:app", host=s.host, port=s.port, access_log=False, log_config=None)
+        # 不让 uvicorn 按 X-Forwarded-For 改写来源地址，可信代理由 SHIYE_TRUSTED_PROXIES 决定
+        uvicorn.run("shiye.main:app", host=s.host, port=s.port, access_log=False, log_config=None, proxy_headers=False)
     elif a.cmd == "worker":
         from .worker import main as run
         run()
@@ -73,6 +117,14 @@ def main() -> None:
     elif a.cmd == "check-ai":
         from .llm import check
         print(json.dumps(check(), ensure_ascii=False, indent=2))
+    elif a.cmd == "import":
+        from . import portability
+        try:
+            counts = portability.import_zip(a.zip_path)
+        except portability.ImportError as e:
+            p.error(str(e))
+        print(f"已导入：条目={counts['items']} 附件={counts['attachments']} "
+              f"消息={counts['messages']} 提醒={counts['reminders']} 问答={counts['questions']}")
     else:
         from . import auth
         with db.write() as conn:
@@ -122,8 +174,6 @@ def main() -> None:
                     purge_original(conn, i)
                     reindex(conn, i)
                 print(f"已丢弃 {len(ids)} 条记录的原文。")
-    db.close_pool()
-    sys.exit(0)
 
 
 if __name__ == "__main__":

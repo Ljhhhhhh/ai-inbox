@@ -58,6 +58,18 @@ ACTION_VERB_ANY = re.compile(
 # 连续步骤连接词（同一件事的不同步骤，不拆成多件事）
 SERIAL_STEP = re.compile(r"发给|交给|寄给|然后|顺便|再用|并用|用.+版")
 
+# 口语说法只用于录音：打字的随手记大多是想法，不能按这么宽的规则认
+SPOKEN_FILLER = re.compile(r"^(?:嗯|呃|那个|然后|对了|还有|另外)[\s，,、]*")
+SPOKEN_WHEN = re.compile(r"^(?:回头|待会儿?|等会儿?|一会儿?|稍后|抽空|有空|晚点|月底前?|周末|下周|这周|本周|之前|以前|前|[\s，,、的])+")
+SPOKEN_MUST = re.compile(r"^(?:我们?)?(?:还)?(?:要|得|需要|记得|帮我|麻烦|请)+")
+SPOKEN_ACTIONS = (r"(?:同步|部署|上线|发布|升级|备份|迁移|清理|修复|修|改|写|做|弄|搞|处理|办|测|配|装|跑|发(?!现|生|展|明|觉)|"
+                  r"交(?!流|通|互|易|际)|取(?!消|得)|拿|送|寄|还(?!是|有|要)|订|续费|关|删|换|填|打个?电话|去(?!年)|"
+                  r"给.{1,10}?(?:打个?电话|发|回))")
+SPOKEN_NOTE = re.compile(r"(?:帮我记|记一下|记着)(?!.{0,6}(?:想法|灵感|感受))")
+SPOKEN_BA = re.compile(rf"^把(?!握).{{1,30}}?{SPOKEN_ACTIONS}")
+SPOKEN_MEET = re.compile(r"^(?:和|跟|找|约).{1,12}?(?:对一下|对一对|对齐|对接|过一下|碰一下|聊一下|聊聊|沟通|确认|讨论|开会)")
+SPOKEN_ASK = re.compile(r"^让.{1,20}?帮我")
+
 
 @dataclass
 class Candidate:
@@ -265,7 +277,27 @@ def _count_independent_actions(text: str) -> int:
     return 1
 
 
-def looks_like_task(text: str, has_time: bool) -> bool:
+def _spoken_task(t: str) -> bool:
+    """“明天把服务器同步好”这类不带“提醒”的口语交代。"""
+    if SPOKEN_NOTE.search(t):
+        return True
+    rest, timed, must = SPOKEN_FILLER.sub("", t), False, False
+    while True:  # 剥掉开头的时间和“要/得”，看剩下的是不是一个动作
+        if m := DATE.match(rest) or CLOCK.match(rest) or SPOKEN_WHEN.match(rest):
+            timed = True
+        elif m := SPOKEN_MUST.match(rest):
+            must = True
+        if not m:
+            break
+        rest = rest[m.end():]
+    if SPOKEN_BA.match(rest):
+        return not rest.rstrip(" 。.！!").endswith("了")
+    if SPOKEN_ASK.match(rest):
+        return True
+    return (timed or must) and bool(SPOKEN_MEET.match(rest) or re.match(SPOKEN_ACTIONS, rest))
+
+
+def looks_like_task(text: str, has_time: bool, *, spoken: bool = False) -> bool:
     t = text.strip()
     if not t or VAGUE_DROP.match(t):
         return False
@@ -281,6 +313,8 @@ def looks_like_task(text: str, has_time: bool) -> bool:
     if POSITIVE_DONT_FORGET.search(t):
         return True
     if REMIND.search(t):
+        return True
+    if spoken and len(t) <= 120 and _spoken_task(t):
         return True
     return len(t) <= 120 and (bool(VERBS.search(t)) or bool(SELF_ACTION.search(t)) or (has_time and bool(re.search(VERBS.pattern[1:], t))))
 
@@ -302,7 +336,7 @@ def _extract_voice_title(text: str, reminder_src: str | None, deadline_src: str 
     t = re.sub(r"[，,；;。]*\s*(?:给我|帮我)?提醒我?(?:一下)?\s*[，,；;。]*", "，", t)
     # 去掉口语开头引导词（“我答应小陈……”只去掉到人名，不吞掉后续动词“把……”）
     t = re.sub(r"^我答应[\u4e00-\u9fa5A-Za-z0-9]{1,4}?(?=周|星期|礼拜|明|今|后|下|把|去|给|在|，|,|、|\s)", "", t)
-    t = re.sub(r"^(?:回头|待会|稍后|抽空|晚点|麻烦|请|帮我|记得|别忘了?|不要忘了?)[\s，,：:]*", "", t)
+    t = re.sub(r"^(?:回头|待会|稍后|抽空|晚点|麻烦|请|帮我记(?:一下|着)?|帮我|记一下|记得|别忘了?|不要忘了?)[\s，,：:]*", "", t)
     # 如果包含“我答应小陈……发给他”，将“发给他”还原为“发给小陈”
     person_m = re.search(r"我答应([\u4e00-\u9fa5A-Za-z0-9]{1,4}?)(?=周|星期|礼拜|明|今|后|下|把|去|给|在|，|,|、|\s)", text)
     if person_m:
@@ -393,7 +427,7 @@ def analyze_voice(text: str, base: datetime, tz: str) -> VoiceAnalysis:
         # 其他情况下，如果原话没有提醒意图，只生成无时间待办，不自动猜测提醒
 
     # 6. 判断是否明确行动
-    is_task = looks_like_task(corrected, candidate is not None)
+    is_task = looks_like_task(corrected, candidate is not None, spoken=True)
     if not is_task:
         return VoiceAnalysis(is_task=False, title=raw[:60], deadline_note=deadline_note, event_note=event_note)
 

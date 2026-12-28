@@ -682,6 +682,8 @@ private fun SearchResultRow(
         lineMultiplier = mult,
         excerptMaxLines = (if (hit.kind == Kind.note) 2 else 1) * mult,
         onOpen = onClick,
+        // 还没到这台手机的结果没有可做的事。
+        onMore = record?.let { found -> { anchor -> app.rowMenu = RowMenuTarget(found.str("id"), anchor) } },
     )
 }
 

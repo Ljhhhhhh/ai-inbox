@@ -9,7 +9,7 @@ import yaml
 from . import models as m
 from .config import get_settings
 from .errors import ApiError, invalid_state, not_found, validation
-from .items import get_item
+from .items import get_item, require_processing
 from .jobs import cancel, enqueue
 from .store import item_json, message_json, messages_json, reindex, touch, touch_item
 from .util import clean
@@ -35,6 +35,8 @@ def _load(path: Path) -> dict[str, SkillDef]:
     """Skill 是带 YAML 头的 Markdown，只含提示词，没有执行能力。只从服务端目录加载。"""
     out = {}
     for f in sorted(path.glob("*.md")):
+        if f.name.startswith("."):  # macOS 打包带来的 ._*.md 不是文本
+            continue
         _, front, body = f.read_text("utf-8").split("---", 2)
         d = SkillDef(**yaml.safe_load(front), prompt=body.strip())
         if d.mode not in ("interactive", "one_shot") or d.output not in ("question", "value", "think", "conclusion", "text"):
@@ -66,13 +68,13 @@ def _busy(conn, item_id) -> None:
         raise invalid_state("上一条回复还在生成，请稍候或先取消。")
 
 
-def _reply(conn, item_id, reply_id, skill_id, reply_to=None, *, defer: bool = False):
+def _reply(conn, item_id, reply_id, skill_id, reply_to=None, *, defer: bool = False, agreed: str | None = None):
     rid = reply_id or uuid4()
     if conn.execute("SELECT 1 FROM messages WHERE id = %s", (rid,)).fetchone():
         raise validation("reply_id", "消息 ID 已被使用。")
-    conn.execute("INSERT INTO messages (id, item_id, seq, role, skill_id, status, reply_to) "
-                 "VALUES (%s,%s,%s,'assistant',%s,'queued',%s)",
-                 (rid, item_id, _next_seq(conn, item_id), skill_id, reply_to))
+    conn.execute("INSERT INTO messages (id, item_id, seq, role, skill_id, status, reply_to, processing_scope) "
+                 "VALUES (%s,%s,%s,'assistant',%s,'queued',%s,%s)",
+                 (rid, item_id, _next_seq(conn, item_id), skill_id, reply_to, agreed))
     if not defer:
         enqueue(conn, "reply", item_id=item_id, entity_id=rid)
     touch(conn, "message", rid)
@@ -81,6 +83,7 @@ def _reply(conn, item_id, reply_id, skill_id, reply_to=None, *, defer: bool = Fa
 
 def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
     item = get_item(conn, item_id)
+    require_processing(item)
     old = conn.execute("SELECT * FROM messages WHERE id = %s", (b.id,)).fetchone()
     if old:
         if old["item_id"] != item_id:
@@ -120,7 +123,7 @@ def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
                       a.duration_ms, ext_state))
     if skill and skill.mode == "interactive":
         conn.execute("UPDATE items SET active_skill = %s WHERE id = %s", (skill.id, item_id))
-    rid = _reply(conn, item_id, b.reply_id, sid, b.id, defer=bool(b.attachments))
+    rid = _reply(conn, item_id, b.reply_id, sid, b.id, defer=bool(b.attachments), agreed=b.processing_scope)
     touch(conn, "message", b.id)
     reindex(conn, item_id)
     touch_item(conn, item_id)
@@ -129,11 +132,12 @@ def post(conn, item_id, b: m.MessageIn) -> tuple[int, dict]:
 
 def start_skill(conn, item_id, b: m.SkillIn) -> tuple[int, dict]:
     item = get_item(conn, item_id)
+    require_processing(item)
     s = get_skill(b.skill_id, item["type"])
     _busy(conn, item_id)
     if s.mode == "interactive":
         conn.execute("UPDATE items SET active_skill = %s WHERE id = %s", (s.id, item_id))
-    rid = _reply(conn, item_id, b.reply_id, s.id)
+    rid = _reply(conn, item_id, b.reply_id, s.id, agreed=b.processing_scope)
     touch_item(conn, item_id)
     return 202, {"item": item_json(conn, item_id), "reply": message_json(conn, rid)}
 

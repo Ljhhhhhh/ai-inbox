@@ -90,7 +90,9 @@ internal fun PosterPage(app: AppState, record: JSONObject) {
     val selected = remember(content, mask) { content?.select(mask) }
     val selectedText = selected?.toPlainText().orEmpty()
     val parts = remember(selected) { selected?.takeIf { selectedText.isNotBlank() }?.toShareParts() }
-    val remembered = remember { PosterStyle.entries.firstOrNull { it.name == app.store.get(StyleKey) } ?: PosterStyle.Sea }
+    val remembered = remember {
+        PosterStyle.entries.firstOrNull { it.name == DevicePrefs.readShareStyle(app.context) } ?: PosterStyle.Sea
+    }
     val pager = rememberPagerState(remembered.ordinal) { PosterStyle.entries.size }
     val previews = remember { mutableStateMapOf<PosterStyle, Preview>() }
     var failed by remember(parts) { mutableStateOf(false) }
@@ -119,7 +121,7 @@ internal fun PosterPage(app: AppState, record: JSONObject) {
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.collect {
-            withContext(Dispatchers.IO) { app.store.set(StyleKey, PosterStyle.entries[it].name) }
+            withContext(Dispatchers.IO) { DevicePrefs.writeShareStyle(app.context, PosterStyle.entries[it].name) }
         }
     }
     LaunchedEffect(Unit) { motion.enter(motionOff()) }

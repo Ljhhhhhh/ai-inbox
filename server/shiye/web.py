@@ -9,11 +9,13 @@ from fastapi import Depends, FastAPI, Header, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg_pool import PoolTimeout
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 
 from . import models as m
-from .auth import current_device
-from .db import J, close_pool, tx, write
+from .auth import current_device, library_id, token_user
+from .db import J, check_mode, close_pool, multi, tx, use_user, write
 from .errors import ApiError
 from .util import digest
 
@@ -23,6 +25,10 @@ log = logging.getLogger("shiye.api")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     from . import mcp_app
+    try:
+        await run_in_threadpool(check_mode)
+    except SystemExit as e:  # SystemExit 穿过事件循环会丢掉原因
+        raise RuntimeError(str(e)) from None
     async with mcp_app.running():
         yield
     close_pool()
@@ -38,6 +44,25 @@ def error(request: Request, status: int, code: str, message: str, details: dict 
 ERRORS = {s: {"model": m.ErrorOut} for s in (400, 401, 403, 404, 409, 410, 413, 422, 429, 503)}
 app = FastAPI(title="拾页 API", version="1.0.0", lifespan=lifespan, docs_url="/v1/docs", redoc_url=None,
               openapi_url="/v1/openapi.json", responses=ERRORS)
+
+
+class UserContext:
+    """多用户模式：按令牌里的用户编号设置本次请求的当前用户。只解析不认证，认证在 auth 里。
+
+    同步依赖在线程池里设置的 contextvar 传不到接口函数，所以放在纯 ASGI 中间件里。"""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not multi():
+            return await self.inner(scope, receive, send)
+        token = (Headers(scope=scope).get("authorization") or "").partition(" ")[2].strip()
+        with use_user(token_user(token)):
+            await self.inner(scope, receive, send)
+
+
+app.add_middleware(UserContext)
 
 
 @app.middleware("http")
@@ -98,7 +123,13 @@ class Op:
         except ValueError:
             body = None
         q = sorted(request.query_params.multi_items())
-        self.hash = digest([request.method, request.url.path, q, body])
+        self.storage_only = device["platform"] == "ios" or request.headers.get("X-Shiye-Processing-Policy") == "storage_only_v1"
+        parts = [request.method, request.url.path, q, body]
+        self.agreed_scope = request.headers.get("X-Shiye-Processing-Scope")  # 授权信息，不进幂等指纹
+        if request.headers.get("X-Shiye-Processing-Policy") == "storage_only_v1":
+            parts.append("storage_only_v1")
+            self.agreed_scope = None
+        self.hash = digest(parts)
 
     @property
     def device_id(self) -> UUID:
@@ -119,6 +150,9 @@ class Op:
         prepared = prepare() if prepare and not seen else None
         caught = None
         with write() as conn:
+            expected = self.request.headers.get("X-Shiye-Server-ID")
+            if expected and expected != library_id(conn):
+                raise ApiError(409, "different_library", "服务器资料库与确认的资料库不同。")
             seen = self._seen(conn)
             if seen:
                 status, body, replay = seen["status"], seen["body"], True

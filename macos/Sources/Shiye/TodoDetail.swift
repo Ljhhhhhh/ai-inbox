@@ -39,13 +39,16 @@ enum TodoTime {
         return day + " " + format(date, "HH:mm", calendar)
     }
 
+    /// 待办头写的说法：还有 2 小时 14 分、过了 20 分钟。
+    static func remaining(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let text = relative(date, now: now, calendar: calendar)
+        if text.hasSuffix("后") { return "还有 " + text.dropLast().trimmingCharacters(in: .whitespaces) }
+        return text.replacingOccurrences(of: "已过", with: "过了")
+    }
+
     static func zoneName(_ zone: TimeZone) -> String {
         let name = zone.localizedName(for: .generic, locale: Locale(identifier: "zh_Hans")) ?? zone.identifier
         return name.replacingOccurrences(of: "标准时间", with: "时间")
-    }
-
-    static func dateLine(_ date: Date, calendar: Calendar) -> String {
-        format(date, "M 月 d 日 EEEE", calendar) + " · " + zoneName(calendar.timeZone)
     }
 
     /// 相对时间：6 小时 37 分后、已过 25 分钟。
@@ -67,17 +70,27 @@ enum TodoTime {
     }
 }
 
-// MARK: - 提醒卡片的状态
+// MARK: - 待办头的状态
 
+/// 一条待办现在是什么情况：海面上写状态和时间，纸面顶上放按钮和说明。
 struct ReminderPresentation: Equatable {
     enum Tone: Equatable { case green, orange, rust, muted }
-    enum Action: Equatable { case confirm, change, dismiss, complete, snooze, pick, cancel, add }
+    enum Action: Equatable {
+        case confirm, change, dismiss, complete, snooze, cancel, add, restore, openSettings, retry
+        /// 原话只说了时段：点一个时刻，再到选时间里核对日期。
+        case pickTime(String)
+    }
 
     var status: String
-    var tone: Tone
-    var relative: String?
+    var tone: Tone = .green
+    var icon: Icon = .bell
+    /// 有时间时海面上的大号时间（含哪一天）。
     var headline: String?
-    var dateLine: String?
+    /// 没有时间时海面上的一句话。
+    var prompt: String?
+    /// 时间下面的一行。
+    var relative: String?
+    /// 纸面上的说明。
     var note: String?
     var warm = false
     var done = false
@@ -87,53 +100,72 @@ struct ReminderPresentation: Equatable {
     /// - Parameters:
     ///   - pendingSync: 已配对且本机的提醒修改还没同步。
     ///   - setupState: 提醒设备的登记结果。
+    ///   - thisDeviceReminds: 负责弹通知的是这台 Mac，权限和登记才能在这里处理。
+    ///   - oldDate: 同步前别的设备上还排着的旧时间。
+    ///   - taskStatus: 待办状态；放弃或暂停时不再写提醒。
     static func make(reminder: Reminder?, fallbackTimezone: String, paired: Bool, pendingSync: Bool,
-                     setupState: String?, now: Date) -> ReminderPresentation {
+                     setupState: String?, thisDeviceReminds: Bool = true, oldDate: Date? = nil,
+                     taskStatus: String? = nil, now: Date) -> ReminderPresentation {
         let status = reminder?.status ?? .undated
-        let zone = reminder?.timezone ?? fallbackTimezone
-        let calendar = TodoTime.calendar(zone)
-        var card = ReminderPresentation(status: "无日期", tone: .muted)
-        if let date = reminder?.date, status != .undated {
-            card.headline = TodoTime.headline(date, now: now, calendar: calendar)
-            card.dateLine = TodoTime.dateLine(date, calendar: calendar)
+        let calendar = TodoTime.calendar(reminder?.timezone ?? fallbackTimezone)
+        let date = status == .undated ? nil : reminder?.date
+        let deadline = reminder?.deadlineNote.flatMap { $0.isEmpty ? nil : "「\($0)」是交付要求，保留在原话里。" }
+        var card = ReminderPresentation(status: "还没有日期", tone: .muted, icon: .clock)
+        card.headline = date.map { TodoTime.headline($0, now: now, calendar: calendar) }
+
+        if status != .completed, let taskStatus, ["dropped", "paused"].contains(taskStatus) {
+            card.status = taskStatus == "paused" ? "已暂停" : "已放弃"
+            card.icon = .pause
+            card.done = true
+            card.prompt = card.headline == nil ? "先放在这里" : nil
+            card.note = "相关提醒已经停了。"
+            card.actions = [.restore]
+            return card
         }
+
         switch status {
         case .undated:
             if let times = reminder?.ambiguousTimes, !times.isEmpty {
-                card.status = "待确认时段"
+                card.status = "选一个时间"
                 card.tone = .orange
-                let src = reminder?.ambiguousSource ?? "时间"
-                card.note = "原话「\(src)」可能是 \(times.joined(separator: " 或 "))，请点选。"
-            } else if let deadline = reminder?.deadlineNote, !deadline.isEmpty {
-                card.note = "「\(deadline)」是交付要求，保留在原话里。"
+                let source = reminder?.ambiguousSource ?? "这个时间"
+                card.prompt = "「\(source)」是几点？"
+                card.relative = "点一个时刻，再核对日期"
+                card.note = "原话「\(source)」可能是 \(times.joined(separator: " 或 "))。"
+                card.actions = times.map(Action.pickTime) + [.add, .complete]
+            } else {
+                card.prompt = "想好了再定时间"
+                card.note = deadline
+                card.actions = [.complete, .add]
             }
-            card.actions = [.add, .complete]
         case .proposed:
             let expired = (reminder?.date ?? .distantFuture) <= now
-            card.status = expired ? "这个时间已过，换个时间" : "待确认"
+            card.status = expired ? "这个时间已过，换个时间" : "这个时间对吗"
             card.tone = .orange
-            card.relative = expired ? "不会补弹" : "尚未安排"
-            if let deadline = reminder?.deadlineNote, !deadline.isEmpty {
-                card.note = "「\(deadline)」是交付要求，保留在原话里。"
-            } else {
-                card.note = expired ? "这个时间已过，请换个时间。" : "确认后才会安排提醒。"
-            }
+            card.relative = expired ? "不会补弹" : "还没有生效，确认前不会响"
+            card.note = deadline ?? (expired ? "这个时间已过，请换个时间。" : "确认后才会安排提醒。")
             card.actions = [.confirm, .change, .dismiss, .complete]
         case .completed:
             card.status = "已完成"
             card.tone = .green
+            card.icon = .tick
             card.done = true
-            card.relative = "后续提醒已停止"
+            card.prompt = card.headline == nil ? "这件事做完了" : nil
+            card.note = "后面的提醒已经停了。"
+            card.actions = [.restore]
         case .scheduled:
-            card.actions = [.complete, .snooze, .pick, .cancel]
             card.status = "已设提醒"
             card.tone = .green
-            let due = (reminder?.date ?? .distantFuture) <= now
-            card.relative = reminder?.date.map { TodoTime.relative($0, now: now, calendar: calendar) }
+            card.icon = .bell
+            card.relative = date.map { TodoTime.remaining($0, now: now, calendar: calendar) }
+            card.actions = [.complete, .change, .cancel]
             if pendingSync {
                 card.status = "等待同步"
                 card.tone = .muted
-                card.note = "时间已存本机，跨端安排等待同步。旧提醒仍可能响起。"
+                card.icon = .sync
+                card.relative = "新时间存在这台 Mac"
+                let old = oldDate.map { " " + TodoTime.format($0, "HH:mm", calendar) } ?? ""
+                card.note = "还没同步到服务器，其他设备上的旧提醒\(old) 仍可能会响。"
             } else {
                 switch setupState {
                 case "registered": break
@@ -141,24 +173,37 @@ struct ReminderPresentation: Equatable {
                     card.status = "已送达"
                     card.note = "设备已报告送达。"
                 case "permission_denied":
-                    card.status = "通知未授权"
+                    card.status = "到点不会弹通知"
                     card.tone = .rust
+                    card.icon = .warn
+                    card.relative = thisDeviceReminds ? "系统没有允许这台 Mac 发通知" : "提醒设备没有通知权限"
                     card.note = "提醒设备未获通知权限，站内提醒可用。"
+                    if thisDeviceReminds { card.actions.insert(.openSettings, at: 0) }
                 case "failed":
-                    card.status = "登记失败"
+                    card.status = thisDeviceReminds ? "这台 Mac 没登记上" : "提醒设备没登记上"
                     card.tone = .rust
+                    card.icon = .warn
+                    card.relative = "到点只会在应用里显示"
                     card.note = "设备登记失败，站内提醒可用。"
+                    if thisDeviceReminds { card.actions.insert(.retry, at: 0) }
                 case "missed":
                     card.note = "设备未报告送达，原计划已到期。"
                 default:
                     card.status = paired ? "等待登记" : "已确认时间"
-                    if paired { card.note = "站内时间已确认，等待提醒设备登记。" }
+                    if paired {
+                        card.icon = .wave
+                        card.relative = "时间已经存好，等提醒设备登记"
+                    }
                 }
             }
-            if due {
+            if let date, date <= now {
                 card.status = "已到期"
                 card.tone = .rust
+                card.icon = .bell
                 card.warm = true
+                card.relative = TodoTime.remaining(date, now: now, calendar: calendar)
+                    + (setupState == "delivered" ? "，提醒已送达" : "")
+                card.actions = [.complete, .snooze, .change, .cancel]
             }
         }
         return card
@@ -166,14 +211,42 @@ struct ReminderPresentation: Equatable {
 
     static func title(_ action: Action) -> String {
         switch action {
-        case .confirm: "确认提醒"
-        case .change: "换个时间"
-        case .dismiss: "不提醒了"
-        case .complete: "标为完成"
-        case .snooze: "一小时后再提醒"
-        case .pick: "指定时间"
-        case .cancel: "取消提醒"
-        case .add: "补时间"
+        case .confirm: "按这个时间提醒"
+        case .change: "改时间"
+        case .dismiss: "不用提醒"
+        case .complete: "完成"
+        case .snooze: "一小时后"
+        case .cancel: "不提醒了"
+        case .add: "定个时间"
+        case .restore: "恢复"
+        case .openSettings: "去系统设置打开"
+        case .retry: "再试一次"
+        case .pickTime(let time): time
+        }
+    }
+
+    static func icon(_ action: Action) -> Icon? {
+        switch action {
+        case .confirm: .bell
+        case .change, .add: .clock
+        case .complete: .tick
+        case .restore: .undo
+        case .openSettings: .gear
+        case .retry: .sync
+        default: nil
+        }
+    }
+
+    var offersTimes: Bool { actions.contains { if case .pickTime = $0 { true } else { false } } }
+
+    /// 每种情况只有一个实心按钮。
+    func face(_ action: Action) -> ControlFace {
+        switch action {
+        case .confirm, .openSettings, .retry: .solid
+        case .complete: actions.first == .complete ? .solid : [.openSettings, .retry].contains(actions.first) ? .mint : .quiet
+        case .add: offersTimes ? .quiet : .mint
+        case .dismiss, .cancel: .quiet
+        case .change, .snooze, .restore, .pickTime: .mint
         }
     }
 }
@@ -205,6 +278,14 @@ enum ReminderPick {
             if candidate > now { return candidate }
         }
         return minute(now.addingTimeInterval(600), roundingUp: true)
+    }
+
+    /// 键入的钟点今天已经过了，就是明天的这个钟点。
+    static func typed(_ date: Date, now: Date, calendar: Calendar) -> Date {
+        if date > now { return date }
+        let clock = calendar.dateComponents([.hour, .minute], from: date)
+        guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) else { return date }
+        return self.date(day: tomorrow, hour: clock.hour ?? 9, minute: clock.minute ?? 0, calendar: calendar)
     }
 
     /// 换日期时沿用钟点；还没定过时间就从上午九点起。
@@ -251,108 +332,62 @@ enum ReminderPick {
     }
 }
 
-// MARK: - 提醒卡片
+// MARK: - 纸面顶上的按钮
 
-struct ReminderCard: View {
+struct TodoActions<Menu: View>: View {
     let card: ReminderPresentation
     let confirmEnabled: Bool
+    /// 快捷时间菜单开在「改时间」或「定个时间」按钮下面。
+    @Binding var menuShown: Bool
     let perform: (ReminderPresentation.Action) -> Void
-
-    private var tone: Color {
-        switch card.tone {
-        case .green: Palette.green
-        case .orange: Palette.orange
-        case .rust: Palette.rust
-        case .muted: Palette.muted
-        }
-    }
+    @ViewBuilder let menu: () -> Menu
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 7) {
-                if card.tone == .rust && !card.warm {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11.5)).foregroundStyle(tone)
-                } else if card.done {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
-                } else {
-                    Circle().fill(tone).frame(width: 7, height: 7)
+        TagFlow(spacing: 10) {
+            ForEach(Array(card.actions.enumerated()), id: \.offset) { _, action in
+                let other = action == .add && card.offersTimes
+                ActionButton(title: other ? "选别的时间" : ReminderPresentation.title(action),
+                             icon: other ? nil : ReminderPresentation.icon(action),
+                             face: card.face(action), height: .large) {
+                    perform(action)
                 }
-                Text(card.status).font(Palette.sans(13).weight(.semibold)).foregroundStyle(card.tone == .orange ? Palette.badgeOrange : tone)
-                Spacer(minLength: 8)
-                if let relative = card.relative {
-                    Text(relative).font(Palette.sans(12.5).weight(.medium))
-                        .foregroundStyle(card.tone == .rust ? Palette.rust : Palette.muted)
-                }
+                .disabled(action == .confirm && !confirmEnabled)
+                .help(action == .snooze ? "一小时后再提醒" : "")
+                .fixedSize()
+                .popover(isPresented: Binding(
+                    get: { menuShown && (action == .change || (action == .add && !card.offersTimes)) },
+                    set: { menuShown = $0 }), arrowEdge: .bottom, content: menu)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                if let headline = card.headline {
-                    Text(headline).font(Palette.title(34).weight(.bold))
-                        .foregroundStyle(card.done ? Palette.muted : card.warm ? Palette.rust : Palette.green)
-                    if let line = card.dateLine {
-                        Text(line).font(Palette.sans(12.5)).foregroundStyle(Palette.muted)
-                    }
-                } else if !card.done {
-                    Text("还没有提醒时间").font(Palette.title(20).weight(.bold)).foregroundStyle(Palette.ink)
-                    Text("补一个时间，到点时提醒你。").font(Palette.sans(12.5)).foregroundStyle(Palette.muted)
-                }
-            }
-            if let note = card.note {
-                Text(note).font(Palette.sans(12.5))
-                    .foregroundStyle(card.tone == .rust ? Palette.rust : Palette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !card.actions.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(card.actions.enumerated()), id: \.offset) { index, action in
-                        ActionButton(title: ReminderPresentation.title(action), face: face(action, index: index)) {
-                            perform(action)
-                        }
-                        .disabled(action == .confirm && !confirmEnabled)
-                        .fixedSize()
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 22).padding(.top, 20).padding(.bottom, 22)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                card.warm ? Palette.warm : Palette.card
-                if !card.warm { DistantHills(size: CGSize(width: 196, height: 52), sunOffset: CGSize(width: 52, height: 62), sunSize: 11) }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(card.warm ? Palette.warmBorder : Palette.line, lineWidth: 1)
-        }
-    }
-
-    private func face(_ action: ReminderPresentation.Action, index: Int) -> ControlFace {
-        if index == 0 { return .solid }
-        switch action {
-        case .snooze, .change: return .soft
-        case .cancel, .dismiss: return .quiet
-        default: return .line
         }
     }
 }
 
+// MARK: - 经过
+
 struct ReminderHistory: View {
-    /// 按时间先后存放，展示时最新一条在最上。
+    /// 按时间先后存放，照原顺序列出。
     let lines: [String]
 
+    /// 存着的是「时间 · 动作」，界面上分成两列，不照抄中间的点。
+    static func split(_ line: String) -> (time: String, text: String) {
+        guard let range = line.range(of: " · ") else { return ("", line) }
+        return (String(line[..<range.lowerBound]), String(line[range.upperBound...]))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("提醒记录").font(Palette.sans(12.5).weight(.semibold)).foregroundStyle(Palette.muted)
-            ForEach(Array(lines.reversed().enumerated()), id: \.offset) { index, line in
-                HStack(spacing: 10) {
-                    Circle().fill(index == 0 ? Palette.green : Palette.line).frame(width: 6, height: 6)
-                    Text(line).font(Palette.sans(12.5)).foregroundStyle(index == 0 ? Palette.ink : Palette.muted)
+        VStack(alignment: .leading, spacing: 6) {
+            SectionTitle("经过")
+            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                let part = Self.split(line)
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    if !part.time.isEmpty { Text(part.time).frame(minWidth: 92, alignment: .leading) }
+                    Text(part.text)
                 }
+                .font(.ui(12.5))
+                .foregroundStyle(Palette.sub)
+                .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, 22)
     }
 }
 
@@ -365,45 +400,47 @@ struct ReminderPickerSheet: View {
     var remove: (() -> Void)?
     private let calendar: Calendar
     @State private var value: Date
+    @Environment(\.dismiss) private var dismiss
 
-    init(title: String, existing: Date?, confirm: @escaping (Date) -> Void, remove: (() -> Void)? = nil) {
+    /// - Parameter start: 打开时先停在这个时间，不当作原来的时间。
+    init(title: String, existing: Date?, start: Date? = nil, confirm: @escaping (Date) -> Void, remove: (() -> Void)? = nil) {
         self.title = title
         self.existing = existing
         self.confirm = confirm
         self.remove = remove
         calendar = TodoTime.calendar(TimeZone.current.identifier)
-        _value = State(initialValue: ReminderPick.initial(existing: existing, now: Date()))
+        _value = State(initialValue: ReminderPick.initial(existing: start ?? existing, now: Date()))
     }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let now = context.date
-            let past = value <= now
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(existing == nil ? "定个时间" : "调整提醒时间")
-                        .font(Palette.title(18).weight(.bold)).foregroundStyle(Palette.green)
-                    Text(title).font(Palette.sans(12)).foregroundStyle(Palette.muted).lineLimit(1)
-                }
-                ReminderDial(value: value, now: now, calendar: calendar, set: { value = $0 },
-                             clearTitle: "取消提醒", clear: remove)
+            VStack(spacing: 0) {
+                ReminderDial(value: value, now: now, calendar: calendar, set: { value = $0 })
                 HStack(spacing: 8) {
+                    if let existing, existing > now {
+                        ActionButton(title: "恢复 " + TodoTime.format(existing, "HH:mm", calendar), face: .quiet) {
+                            value = ReminderPick.minute(existing)
+                        }
+                    }
+                    if let remove {
+                        ActionButton(title: "取消提醒", face: .quiet, action: remove)
+                    }
                     Spacer()
-                    if let existing, existing > now, ReminderPick.minute(existing) != value {
-                        ActionButton(title: "恢复原时间", face: .quiet) { value = ReminderPick.minute(existing) }
-                    }
-                    ActionButton(title: "定在 " + TodoTime.headline(value, now: now, calendar: calendar), face: .solid) {
-                        confirm(value)
-                    }
-                    .disabled(past)
-                    .keyboardShortcut(.defaultAction)
-                    .accessibilityIdentifier("reminder-confirm")
+                    ActionButton(title: "就这个时间", face: .solid, height: .large) { confirm(value) }
+                        .disabled(value <= now)
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("reminder-confirm")
+                        .accessibilityHint(TodoTime.headline(value, now: now, calendar: calendar))
                 }
+                .padding(.horizontal, 18).padding(.top, 12).padding(.bottom, 16)
             }
         }
-        .padding(20)
-        .frame(width: 340)
+        .frame(width: 380)
         .background(Palette.paper)
         .foregroundStyle(Palette.ink)
+        .onExitCommand { dismiss() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("改提醒时间：" + title)
     }
 }

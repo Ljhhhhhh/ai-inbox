@@ -25,7 +25,7 @@ def test_revoked_device_cannot_reuse_codes(http, phone):
     from shiye import auth, db
     with db.write() as c:
         code = auth.new_code(c)["code"]
-    body = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC"}
+    body = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC", "account_isolation": True}
     tok = http.post("/v1/pairing/claim", json=body).json()["token"]
     issued = http.post("/v1/pairing/codes", headers={"Authorization": f"Bearer {tok}"}).json()["code"]
     phone("DELETE", f"/v1/devices/{body['device_id']}")
@@ -181,7 +181,7 @@ def test_purge_leaves_no_content(phone, capture, drain, web):
     purge(i)
     purge(t)
     with db.tx() as c:
-        tables = [r["tablename"] for r in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'").fetchall()]
+        tables = [r["tablename"] for r in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()").fetchall()]
         left = [n for n in tables if c.execute(f'SELECT 1 FROM "{n}" x WHERE x::text LIKE %s LIMIT 1', ("%绝密%",)).fetchone()]
         assert left == []
         assert c.execute("SELECT 1 FROM idempotency WHERE item_id = %s", (other,)).fetchone()  # 无关记录不受影响

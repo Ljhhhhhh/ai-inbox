@@ -10,6 +10,9 @@ final class CaptureDraft: ObservableObject {
     @Published var chosenKind: Kind?
     @Published var attachments: [Attachment] = []
     @Published private(set) var clearedBlank = false
+    @Published var persistenceFailed = false
+    @Published var importingFiles = false
+    var flush: (() -> Void)?
     /// 待办的提醒时间：默认按文字识别，手动选过后以手动为准。
     @Published var reminder = ReminderChoice.auto
 
@@ -76,265 +79,51 @@ final class CaptureDraft: ObservableObject {
         clearedBlank = false
         reminder = .auto
     }
+
+    func snapshot() -> CaptureDraftSnapshot {
+        CaptureDraftSnapshot(
+            text: text,
+            thoughtful: thoughtful,
+            chosenKind: chosenKind,
+            attachments: attachments,
+            clearedBlank: clearedBlank,
+            reminder: reminder
+        )
+    }
+
+    func restore(_ snapshot: CaptureDraftSnapshot) {
+        text = snapshot.text
+        thoughtful = snapshot.thoughtful
+        chosenKind = snapshot.chosenKind
+        attachments = snapshot.attachments
+        clearedBlank = snapshot.clearedBlank
+        reminder = snapshot.reminder
+    }
 }
 
-enum ReminderChoice: Equatable {
+struct CaptureDraftSnapshot: Codable, Equatable {
+    var text = ""
+    var thoughtful = false
+    var chosenKind: Kind? = nil
+    var attachments: [Attachment] = []
+    var clearedBlank = false
+    var reminder: ReminderChoice = .auto
+
+    var isEmpty: Bool {
+        text.isEmpty && !thoughtful && chosenKind == nil && attachments.isEmpty && !clearedBlank && reminder == .auto
+    }
+}
+
+enum ReminderChoice: Equatable, Codable {
     case auto, off
     case manual(Date)
 }
 
-private struct CaptureEditorBridge: NSViewRepresentable {
-    var onSubmit: () -> Void
-    var onPasteImage: (NSImage) -> Bool
-    /// 仅书写页提供：Esc 离开。同时表示本视图与列表、浮层同处一个窗口。
-    var onCancel: (() -> Void)?
-    var enabled = true
-
-    func makeCoordinator() -> Coordinator { Coordinator(onSubmit: onSubmit, onPasteImage: onPasteImage) }
-
-    func makeNSView(context: Context) -> BridgeView {
-        context.coordinator.onCancel = onCancel
-        context.coordinator.enabled = enabled
-        let view = BridgeView()
-        view.coordinator = context.coordinator
-        return view
-    }
-
-    func updateNSView(_ nsView: BridgeView, context: Context) {
-        context.coordinator.onSubmit = onSubmit
-        context.coordinator.onPasteImage = onPasteImage
-        context.coordinator.onCancel = onCancel
-        context.coordinator.enabled = enabled
-        nsView.coordinator = context.coordinator
-        nsView.configureScrollViews()
-    }
-
-    final class Coordinator {
-        var onSubmit: () -> Void
-        var onPasteImage: (NSImage) -> Bool
-        var onCancel: (() -> Void)?
-        var enabled = true
-        init(onSubmit: @escaping () -> Void, onPasteImage: @escaping (NSImage) -> Bool) {
-            self.onSubmit = onSubmit
-            self.onPasteImage = onPasteImage
-        }
-    }
-
-    final class BridgeView: NSView {
-        weak var coordinator: Coordinator?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            removeMonitor()
-            guard window != nil else { return }
-            configureScrollViews()
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let win = self.window, event.window === win,
-                      self.coordinator?.enabled == true else { return event }
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                let textView = win.firstResponder as? NSTextView
-                if let cancel = self.coordinator?.onCancel {
-                    // Esc：输入法组字中、或焦点在别处的单行输入框时不抢。
-                    if event.keyCode == 53 {
-                        // 类型菜单等弹出层开着时，Esc 先关它们。
-                        let popover = win.childWindows?.contains { $0.isVisible && $0.className.contains("Popover") }
-                        if popover == true || textView?.hasMarkedText() == true || textView?.isFieldEditor == true { return event }
-                        cancel()
-                        return nil
-                    }
-                    guard let textView, self.isOwnEditor(textView) else { return event }
-                }
-                // Cmd+V: paste screenshot/image if pasteboard holds image without plain text
-                if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "v" {
-                    let pb = NSPasteboard.general
-                    if pb.string(forType: .string) == nil, let img = NSImage(pasteboard: pb) {
-                        if self.coordinator?.onPasteImage(img) == true { return nil }
-                    }
-                    return event
-                }
-                guard event.keyCode == 36 || event.keyCode == 76 else { return event }
-                // Shift+Return or Option+Return inserts a newline
-                if flags.contains(.shift) || flags.contains(.option) || flags.contains(.control) {
-                    return event
-                }
-                // Let IME commit marked text instead of sending
-                if textView?.hasMarkedText() == true {
-                    return event
-                }
-                self.coordinator?.onSubmit()
-                return nil
-            }
-        }
-
-        private func isOwnEditor(_ textView: NSTextView) -> Bool {
-            guard !textView.isFieldEditor, let scroll = textView.enclosingScrollView else { return false }
-            return scroll.convert(scroll.bounds, to: nil).intersects(convert(bounds, to: nil))
-        }
-
-        func configureScrollViews() {
-            DispatchQueue.main.async { [weak self] in
-                guard let root = self?.window?.contentView else { return }
-                func strip(_ view: NSView) {
-                    // 只处理输入框自己的滚动视图，不动同一窗口里的列表与正文。
-                    if let scroll = view as? NSScrollView, let text = scroll.documentView as? NSTextView,
-                       self?.isOwnEditor(text) == true {
-                        scroll.drawsBackground = false
-                        scroll.hasVerticalScroller = false
-                        scroll.hasHorizontalScroller = false
-                        scroll.autohidesScrollers = true
-                        scroll.scrollerStyle = .overlay
-                    }
-                    for child in view.subviews { strip(child) }
-                }
-                strip(root)
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        deinit { removeMonitor() }
-    }
-}
-
-private struct WindowDragRegion: NSViewRepresentable {
-    func makeNSView(context: Context) -> DragNSView { DragNSView() }
-    func updateNSView(_ nsView: DragNSView, context: Context) {}
-
-    final class DragNSView: NSView {
-        override var mouseDownCanMoveWindow: Bool { true }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) {
-            window?.performDrag(with: event)
-        }
-    }
-}
-
-private struct KindOptionRow: View {
-    let kind: Kind
-    let title: String
-    let selected: Bool
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                KindGlyph(glyph: kind.glyph, color: Palette.kind(kind), size: 15)
-                    .frame(width: 16)
-                Text(title)
-                    .font(Palette.sans(12.5).weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Palette.green : Palette.ink)
-                Spacer(minLength: 8)
-                if selected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(Palette.green)
-                }
-            }
-            .padding(.horizontal, 9)
-            .frame(height: 30)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(selected ? Palette.selected : hovering ? Palette.parchment : .clear)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .pointer()
-    }
-}
-
-private struct KindPickerPopover: View {
-    let selection: Kind
-    let choose: (Kind) -> Void
-    /// 书写页里常带底色。
-    var filled = false
-    @State private var open = false
-    @State private var hovering = false
-
-    private var isCustom: Bool { selection != .idea }
-
-    var body: some View {
-        Button {
-            withAnimation(.snappy(duration: 0.18)) { open.toggle() }
-        } label: {
-            HStack(spacing: 5) {
-                KindGlyph(glyph: selection.glyph, color: Palette.kind(selection), size: 15)
-                Text(selection.label)
-                    .font(Palette.sans(12).weight(isCustom ? .medium : .regular))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .rotationEffect(.degrees(open ? 180 : 0))
-                    .animation(.snappy(duration: 0.18), value: open)
-            }
-            .foregroundStyle(isCustom ? Palette.green : (hovering || open ? Palette.ink : Palette.muted))
-            .padding(.horizontal, 9)
-            .frame(height: 28)
-            .background(
-                Capsule().fill(
-                    isCustom || filled ? Palette.selected : (hovering || open ? Palette.parchment : .clear)
-                )
-            )
-            .overlay(
-                Capsule().strokeBorder(
-                    open ? Palette.line : (isCustom ? Palette.green.opacity(0.18) : .clear),
-                    lineWidth: 1
-                )
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .pointer()
-        .help("选择内容分类")
-        .popover(isPresented: $open, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(Kind.allCases, id: \.self) { kind in
-                    KindOptionRow(kind: kind, title: kind.label, selected: selection == kind) {
-                        choose(kind)
-                        open = false
-                    }
-                }
-            }
-            .padding(6)
-            .frame(width: 146)
-            .background(Palette.paper)
-        }
-    }
-}
-
-private struct CaptureIconButton: View {
-    let title: String
-    let icon: String
-    var active = false
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(active ? Palette.green : hovering ? Palette.ink : Palette.muted)
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(active ? Palette.selected : hovering ? Palette.parchment : .clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .help(title)
-        .onHover { hovering = $0 }
-        .pointer()
-    }
+/// 画板要摆出来、又只存在于视图里的几种状态。
+struct CaptureInitial {
+    var saved = false
+    var failed = false
+    var dropping = false
 }
 
 struct CaptureView: View {
@@ -343,41 +132,86 @@ struct CaptureView: View {
     @ObservedObject var draft: CaptureDraft
     /// true 时作为主窗口右栏书写页，否则是浮窗。
     var page = false
+    /// 浮窗的出现和收下动效；隔离运行时直接到位。
+    var animated = true
     let close: () -> Void
     let showInbox: () -> Void
+
+    #if DEBUG
+    static var boardInitial = CaptureInitial()
+    #endif
+    /// 浮窗四周留给阴影和出现位移的透明边。
+    static let panelMargin = EdgeInsets(top: 38, leading: 30, bottom: 40, trailing: 30)
+    static let panelWidth: CGFloat = 460
+
+    private struct Receipt: Equatable {
+        let id = UUID()
+        let title: String
+        let detail: String
+        let text: String
+        var added = true
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var dropTargeted = false
-    /// 书写页里正文的排版高度：有录音或附件时让它们紧跟文字。
+    @State private var saved: Receipt?
+    @State private var failed = false
+    @State private var importError: String?
     @State private var textHeight: CGFloat = 0
     @State private var pickingReminder = false
+    /// 「收下」按钮在主窗口里的位置。
+    @State private var sendFrame: CGRect?
+    @State private var buoy = BuoyDriver()
+    @State private var appeared = false
+    @State private var rise = 0.0
+    @State private var sink = 0.0
+    @State private var held = false
+
+    private var moves: Bool { animated && !reduceMotion }
 
     private var canSend: Bool {
-        !voice.recording && !voice.transcribing &&
+        store.isActiveSpace && !draft.importingFiles && !voice.recording && !voice.transcribing &&
         (!draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || voice.audioId != nil || !draft.attachments.isEmpty)
     }
 
-    /// 从未配对时没有模型可用，不提供也不提交「保存并思考」。
+    /// 从未配对时没有模型可用，不提供也不提交「收下后帮我想想」。
     private var offersThinking: Bool { store.everPaired && draft.offersThinking }
 
     private var isEmpty: Bool {
         draft.text.isEmpty && !voice.recording && voice.audioId == nil && draft.attachments.isEmpty
     }
 
+    private var micDenied: Bool { voice.issue == .microphoneDenied }
+
     var body: some View {
         Group {
             if page { pageBody } else { panelBody }
         }
-        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
-            MediaImport.handleDrop(providers: providers, into: store, maxRemaining: max(0, 20 - draft.attachments.count)) { added in
-                draft.attachments.append(contentsOf: added)
-            }
+        .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted, perform: drop)
+        .tint(Palette.teal)
+        .font(.ui(13.5))
+        .foregroundStyle(Palette.ink)
+        .onAppear {
+            #if DEBUG
+            let initial = Self.boardInitial
+            held = initial.saved || initial.dropping || initial.failed
+            if initial.saved { saved = Receipt(title: "收下了", detail: "已存在这台 Mac", text: ""); sink = 900 }
+            failed = initial.failed
+            dropTargeted = initial.dropping
+            #endif
+            DispatchQueue.main.async { focused = true }
         }
-        .tint(Palette.green)
-        .font(Palette.sans())
-        .onAppear { DispatchQueue.main.async { focused = true } }
+        .onChange(of: draft.text) { _, text in
+            failed = false
+            importError = nil
+            if !text.isEmpty { wake() }
+        }
         .onDisappear {
             guard page else { return }
+            voice.cancelPendingStart()
             if voice.recording { voice.finishRecording() }
+            voice.forgetDeniedMicrophone()
             // 什么都没写就离开：下次打开不沿用这次选的类型。
             if isEmpty { draft.reset() }
         }
@@ -386,82 +220,120 @@ struct CaptureView: View {
     // MARK: 浮窗
 
     private var panelBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .padding(.bottom, 8)
-
-            editor
-                .padding(.horizontal, 11)
-                .padding(.bottom, 10)
-
-            if voice.recording || voice.audioId != nil {
-                audioStrip
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-            }
-
-            if !draft.attachments.isEmpty {
-                DraftAttachmentsStrip(attachments: $draft.attachments, store: store)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-            }
-
-            if draft.kind == .task {
-                reminderChip
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
-            }
-
-            voiceMessages
-            if let message = store.storageError {
-                FailureLabel(message, size: 12)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-            }
-
-            Rectangle()
-                .fill(Palette.line.opacity(0.65))
-                .frame(height: 1)
-                .padding(.horizontal, 16)
-
-            footer
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+        VStack(spacing: -1) {
+            CaptureSurf(driver: buoy, rise: rise, sink: sink)
+                .background(WindowDragRegion())
+            panelPaper
+                .padding(EdgeInsets(top: 2, leading: 18, bottom: 16, trailing: 18))
+                .frame(width: Self.panelWidth, alignment: .leading)
+                .background {
+                    let shape = UnevenRoundedRectangle(bottomLeadingRadius: 22, bottomTrailingRadius: 22, style: .continuous)
+                    ZStack {
+                        // 阴影从纸面上沿渐入，不在海面上压出一道灰
+                        shape.fill(Palette.raised)
+                            .shadow(color: Color(rgb: 0x0A2832, alpha: 0.24), radius: 13, y: 12)
+                            .mask {
+                                VStack(spacing: 0) {
+                                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                                        .frame(height: 40)
+                                    Color.black
+                                }
+                                .padding(.horizontal, -30)
+                                .padding(.bottom, -40)
+                            }
+                        shape.fill(Palette.raised)
+                    }
+                        .overlay(WindowDragRegion())
+                }
         }
-        .frame(width: 460)
-        .foregroundStyle(Palette.ink)
-        .background(
-            Palette.paper
-                .overlay(WindowDragRegion())
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Palette.green, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                .opacity(dropTargeted ? 0.85 : 0)
-                .padding(4)
-                .allowsHitTesting(false)
-        )
+        .frame(width: Self.panelWidth)
+        .opacity(appeared || !moves ? 1 : 0)
+        .offset(y: appeared || !moves ? 0 : 26)
+        .padding(Self.panelMargin)
         .preferredColorScheme(store.library.settings.resolvedThemeMode.colorScheme)
+        .task { await surface() }
+        .onReceive(voice.meter.$levels) { levels in
+            buoy.level = voice.recording ? levels.last.map(Double.init) : nil
+        }
+        .onChange(of: voice.recording) { _, recording in
+            if !recording { buoy.level = nil }
+        }
+        .task(id: saved?.id) {
+            guard let saved, !held else { return }
+            try? await Task.sleep(for: .milliseconds(520))
+            guard !Task.isCancelled else { return }
+            if moves && saved.added { buoy.dip(side: 1) }
+            try? await Task.sleep(for: .milliseconds(880))
+            if !Task.isCancelled { close() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("随手记浮窗")
     }
 
-    @ViewBuilder
-    private var voiceMessages: some View {
-        if let message = voice.status {
-            footnote(voice.transcribing ? "正在本机转写…" : message)
+    /// 涨潮，浮标晃一下就停。
+    private func surface() async {
+        guard moves else {
+            appeared = true
+            rise = 1500
+            return
         }
-        if voice.audioId != nil, !voice.recording, !voice.transcribing, draft.keepBlankBody {
-            footnote("已清空文字，发送后服务器转写不会自动填入正文。")
+        withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.32)) { appeared = true }
+        withAnimation(.linear(duration: 1.5)) { rise = 1500 }
+        // 等浮标的出帧源认到窗口
+        try? await Task.sleep(for: .milliseconds(160))
+        if !Task.isCancelled { buoy.nudge(1, strength: 0.9) }
+    }
+
+    /// 编辑框始终留在原处（收起时高度归零），回执和录音时焦点与输入法不丢。
+    private var panelPaper: some View {
+        let collapsed = saved != nil || (voice.recording && draft.text.isEmpty) || (micDenied && draft.text.isEmpty)
+        return VStack(alignment: .leading, spacing: 0) {
+            editor(minHeight: 58, maxHeight: min(max(textHeight, 58), 156))
+                .frame(height: collapsed ? 0 : nil)
+                .opacity(collapsed ? 0 : 1)
+                .clipped()
+                .accessibilityHidden(collapsed)
+            if let saved {
+                receipt(saved)
+            } else if voice.recording {
+                listening.padding(.top, 8)
+            } else if micDenied {
+                microphoneCard.padding(.top, 10)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    extras
+                    if draft.kind == .task { reminderChip }
+                    messages
+                    if offersThinking { thinkingSwitch.frame(maxWidth: .infinity, alignment: .trailing) }
+                    HStack(spacing: 4) {
+                        CaptureKindMenu(draft: draft, blank: isEmpty)
+                        if voice.audioId == nil { IconButton(icon: .wave, help: "说一句", action: startVoice) }
+                        IconButton(icon: .plus, help: "图片或文件") { pickFiles() }
+                        Spacer(minLength: 8)
+                        sendButton(height: .regular)
+                    }
+                }
+                .padding(.top, 8)
+            }
+        }
+        .opacity(dropTargeted ? 0 : 1)
+        .frame(minHeight: dropTargeted ? 128 : nil, alignment: .top)
+        .overlay { if dropTargeted { dropZone.padding(.top, 6) } }
+        .overlay(alignment: .topLeading) {
+            if moves, let saved, !saved.text.isEmpty { FlyingSlip(text: saved.text).id(saved.id) }
         }
     }
 
-    private func footnote(_ text: String) -> some View {
-        Text(text)
-            .font(Palette.sans(12))
-            .foregroundStyle(Palette.muted)
-            .padding(.horizontal, page ? 0 : 16)
-            .padding(.bottom, page ? 0 : 8)
+    private func receipt(_ receipt: Receipt) -> some View {
+        HStack(spacing: 10) {
+            LineIcon(.tick, size: 20, weight: 2.4).foregroundStyle(Palette.teal)
+            Text(receipt.title).font(.ui(15, .semibold))
+            Spacer(minLength: 8)
+            Text(receipt.detail).font(.ui(12)).foregroundStyle(Palette.sub)
+        }
+        .frame(height: 44)
+        .modifier(RiseIn(delay: moves ? 0.48 : nil))
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: 书写页
@@ -469,371 +341,367 @@ struct CaptureView: View {
     private var pageBody: some View {
         VStack(spacing: 0) {
             pageBar
-            Rectangle().fill(Palette.line).frame(height: 1)
-            VStack(alignment: .leading, spacing: 14) {
-                sheet
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        inputTools
-                        Spacer(minLength: 12)
-                        sendGroup
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        inputTools
-                        sendGroup.frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                }
-                Text("回车记下 · Shift + 回车换行 · 可直接拖入或粘贴图片、文件")
-                    .font(Palette.sans(11.5))
-                    .foregroundStyle(Palette.muted)
+            let task = draft.kind == .task
+            HStack(alignment: .top, spacing: 28) {
+                pageColumn
+                if task { reminderBlock.frame(width: 236) }
             }
-            .frame(maxWidth: draft.kind == .task ? 880 : 640)
+            .frame(maxWidth: task ? 700 : 640)
             .padding(.horizontal, 24)
-            .padding(.top, draft.kind == .task ? 24 : 40)
-            .padding(.bottom, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 26)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .foregroundStyle(Palette.ink)
+        .background(Palette.paper)
+        .overlay {
+            if dropTargeted { dropZone.padding(24).background(Palette.paper.opacity(0.92)) }
+        }
     }
 
     private var pageBar: some View {
-        HStack(spacing: 12) {
-            Text("随手记")
-                .font(Palette.title(17).weight(.bold))
-                .foregroundStyle(Palette.green)
-                .accessibilityAddTraits(.isHeader)
-            if !isEmpty {
-                Text("草稿自动保留")
-                    .font(Palette.sans(11.5))
-                    .foregroundStyle(Palette.muted)
-            }
+        HStack(spacing: 10) {
+            Text("随手记").font(.ui(14, .semibold)).accessibilityAddTraits(.isHeader)
+            Text("收起后还留着").font(.ui(12)).foregroundStyle(Palette.sub)
             Spacer(minLength: 8)
             Button(action: close) {
-                HStack(spacing: 8) {
-                    Text("取消")
-                        .font(Palette.sans(12.5).weight(.medium))
-                    Text("Esc")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .padding(.horizontal, 6)
-                        .frame(height: 20)
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                HStack(spacing: 6) {
+                    Text("收起")
+                    KeyCap("Esc")
                 }
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 8)
-                .frame(height: 30)
-                .contentShape(Rectangle())
+                .fixedSize()
             }
-            .buttonStyle(.plain)
-            .pointer()
-            .accessibilityLabel("取消")
+            .buttonStyle(PaperStyle(face: .quiet, height: .small))
+            .accessibilityLabel("收起")
         }
-        .padding(.leading, 28)
-        .padding(.trailing, 18)
+        .padding(.leading, 18)
+        .padding(.trailing, 14)
         .frame(height: HeaderMetrics.height)
         .background(HeaderDragRegion())
     }
 
-    private var sheet: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let task = draft.kind == .task
-        // 布局切换不换掉输入框所在的视图，选类型时不丢焦点和光标。
-        return HStack(spacing: 0) {
-        VStack(alignment: .leading, spacing: 14) {
-            editor
-            if voice.recording || voice.audioId != nil { audioStrip }
-            if !draft.attachments.isEmpty {
-                DraftAttachmentsStrip(attachments: $draft.attachments, store: store)
+    private var pageColumn: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // 长文在框里滚，底栏留在窗口里
+            editor(minHeight: 60, maxHeight: max(140, textHeight))
+                .frame(minHeight: 60)
+            if voice.recording {
+                listening.card(.field)
+            } else {
+                extras
             }
-            voiceMessages
-        }
-        .padding(EdgeInsets(top: 22, leading: 21, bottom: 22, trailing: 26))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        if task {
-            Rectangle().fill(Palette.line).frame(width: 1)
-            dial(scrolls: true)
-                .frame(width: 316)
-        }
-        }
-        .frame(maxWidth: .infinity, minHeight: 200, maxHeight: task ? 540 : 452, alignment: .top)
-        .background {
-            ZStack {
-                shape.fill(Palette.card)
-                if isEmpty {
-                    DistantHills(size: CGSize(width: 240, height: 64), sunOffset: CGSize(width: 60, height: 76), sunSize: 13)
-                        .clipShape(shape)
+            if micDenied { microphoneCard.card(.field) }
+            messages
+            Rectangle().fill(Palette.line).frame(height: 1).padding(.top, 2)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) {
+                    pageTools
+                    Spacer(minLength: 4)
+                    pageSend
                 }
-            }
-        }
-        .overlay(shape.strokeBorder(Palette.line, lineWidth: 1))
-        .overlay {
-            if dropTargeted {
-                VStack(spacing: 8) {
-                    Image(systemName: "paperclip")
-                        .font(.system(size: 20, weight: .medium))
-                    Text("松手添加到这条记录")
-                        .font(Palette.sans(14).weight(.semibold))
-                    Text("最多 20 个附件")
-                        .font(Palette.sans(11.5))
-                        .foregroundStyle(Palette.muted)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) { pageTools }
+                    HStack(spacing: 8) { pageSend }.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                .foregroundStyle(Palette.green)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Palette.selected, in: shape)
-                .overlay(shape.strokeBorder(Palette.green, style: StrokeStyle(lineWidth: 2, dash: [6, 4])))
-                .allowsHitTesting(false)
             }
         }
     }
 
-    private var inputTools: some View {
-        HStack(spacing: 8) {
-            if !voice.recording && voice.audioId == nil {
-                pageTool("语音", icon: "mic", action: startVoice)
-                    .accessibilityLabel("语音输入")
-            }
-            pageTool("图片或文件", icon: "paperclip", action: pickFiles)
-        }
+    @ViewBuilder private var pageTools: some View {
+        CaptureKindMenu(draft: draft, blank: isEmpty)
+        if !voice.recording && voice.audioId == nil { IconButton(icon: .wave, help: "说一句", action: startVoice) }
+        IconButton(icon: .img, help: "图片") { pickFiles(types: [.image]) }
+        IconButton(icon: .file, help: "文件") { pickFiles() }
     }
 
-    private func pageTool(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.muted)
-                Text(title)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.ink)
+    @ViewBuilder private var pageSend: some View {
+        if offersThinking {
+            thinkingSwitch
+        } else {
+            HStack(spacing: 4) {
+                Text("换行").font(.ui(12)).foregroundStyle(Palette.sub)
+                Text("⇧⏎").font(.ui(12)).foregroundStyle(Palette.sub)
             }
             .fixedSize()
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .overlay(Capsule().strokeBorder(Palette.line, lineWidth: 1))
-            .contentShape(Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("换行按 Shift 回车")
+            .padding(.trailing, 6)
         }
-        .buttonStyle(.plain)
-        .pointer()
+        sendButton(height: .large)
     }
 
-    private var sendGroup: some View {
-        HStack(spacing: 10) {
-            kindPicker(filled: true)
-                .fixedSize()
-            if offersThinking {
-                modeSwitch
-                    .fixedSize()
+    // MARK: 两处共用
+
+    private func editor(minHeight: CGFloat, maxHeight: CGFloat) -> some View {
+        let size: CGFloat = page ? 17 : 16
+        let spacing: CGFloat = page ? 9 : 7
+        return ZStack(alignment: .topLeading) {
+            if draft.text.isEmpty {
+                Text(draft.chosenKind?.placeholder ?? "记一句，或贴链接")
+                    .font(.ui(size))
+                    .foregroundStyle(Palette.hint)
+                    .allowsHitTesting(false)
             }
-            Button(action: send) {
-                HStack(spacing: 8) {
-                    Text("记下")
-                        .font(Palette.sans(13).weight(.semibold))
-                    Text("⏎")
-                        .font(.system(size: 12, weight: .medium))
+            TextEditor(text: Binding(get: { draft.text }, set: { draft.updateText($0) }))
+                .font(.writing(size))
+                .lineSpacing(spacing)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.hidden)
+                .background(CaptureEditorBridge(
+                    onSubmit: { if canSend { send() } },
+                    onPasteImage: paste,
+                    onCancel: { if voice.recording { cancelRecording() } else { close() } },
+                    onActivity: wake, page: page,
+                    enabled: !page || (!store.showSeekOverlay && !store.showSettingsOverlay)))
+                .focused($focused)
+                // 抵掉系统输入框左右的内边距
+                .padding(.horizontal, -5)
+                .background(alignment: .topLeading) {
+                    Text(draft.text + " ")
+                        .font(.writing(size))
+                        .lineSpacing(spacing)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
+                        .hidden()
+                        .accessibilityHidden(true)
                 }
-                .fixedSize()
-                .foregroundStyle(canSend ? Palette.onGreen : Palette.muted)
-                .padding(.horizontal, 17)
-                .frame(height: 34)
-                .background(Capsule().fill(canSend ? Palette.green : Palette.parchment))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .pointer()
-            .disabled(!canSend)
-            .help("记下（回车；Shift+回车换行）")
-            .accessibilityLabel("记下")
-            .accessibilityIdentifier("capture-send")
+                .frame(minHeight: minHeight, maxHeight: maxHeight)
+                .accessibilityLabel("原始记录")
+                .accessibilityIdentifier("capture-input")
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 7) {
-            BrandMark(size: 18)
-            Text("随手记")
-                .font(Palette.sans(14).weight(.semibold))
-                .foregroundStyle(Palette.ink)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
+    /// 附件和录音。
+    @ViewBuilder private var extras: some View {
+        if !draft.attachments.isEmpty {
+            CaptureAttachments(attachments: $draft.attachments, store: store)
         }
-        .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-        .contentShape(Rectangle())
-        .overlay(WindowDragRegion())
+        if voice.transcribing {
+            HStack(spacing: 10) {
+                WaveSpinner()
+                Text("正在转成文字")
+                Spacer(minLength: 8)
+                ActionButton(title: "停下", face: .quiet, height: .small) { voice.stopTranscription() }
+            }
+        } else if case .notHeard(let title, let detail) = voice.issue {
+            StateCard(icon: .warn, title: title, detail: detail, tone: .field) {
+                ActionButton(title: "再转一次", face: .plain, height: .small, action: transcribe)
+                ActionButton(title: "自己打字", face: .quiet, height: .small, action: typeInstead)
+            }
+        }
+        if voice.audioId != nil, !voice.recording, !voice.transcribing {
+            CaptureRecording(voice: voice, transcribe: transcribe) {
+                voice.clear(removeRecording: true)
+                draft.resetClearingIfBlank()
+            }
+        }
+    }
+
+    @ViewBuilder private var messages: some View {
+        if draft.importingFiles { footnote("正在导入附件") }
+        if let status = voice.status, voice.issue == nil, !voice.recording, !voice.transcribing {
+            footnote(status)
+        }
+        if voice.audioId != nil, !voice.recording, !voice.transcribing, draft.keepBlankBody {
+            footnote("已清空文字，发送后服务器转写不会自动填入正文。")
+        }
+        if let importError { FailureLabel(importError, size: 12) }
+        if draft.persistenceFailed { FailureLabel("草稿还没存进这台 Mac，输入暂时留在这里。", size: 12) }
+        if failed {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    LineIcon(.warn, size: 16, weight: 2)
+                    Text("没存成，字还在这里").font(.ui(13))
+                    Spacer(minLength: 8)
+                    ActionButton(title: "再试一次", face: .plain, height: .small, action: send)
+                }
+                .foregroundStyle(Palette.rust)
+                if let reason = store.storageError ?? store.saveFailure {
+                    footnote(reason)
+                }
+            }
+        } else if let message = store.storageError {
+            FailureLabel(message, size: 12)
+        }
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text).font(.ui(12)).foregroundStyle(Palette.sub).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var listening: some View {
+        CaptureListening(meter: voice.meter, cancel: cancelRecording) { voice.stop(draft.appendTranscript) }
+    }
+
+    private var microphoneCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("浮标还不能用麦克风").font(.ui(15, .semibold)).accessibilityAddTraits(.isHeader)
+            Text("在系统设置里打开后，回来就能说。").font(.ui(13)).foregroundStyle(Palette.body)
+            HStack(spacing: 8) {
+                ActionButton(title: "去打开", face: .solid) {
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                ActionButton(title: "改用打字", face: .quiet, action: typeInstead)
+            }
+            .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var dropZone: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return VStack(spacing: 4) {
+            LineIcon(.tray, size: 26).foregroundStyle(Palette.teal)
+            Text("松手就放进来").font(.ui(13.5, .semibold))
+            Text("一次最多 20 个").font(.ui(12)).foregroundStyle(Palette.sub)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
+        .background(Palette.mint, in: shape)
+        .overlay(shape.strokeBorder(Palette.teal, lineWidth: 1.5))
+        .allowsHitTesting(false)
+    }
+
+    private var thinkingSwitch: some View {
+        Toggle(isOn: $draft.thoughtful) {
+            Text("收下后帮我想想").font(.ui(12.5)).foregroundStyle(Palette.sub)
+        }
+        .toggleStyle(.paperSwitch)
+        .fixedSize()
+        .help("打开后，保存到本机再让模型接着想")
+    }
+
+    private func sendButton(height: ControlHeight) -> some View {
+        Button(action: send) {
+            HStack(spacing: 8) {
+                Text("收下")
+                KeyCap("⏎")
+            }
+            .fixedSize()
+        }
+        .buttonStyle(PaperStyle(face: .solid, height: height))
+        .disabled(!canSend)
+        .help("收下（回车或 ⌘↩；Shift+回车换行）")
+        .accessibilityLabel("收下")
+        .accessibilityIdentifier("capture-send")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(MainView.space)) } action: { sendFrame = $0 }
     }
 
     // MARK: 提醒时间
 
     private var reminderCalendar: Calendar { TodoTime.calendar(TimeZone.current.identifier) }
 
-    /// 文字里的时间随输入更新，过期与否随钟点更新。
-    private func dial(scrolls: Bool) -> some View {
-        TimelineView(.periodic(from: .now, by: 20)) { context in
-            let dial = ReminderDial(value: draft.reminderDate(now: context.date, calendar: reminderCalendar),
-                                    fromText: draft.reminder == .auto, now: context.date, calendar: reminderCalendar,
-                                    set: { draft.reminder = .manual($0) }, clear: { draft.reminder = .off })
-                .padding(18)
-            if scrolls { ScrollView { dial }.scrollIndicators(.never) } else { dial }
-        }
+    private func dial(now: Date) -> some View {
+        ReminderDial(value: draft.reminderDate(now: now, calendar: reminderCalendar),
+                     fromText: draft.reminder == .auto, now: now, calendar: reminderCalendar,
+                     compact: true, set: { draft.reminder = .manual($0) }, clear: { draft.reminder = .off })
+            .capturePopover()
     }
 
+    /// 浮窗里的时间条。文字里的时间随输入更新，过期与否随钟点更新。
     private var reminderChip: some View {
         TimelineView(.periodic(from: .now, by: 20)) { context in
             let date = draft.reminderDate(now: context.date, calendar: reminderCalendar)
-            Button { pickingReminder = true } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(date == nil ? Palette.line : Palette.orange).frame(width: 6, height: 6)
-                    Text(date.map { TodoTime.headline($0, now: context.date, calendar: reminderCalendar) } ?? "定提醒时间")
-                        .font(Palette.sans(12).weight(.semibold))
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-                }
-                .foregroundStyle(Palette.green)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Palette.selected, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .pointer()
-            .popover(isPresented: $pickingReminder, arrowEdge: .bottom) {
-                dial(scrolls: false)
-                    .frame(width: 320)
-                    .background(Palette.paper)
-                    .foregroundStyle(Palette.ink)
-            }
-        }
-    }
-
-    private var editorLimit: CGFloat {
-        voice.recording || voice.audioId != nil || !draft.attachments.isEmpty ? max(60, textHeight) : .infinity
-    }
-
-    private var editor: some View {
-        ZStack(alignment: .topLeading) {
-            if draft.text.isEmpty {
-                Text(draft.chosenKind?.placeholder ?? "记下一件事，或粘贴链接…")
-                    .font(Palette.sans(page ? 17 : 15))
-                    .foregroundStyle(Palette.muted.opacity(0.75))
-                    .padding(.leading, 6)
-                    .allowsHitTesting(false)
-            }
-            TextEditor(text: Binding(get: { draft.text }, set: { draft.updateText($0) }))
-                .font(Palette.sans(page ? 16 : 15))
-                .lineSpacing(page ? 6 : 0)
-                .scrollContentBackground(.hidden)
-                .scrollIndicators(.hidden)
-                .background(CaptureEditorBridge(onSubmit: { if canSend { send() } }, onPasteImage: { image in
-                    guard draft.attachments.count < 20 else { return false }
-                    if let att = try? MediaImport.importPasteboardImage(image, into: store) {
-                        draft.attachments.append(att)
-                        return true
+            let past = date.map { $0 <= context.date } ?? false
+            HStack(spacing: 0) {
+                Button { pickingReminder = true } label: {
+                    HStack(spacing: 6) {
+                        LineIcon(past ? .warn : .bell, size: 14, weight: 2)
+                        Text(date.map { TodoTime.headline($0, now: context.date, calendar: reminderCalendar) + (past ? "，已过去" : "") } ?? "定提醒时间")
                     }
-                    return false
-                }, onCancel: page ? close : nil,
-                   enabled: !page || (!store.showSeekOverlay && !store.showSettingsOverlay)))
-                .focused($focused)
-                .background(alignment: .topLeading) {
-                    if page {
-                        Text(draft.text + " ")
-                            .font(Palette.sans(16))
-                            .lineSpacing(6)
-                            .padding(.horizontal, 5)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { textHeight = $0 }
-                            .hidden()
-                            .accessibilityHidden(true)
-                    }
-                }
-                .frame(minHeight: page ? 60 : 112, maxHeight: page ? editorLimit : 112)
-                .accessibilityLabel("原始记录")
-                .accessibilityIdentifier("capture-input")
-        }
-    }
-
-    private var audioStrip: some View {
-        HStack(spacing: 6) {
-            if voice.recording {
-                Circle()
-                    .fill(Palette.orange)
-                    .frame(width: 7, height: 7)
-                Text("正在录音…")
-                    .font(Palette.sans(12).weight(.medium))
-                    .foregroundStyle(Palette.ink)
-                Spacer()
-                ActionButton(title: "结束录音", icon: "stop.circle", face: .line) {
-                    voice.stop(draft.appendTranscript)
-                }
-            } else if voice.audioId != nil {
-                ActionButton(title: voice.playing ? "停止回听" : "回听录音",
-                             icon: voice.playing ? "stop" : "play",
-                             face: .quiet) {
-                    voice.togglePlayback()
-                }
-                if voice.transcribing {
-                    ActionButton(title: "停止转写", face: .quiet) { voice.stopTranscription() }
-                } else {
-                    ActionButton(title: "转写", face: .quiet) { voice.transcribe(draft.appendTranscript) }
-                }
-                Spacer()
-                CaptureIconButton(title: "移除录音", icon: "trash") {
-                    voice.clear(removeRecording: true)
-                    draft.resetClearingIfBlank()
-                }
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    }
-
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if !voice.recording && voice.audioId == nil {
-                CaptureIconButton(title: "语音输入", icon: "mic", action: startVoice)
-            }
-
-            CaptureIconButton(title: "添加图片或文件", icon: "paperclip", active: !draft.attachments.isEmpty, action: pickFiles)
-
-            if offersThinking { modeSwitch }
-
-            Spacer(minLength: 8)
-
-            kindPicker(filled: false)
-
-            Button(action: send) {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .offset(x: -0.5, y: 0.5)
-                    .foregroundStyle(canSend ? Palette.onGreen : Palette.muted)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        Circle().fill(canSend ? Palette.green : Palette.parchment)
-                    )
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .pointer()
-            .disabled(!canSend)
-            .help("发送（回车；Shift+回车换行）")
-            .accessibilityLabel("发送")
-            .accessibilityIdentifier("capture-send")
-        }
-    }
-
-    private func kindPicker(filled: Bool) -> some View {
-        HStack(spacing: 4) {
-            if draft.isAutoReading {
-                Button("改为想法") { draft.chosenKind = .idea }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 6)
+                    .padding(.leading, 11)
+                    .padding(.trailing, date == nil ? 11 : 4)
                     .frame(height: 28)
                     .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointer()
+                .help("选提醒时间")
+                .popover(isPresented: $pickingReminder, arrowEdge: .bottom) { dial(now: context.date) }
+                if date != nil {
+                    Button { draft.reminder = .off } label: {
+                        LineIcon(.close, size: 13, weight: 2)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                     .pointer()
-                    .help("有链接的内容会存为「阅读」")
-                    .accessibilityIdentifier("capture-kind-idea")
+                    .help("不提醒")
+                    .accessibilityLabel("不提醒")
+                }
             }
-            KindPickerPopover(selection: draft.kind, choose: { draft.chosenKind = $0 }, filled: filled)
+            .font(.ui(12.5, .semibold))
+            .foregroundStyle(past ? Palette.rust : Palette.teal)
+            .background(Palette.mint, in: Capsule())
         }
+    }
+
+    /// 书写页右侧的建议时间。
+    private var reminderBlock: some View {
+        TimelineView(.periodic(from: .now, by: 20)) { context in
+            let now = context.date, calendar = reminderCalendar
+            let date = draft.reminderDate(now: now, calendar: calendar)
+            let past = date.map { $0 <= now } ?? false
+            VStack(alignment: .leading, spacing: 0) {
+                if let date {
+                    let distance = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)).day
+                    let near = distance == 0 ? "今天，" : distance == 1 ? "明天，" : ""
+                    Text(near + TodoTime.format(date, "M 月 d 日 EEE", calendar))
+                        .font(.ui(12)).foregroundStyle(Palette.sub)
+                    Text(TodoTime.format(date, "HH:mm", calendar))
+                        .font(.ui(36, .medium))
+                        .foregroundStyle(past ? Palette.rust : Palette.ink)
+                        .frame(height: 46)
+                    if past { FailureLabel("这个时间已经过去", size: 12) }
+                } else {
+                    Text(draft.reminder == .off ? "这条不提醒" : "还没定时间").font(.ui(15, .semibold))
+                    if draft.reminder == .auto {
+                        Text("文字里写了时间会认出来").font(.ui(12)).foregroundStyle(Palette.sub).padding(.top, 2)
+                    }
+                }
+                HStack(spacing: 6) {
+                    ForEach(QuickTime.options(now: now, calendar: calendar).filter { $0.kind != .hour }) { option in
+                        Button("\(option.title) \(option.detail)") { draft.reminder = .manual(option.date) }
+                            .buttonStyle(ChipStyle())
+                            .fixedSize()
+                    }
+                }
+                .padding(.top, 10)
+                HStack(spacing: 4) {
+                    Button { pickingReminder = true } label: {
+                        HStack(spacing: 6) {
+                            LineIcon(.cal, size: 16, weight: 2)
+                            Text("选别的时间")
+                        }
+                        .fixedSize()
+                    }
+                    .buttonStyle(PaperStyle(face: .plain, height: .small))
+                    .popover(isPresented: $pickingReminder, arrowEdge: .leading) { dial(now: now) }
+                    if draft.reminder != .off {
+                        Button("不提醒") { draft.reminder = .off }
+                            .buttonStyle(PaperStyle(face: .quiet, height: .small))
+                            .fixedSize()
+                    }
+                }
+                .padding(.top, 10)
+                .padding(.leading, -8)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .card(.field)
+        }
+    }
+
+    // MARK: 动作
+
+    /// 回执还挂着时有了新动作：窗口留给下一条。
+    @discardableResult
+    private func wake() -> Bool {
+        guard saved != nil else { return false }
+        saved = nil
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { sink = 0 }
+        return true
     }
 
     private func startVoice() {
@@ -841,41 +709,72 @@ struct CaptureView: View {
         Task { await voice.start() }
     }
 
-    private func pickFiles() {
-        let added = MediaImport.pickFiles(into: store, maxRemaining: max(0, 20 - draft.attachments.count))
+    /// 取消只是不转写，录音留着。
+    private func cancelRecording() { voice.finishRecording() }
+
+    private func transcribe() { voice.transcribe(draft.appendTranscript) }
+
+    private func typeInstead() {
+        voice.issue = nil
+        voice.status = nil
+        focused = true
+    }
+
+    private var room: Int { max(0, 20 - draft.attachments.count) }
+
+    /// 导入失败的原因由 `MediaImport` 写进 `notice`；先清掉，结束后读到的就是这一次的。
+    private func beginImport() {
+        store.notice = nil
+        importError = nil
+    }
+
+    private func pickFiles(types: [UTType] = []) {
+        guard store.isActiveSpace, !draft.importingFiles else { return }
+        guard room > 0 else { importError = "最多 20 个附件。"; return }
+        beginImport()
+        draft.importingFiles = true
+        defer { draft.importingFiles = false }
+        let added = MediaImport.pickFiles(into: store, maxRemaining: room, types: types)
+        guard store.isActiveSpace else {
+            for item in added { try? FileManager.default.removeItem(at: store.attachmentURL(item.id)) }
+            return
+        }
         draft.attachments.append(contentsOf: added)
+        importError = store.notice
     }
 
-    private var modeSwitch: some View {
-        HStack(spacing: 2) {
-            modeOption("仅保存", selected: !draft.thoughtful) { draft.thoughtful = false }
-            modeOption("保存并思考", selected: draft.thoughtful) { draft.thoughtful = true }
+    private func drop(_ providers: [NSItemProvider]) -> Bool {
+        guard store.isActiveSpace, !draft.importingFiles else { return false }
+        let room = room
+        guard room > 0 else { importError = "最多 20 个附件。"; return false }
+        beginImport()
+        let accepted = MediaImport.handleDrop(providers: providers, into: store, maxRemaining: room) { added in
+            draft.attachments.append(contentsOf: added)
+            draft.importingFiles = false
+            importError = providers.count > room ? "最多 20 个附件，多出的没有放进来。" : store.notice
         }
-        .padding(2)
-        .background(Palette.parchment, in: Capsule())
-        .help("默认仅保存，选择「保存并思考」将在保存后自动展开 AI 思考")
+        if accepted {
+            wake()
+            draft.importingFiles = true
+        }
+        return accepted
     }
 
-    private func modeOption(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Palette.sans(12).weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Palette.green : Palette.muted)
-                .padding(.horizontal, 9)
-                .frame(height: 24)
-                .background(
-                    Capsule()
-                        .fill(selected ? Palette.paper : .clear)
-                        .shadow(color: selected ? .black.opacity(0.06) : .clear, radius: 1.5, y: 0.5)
-                )
-                .contentShape(Capsule())
+    private func paste(_ image: NSImage) -> Bool {
+        guard store.isActiveSpace, !draft.importingFiles else { return false }
+        guard room > 0 else { importError = "最多 20 个附件。"; return false }
+        beginImport()
+        do {
+            draft.attachments.append(try MediaImport.importPasteboardImage(image, into: store))
+            return true
+        } catch {
+            importError = error.localizedDescription
+            return false
         }
-        .buttonStyle(.plain)
-        .pointer()
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func send() {
+        guard canSend else { return }
         var remind: Date??
         var manualReminder = false
         if case .manual(let date) = draft.reminder {
@@ -888,25 +787,76 @@ struct CaptureView: View {
             }
             remind = .some(date)
         } else if draft.kind == .task {
-            let now = Date()
-            let calendar = reminderCalendar
-            remind = .some(draft.reminderDate(now: now, calendar: calendar))
+            remind = .some(draft.reminderDate(now: Date(), calendar: reminderCalendar))
         }
         // 语音记录在未手动选择类型且未手动定时间时透传 nil，由服务端转写识别；手动选了类型或时间则明确传值。
-        let outboundKind: Kind?
-        if voice.audioId != nil && draft.chosenKind == nil && !manualReminder {
-            outboundKind = nil
-        } else {
-            outboundKind = draft.kind
+        let outboundKind: Kind? = voice.audioId != nil && draft.chosenKind == nil && !manualReminder ? nil : draft.kind
+        if page { store.captureOrigin = sendFrame }
+        let text = draft.text
+        let count = store.library.entries.count
+        guard store.capture(text, kind: outboundKind, audioId: voice.audioId, attachments: draft.attachments,
+                            thoughtful: draft.thoughtful && offersThinking,
+                            keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page,
+                            remind: remind) else {
+            failed = true
+            return
         }
-        if store.capture(draft.text, kind: outboundKind, audioId: voice.audioId, attachments: draft.attachments,
-                         thoughtful: draft.thoughtful && offersThinking,
-                         keepBlankBody: voice.audioId != nil && draft.keepBlankBody, fromPanel: !page,
-                         remind: remind) {
-            draft.reset()
-            voice.clear(removeRecording: false)
+        failed = false
+        let added = store.library.entries.count > count
+        draft.reset()
+        draft.flush?()
+        voice.clear(removeRecording: false)
+        if page {
             close()
-            Task { await store.sync() }
+        } else {
+            held = false
+            // 同一个链接收过了时什么也没多存，照实说
+            saved = added ? Receipt(title: "收下了", detail: "已存在这台 Mac", text: text)
+                : Receipt(title: "这个链接收过了", detail: "没有重复保存", text: "", added: false)
+            if moves && added { withAnimation(.linear(duration: 1.7)) { sink = 1700 } }
         }
+        Task { await store.sync() }
+    }
+}
+
+/// 收下的那张纸条飞向浮标。只在本机写成之后出现。
+private struct FlyingSlip: View {
+    let text: String
+    @State private var gone = false
+
+    var body: some View {
+        Text(text)
+            .font(.writing(16))
+            .lineLimit(2)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: 300, alignment: .leading)
+            .background(Palette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .fixedSize(horizontal: false, vertical: true)
+            .scaleEffect(gone ? 0.16 : 1)
+            .rotationEffect(.degrees(gone ? 16 : 0))
+            .offset(x: gone ? 196 : 0, y: gone ? -52 : 0)
+            .opacity(gone ? 0 : 1)
+            .onAppear {
+                withAnimation(.timingCurve(0.3, 0, 0.4, 1, duration: 0.52)) { gone = true }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// `delay` 为 nil 时直接到位。
+private struct RiseIn: ViewModifier {
+    let delay: Double?
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown || delay == nil ? 1 : 0)
+            .offset(y: shown || delay == nil ? 0 : 10)
+            .onAppear {
+                guard let delay else { return }
+                withAnimation(.easeOut(duration: 0.26).delay(delay)) { shown = true }
+            }
     }
 }

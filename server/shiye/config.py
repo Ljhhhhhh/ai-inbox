@@ -1,8 +1,10 @@
 """运行配置。全部来自 SHIYE_ 前缀的环境变量，密钥不写日志。"""
+import ipaddress
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,7 +20,36 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 18741
     admin_token: SecretStr | None = None
+    multi_user: bool = False  # 每个用户一个 schema，见 README
     mcp_enabled: bool = False
+    # 只信这些直连地址传来的 X-Forwarded-For，逗号分隔的 IP 或网段；默认不信任
+    trusted_proxies: str = ""
+
+    # 邮箱登录（多用户模式）。强制 TLS：tls 连上即加密，starttls 升级失败就放弃
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_security: Literal["tls", "starttls"] = "tls"
+    smtp_username: str = ""
+    smtp_password: SecretStr | None = None
+    smtp_from: str = ""
+    smtp_ca_file: Path | None = None  # 自签证书的邮件中继才需要
+    login_email_format: Literal["plain", "html"] = "plain"
+    login_email_interval_seconds: int = 60
+    login_email_hourly: int = 5
+    login_email_daily: int = 10  # 自然日；也限住了持续猜码的次数
+    login_ip_hourly: int = 20
+    login_daily: int = 200
+
+    # 多用户模式的费用上限与单价（美元）。启用了付费服务就必须配对应单价
+    site_monthly_budget_usd: float = Field(20, ge=0)
+    ai_price_input: float | None = Field(None, ge=0)  # 每百万 token
+    ai_price_output: float | None = Field(None, ge=0)
+    vision_price_input: float | None = Field(None, ge=0)  # 识图模型与 AI 模型不同时必填
+    vision_price_output: float | None = Field(None, ge=0)
+    stt_price_per_minute: float | None = Field(None, ge=0)
+    social_price_per_call: float | None = Field(None, ge=0)
+    embed_price_input: float | None = Field(None, ge=0)  # 每百万 token
+    ai_max_output_tokens: int = Field(16000, ge=256)  # 多用户模式随请求发送，限住单次费用
     pairing_ttl_minutes: int = 10
     trash_hours: float = 24
     max_attachment_bytes: int = 200 * 1024 * 1024
@@ -120,6 +151,28 @@ class Settings(BaseSettings):
         if v not in REASONING_EFFORTS:
             raise ValueError("SHIYE_VISION_REASONING_EFFORT 只能是空值或 " + " / ".join(REASONING_EFFORTS[1:]))
         return v
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _proxies(cls, v: str) -> str:
+        for part in v.split(","):
+            if part.strip():
+                ipaddress.ip_network(part.strip(), strict=False)
+        return v
+
+    def trusted_networks(self) -> list:
+        return [ipaddress.ip_network(p.strip(), strict=False) for p in self.trusted_proxies.split(",") if p.strip()]
+
+    @model_validator(mode="after")
+    def _multi(self):
+        if not self.multi_user:
+            return self
+        bad = [f"SHIYE_{k.upper()}（会写入服务器本机目录）" for k in ("obsidian_vault", "basic_memory_project") if getattr(self, k)]
+        bad += [f"SHIYE_{k.upper()}={v}（使用运营者个人登录）" for k in ("ai_provider", "vision_provider", "stt_provider", "embed_provider")
+                if (v := getattr(self, k)) in ("grok_cli", "pi_cli")]
+        if bad:
+            raise ValueError("多用户模式不能使用：" + "、".join(bad))
+        return self
 
 
 @lru_cache

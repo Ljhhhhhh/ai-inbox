@@ -147,6 +147,12 @@ def _client(host: str, *, timeout: float | None = None) -> httpx.Client:
     return httpx.Client(transport=t, **kw)
 
 
+def _transport_error(code: str, message: str, cause: Exception, first: bool) -> JobError:
+    e = JobError(code, message, retryable=True)
+    e.unbilled = first and isinstance(cause, (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol, httpx.InvalidURL))
+    return e
+
+
 def _origin(url: str) -> tuple:
     p = urlsplit(url)
     return p.scheme.lower(), (p.hostname or "").lower(), p.port or (443 if p.scheme.lower() == "https" else 80)
@@ -158,10 +164,14 @@ def _get(url: str, headers: dict | None = None, *, timeout: float | None = None,
     t_sec = s.fetch_timeout_seconds if timeout is None else timeout
     deadline = time.monotonic() + t_sec * 2
     origin = _origin(url)
-    for _ in range(6):
+    for hop in range(6):  # hop > 0 时前面的请求已经发出去了
         if cancelled is not None and cancelled.is_set():
             raise Superseded
-        check_url(url)
+        try:
+            check_url(url)
+        except JobError as e:
+            e.unbilled = hop == 0
+            raise
         host = (urlsplit(url).hostname or "").lower()
         # 跳转到其他来源时不带附加请求头（可能含 GitHub 或 TikHub 令牌），换端口或降级到 http 也算
         h = headers if _origin(url) == origin else None
@@ -186,10 +196,10 @@ def _get(url: str, headers: dict | None = None, *, timeout: float | None = None,
                 if gz and buf and not gz.eof:
                     raise JobError("network_error", "页面内容传输不完整。", retryable=True)
                 return r.status_code, r.headers, bytes(buf), url
-        except httpx.TimeoutException:
-            raise JobError("timeout", "页面响应超时。", retryable=True) from None
-        except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error):
-            raise JobError("network_error", "暂时连接不上这个网站。", retryable=True) from None
+        except httpx.TimeoutException as e:
+            raise _transport_error("timeout", "页面响应超时。", e, hop == 0) from None
+        except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error) as e:
+            raise _transport_error("network_error", "暂时连接不上这个网站。", e, hop == 0) from None
     raise JobError("network_error", "页面跳转次数过多。")
 
 
@@ -217,7 +227,11 @@ def post_json(url: str, payload: dict, headers: dict | None = None, *, timeout: 
     s = get_settings()
     t_sec = s.fetch_timeout_seconds if timeout is None else timeout
     deadline = time.monotonic() + t_sec * 2
-    check_url(url)
+    try:
+        check_url(url)
+    except JobError as e:
+        e.unbilled = True
+        raise
     host = (urlsplit(url).hostname or "").lower()
     req_headers = {"Content-Type": "application/json", **(headers or {})}
     try:
@@ -237,10 +251,10 @@ def post_json(url: str, payload: dict, headers: dict | None = None, *, timeout: 
             if gz and buf and not gz.eof:
                 raise JobError("network_error", "页面内容传输不完整。", retryable=True)
             return r.status_code, r.headers, bytes(buf), url
-    except httpx.TimeoutException:
-        raise JobError("timeout", "页面响应超时。", retryable=True) from None
-    except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error):
-        raise JobError("network_error", "暂时连接不上这个网站。", retryable=True) from None
+    except httpx.TimeoutException as e:
+        raise _transport_error("timeout", "页面响应超时。", e, True) from None
+    except (httpx.HTTPError, httpx.InvalidURL, httpcore.NetworkError, zlib.error) as e:
+        raise _transport_error("network_error", "暂时连接不上这个网站。", e, True) from None
 
 
 _SENSITIVE_HEADERS = {"authorization", "cookie", "proxy-authorization", "x-api-key"}
@@ -592,12 +606,25 @@ def _github(url: str) -> Fetched:
         _status(code, hd)
         return body
 
-    if len(parts) >= 4 and parts[2] in ("issues", "pull") and parts[3].isdigit():
+    issue = len(parts) >= 4 and parts[2] in ("issues", "pull") and parts[3].isdigit()
+    blob = len(parts) >= 5 and parts[2] == "blob"
+    if not (issue or blob) and len(parts) > 2 and parts[2] != "tree":
+        return _web(url)
+    # 多用户模式下全站令牌可能读得到运营者的私有仓库：先确认公开，再取内容
+    info, guarded = None, s.multi_user and s.github_token
+    if guarded:
+        info = json.loads(api(""))
+        if info.get("private") is not False:
+            raise JobError("not_found", "仓库不存在或不公开。可以补充正文。")
+    if issue:
         d = json.loads(api(f"/issues/{parts[3]}"))
+        # 转移过的 issue 会重定向到别的仓库（可能是私有的），只认仍在刚确认过的仓库里的
+        if guarded and d.get("repository_url") != info.get("url"):
+            raise JobError("not_found", "仓库不存在或不公开。可以补充正文。")
         paras = paragraphs_from_text(f"# {d['title']}\n\n{d.get('body') or ''}")
         return Fetched(paras, title=d["title"], author=(d.get("user") or {}).get("login"), site_name=f"GitHub · {owner}/{repo}",
                        note="仅含主贴，不含评论。")
-    if len(parts) >= 5 and parts[2] == "blob":
+    if blob:
         path = "/".join(parts[4:])
         raw = api(f"/contents/{quote(path)}?ref={quote(parts[3], safe='')}", "application/vnd.github.raw+json")
         if b"\x00" in raw[:4096]:
@@ -606,9 +633,7 @@ def _github(url: str) -> Fetched:
         if not path.lower().endswith((".md", ".markdown", ".txt", ".rst")):
             text = f"```\n{text}\n```"
         return Fetched(paragraphs_from_text(text), title=f"{repo}/{path}", author=owner, site_name=f"GitHub · {owner}/{repo}")
-    if len(parts) > 2 and parts[2] not in ("tree",):
-        return _web(url)
-    d = json.loads(api(""))
+    d = info or json.loads(api(""))
     facts = [d.get("description") or "没有填写简介。"]
     facts.append("；".join(x for x in (
         d.get("language") and f"主要语言 {d['language']}",

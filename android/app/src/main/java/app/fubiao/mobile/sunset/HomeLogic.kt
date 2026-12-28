@@ -23,18 +23,17 @@ internal fun pullSearchReady(dampedDp: Float): Boolean = dampedDp >= PullToSearc
 /** 下拉搜索指示胶囊文案。 */
 internal fun pullSearchLabel(ready: Boolean): String = if (ready) "松手进入搜索" else "继续下拉，找一页或问一句"
 
-/** 底部悬浮输入条中录音态的诚实提示：写清当前类型与是否主动思考。 */
-internal fun voiceCaptureBannerText(
-    kind: Kind,
-    thinkActive: Boolean,
-    cancelling: Boolean,
-    tapped: Boolean = false,
-): String = when {
+/** 没连过服务器时录音面板里的说明：写清当前类型和怎么结束。连过的在面板里直接选要不要思考。 */
+internal fun voiceCaptureBannerText(kind: Kind, cancelling: Boolean, tapped: Boolean = false): String = when {
     cancelling -> if (tapped) "取消录音" else "松开手指，取消录音"
-    tapped && thinkActive -> "存为「${kind.label}」 · 收下后主动思考"
     tapped -> "存为「${kind.label}」"
-    thinkActive -> "存为「${kind.label}」 · 松手收下并主动思考"
     else -> "存为「${kind.label}」 · 松手收下"
+}
+
+/** 手动选过类型或时间的，录音面板写「存为什么」；没选过类型要等转写后才知道。 */
+internal fun voiceKindNote(draft: QuickDraft): String {
+    val kind = draft.chosen ?: if (draft.remindAt.isNotEmpty() && !draft.remindOff) Kind.task else null
+    return kind?.let { "存为${it.label}" }.orEmpty()
 }
 
 /** 输入框里的提示字：收起时说清能写能说，写字时按类型给个开头。 */

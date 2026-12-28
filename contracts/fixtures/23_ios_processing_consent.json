@@ -1,0 +1,368 @@
+{
+  "name": "23_ios_processing_consent",
+  "title": "按授权处理：能力说明、带范围收录、范围变化后重新确认",
+  "contract_version": "1.0",
+  "notes": [
+    "指纹与提供方信息来自合成配置，只应断言结构。",
+    "第 3 步模拟服务器换了模型，旧指纹被拒绝。"
+  ],
+  "steps": [
+    {
+      "device": "ios",
+      "request": {
+        "method": "GET",
+        "path": "/v1/capabilities",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "ai": {
+            "available": true,
+            "provider": "openai_compatible",
+            "model": "synthetic-stub",
+            "inference_location": "由服务器配置的模型地址",
+            "data_sent": "当前条目的正文与对话，个人背景设置，以及按任务选取的少量相关片段",
+            "reason": null
+          },
+          "transcription": {
+            "available": false,
+            "provider": "none",
+            "model": null,
+            "inference_location": null,
+            "data_sent": null,
+            "reason": "服务器未配置语音转写。"
+          },
+          "semantic_search": {
+            "available": false,
+            "provider": "none",
+            "model": null,
+            "inference_location": null,
+            "data_sent": null,
+            "reason": "未配置向量模型，仅使用全文检索。"
+          },
+          "vision": {
+            "available": true,
+            "provider": "openai_compatible",
+            "model": "synthetic-stub",
+            "inference_location": "由服务器配置的模型地址",
+            "data_sent": "图片附件、帖文配图和视频画面",
+            "reason": null
+          },
+          "knowledge": [
+            {
+              "target": "obsidian",
+              "available": true,
+              "label": "Obsidian",
+              "location": "拾页",
+              "readable": true,
+              "writable": true,
+              "reason": null
+            },
+            {
+              "target": "basic_memory",
+              "available": false,
+              "label": "Basic Memory",
+              "location": null,
+              "readable": false,
+              "writable": false,
+              "reason": "未配置 Basic Memory 项目。"
+            }
+          ],
+          "sources": [
+            {
+              "kind": "wechat",
+              "status": "best_effort",
+              "note": "公开文章可读，触发验证时需补录"
+            },
+            {
+              "kind": "web",
+              "status": "supported",
+              "note": "需要登录或脚本渲染的页面需补录"
+            },
+            {
+              "kind": "x",
+              "status": "best_effort",
+              "note": "优先 FxTwitter（免登录单条帖文与长帖），受限内容需补录"
+            },
+            {
+              "kind": "github",
+              "status": "supported",
+              "note": "公开仓库、文件与议题"
+            },
+            {
+              "kind": "xiaohongshu",
+              "status": "unavailable",
+              "note": "未配置社媒聚合解析服务。"
+            },
+            {
+              "kind": "douyin",
+              "status": "unavailable",
+              "note": "未配置社媒聚合解析服务。"
+            },
+            {
+              "kind": "bilibili",
+              "status": "best_effort",
+              "note": "提取视频简介与公开字幕，无字幕或风控时需补录"
+            }
+          ],
+          "limits": {
+            "max_attachment_bytes": 209715200,
+            "max_chunk_bytes": 8388608,
+            "max_text_chars": 200000
+          },
+          "processing_policy": "storage_only_v1",
+          "storage_only_attachments": true,
+          "processing_scope": "f55ac84fe5aef7f2",
+          "processing_providers": [
+            {
+              "purpose": "analysis",
+              "provider": "openai_compatible",
+              "model": "synthetic-stub",
+              "location": "由服务器配置的地址 model.example",
+              "data_sent": "这条记录的正文与对话，个人背景设置，以及按任务选取的少量相关片段"
+            },
+            {
+              "purpose": "vision",
+              "provider": "openai_compatible",
+              "model": "synthetic-stub",
+              "location": "由服务器配置的地址 model.example",
+              "data_sent": "图片附件、帖文配图和视频画面"
+            },
+            {
+              "purpose": "link_fetch",
+              "provider": "direct",
+              "model": null,
+              "location": "链接所在网站及解析服务",
+              "data_sent": "链接地址"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "2f6b9c01-5a7d-4e38-8c14-b0d3e7a25a40"
+        },
+        "body": {
+          "id": "8e1d4b62-6c3a-4f17-9d25-41b7a0c9e5f2",
+          "text": "周五前把样品寄出去",
+          "captured_at": "2026-12-26T07:00:00Z",
+          "timezone": "Asia/Taipei",
+          "capture_mode": "save_only",
+          "processing_scope": "f55ac84fe5aef7f2"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "8e1d4b62-6c3a-4f17-9d25-41b7a0c9e5f2",
+            "version": 1,
+            "type": "task",
+            "type_source": "auto",
+            "title": "前把样品寄出去",
+            "raw_text": "周五前把样品寄出去",
+            "body_text": "周五前把样品寄出去",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": null,
+            "captured_at": "2026-12-26T07:00:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+            "created_at": "2026-12-26T07:00:01Z",
+            "updated_at": "2026-12-26T07:00:01Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "processing_policy": null,
+            "processing_scope": "f55ac84fe5aef7f2",
+            "transcript_revision": 0,
+            "supplements": [],
+            "source": {
+              "kind": "text",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": {
+              "status": "open",
+              "candidate": {
+                "timezone": "Asia/Taipei",
+                "remind_at": "2027-01-01T01:00:00Z",
+                "explanation": "“周五”按 2027 年 1 月 1 日 09:00 理解，没有写明具体钟点，请确认。",
+                "source_text": "周五",
+                "needs_confirmation": true
+              },
+              "completed_at": null,
+              "reminder": null
+            },
+            "voice_proposals": [],
+            "created_by_agent": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items/8e1d4b62-6c3a-4f17-9d25-41b7a0c9e5f2/processing-consent",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "2f6b9c01-5a7d-4e38-8c14-b0d3e7a25a41"
+        },
+        "body": {
+          "processing_scope": "f55ac84fe5aef7f2"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "processing_scope_changed",
+            "message": "服务器的处理方式已变化，请重新确认后再发送。",
+            "retryable": false,
+            "details": {},
+            "request_id": "e1ff7cbc-0251-4e32-98ca-6ed9451f7e38"
+          }
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items/8e1d4b62-6c3a-4f17-9d25-41b7a0c9e5f2/processing-consent",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "2f6b9c01-5a7d-4e38-8c14-b0d3e7a25a42"
+        },
+        "body": {
+          "processing_scope": "1406bcf56e08a9ab"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "8e1d4b62-6c3a-4f17-9d25-41b7a0c9e5f2",
+          "version": 1,
+          "type": "task",
+          "type_source": "auto",
+          "title": "前把样品寄出去",
+          "raw_text": "周五前把样品寄出去",
+          "body_text": "周五前把样品寄出去",
+          "note": "",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "error": null,
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "manual": false,
+            "message": null,
+            "coverage": "none",
+            "error_code": null,
+            "snapshot_id": null
+          },
+          "analysis": null,
+          "transcription": null,
+          "captured_at": "2026-12-26T07:00:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+          "created_at": "2026-12-26T07:00:01Z",
+          "updated_at": "2026-12-26T07:00:01Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "processing_policy": null,
+          "processing_scope": "1406bcf56e08a9ab",
+          "transcript_revision": 0,
+          "supplements": [],
+          "source": {
+            "kind": "text",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "task": {
+            "status": "open",
+            "candidate": {
+              "timezone": "Asia/Taipei",
+              "remind_at": "2027-01-01T01:00:00Z",
+              "explanation": "“周五”按 2027 年 1 月 1 日 09:00 理解，没有写明具体钟点，请确认。",
+              "source_text": "周五",
+              "needs_confirmation": true
+            },
+            "completed_at": null,
+            "reminder": null
+          },
+          "voice_proposals": [],
+          "created_by_agent": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [],
+          "conflicts": []
+        }
+      }
+    }
+  ]
+}

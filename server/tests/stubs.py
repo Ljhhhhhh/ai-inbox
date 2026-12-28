@@ -131,7 +131,7 @@ def reply(props: set[str], user: str) -> dict:
 
 class Llm(BaseHTTPRequestHandler):
     calls: list[dict] = []
-    mode = "ok"  # ok / error / garbage / unauthorized
+    mode = "ok"  # ok / error / garbage / unauthorized / unpaid / bad_request / rate_limited / length
     cost: float | None = None
     gate: threading.Event | None = None
 
@@ -140,12 +140,13 @@ class Llm(BaseHTTPRequestHandler):
         Llm.calls.append(req)
         if Llm.gate:
             Llm.gate.wait(20)
-        code = {"error": 500, "unauthorized": 401}.get(Llm.mode, 200)
+        code = {"error": 500, "unauthorized": 401, "unpaid": 402, "bad_request": 400, "rate_limited": 429}.get(Llm.mode, 200)
         props = set(req["response_format"]["json_schema"]["schema"]["properties"])
         raw_user = req["messages"][1]["content"]
         user_text = "\n".join(p.get("text", "") for p in raw_user if isinstance(p, dict) and p.get("type") == "text") if isinstance(raw_user, list) else raw_user
         content = "不是 JSON" if Llm.mode == "garbage" else json.dumps(reply(props, user_text), ensure_ascii=False)
-        data = json.dumps({"model": "synthetic-stub", "choices": [{"message": {"content": content}}],
+        data = json.dumps({"model": "synthetic-stub", "choices": [{"message": {"content": content}}
+                                                              | ({"finish_reason": "length"} if Llm.mode == "length" else {})],
                            "usage": {"prompt_tokens": 10, "completion_tokens": 5}
                            | ({"cost": Llm.cost} if Llm.cost is not None else {})}).encode()
         try:

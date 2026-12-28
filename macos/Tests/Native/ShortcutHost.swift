@@ -17,7 +17,7 @@ final class ShortcutHost: NSObject, NSApplicationDelegate {
     init(directory: URL, bundle: URL) { self.directory = directory; self.bundle = bundle }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.title = "拾页快捷键测试宿主"
+        window.title = "浮标快捷键测试宿主"
         input.placeholderString = "合成测试输入"
         input.frame = NSRect(x: 24, y: 86, width: 330, height: 30)
         window.contentView?.addSubview(input)

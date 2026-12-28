@@ -1,23 +1,66 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
+
+/// 只供 `set-…` 截图画板把页面固定在某个状态。
+struct SetBoard {
+    var bottom = false
+    var queue = false
+    var disconnect = false
+    var shortcutEditing = false
+    var shortcutFailed = false
+    var pairingCode = ""
+    var invite: (invite: PairingInvite, code: String, expires: Date)?
+    var inviteProblem: String?
+    var judgment: (loaded: JudgmentConfig, draft: JudgmentConfig)?
+    var judgmentExpanded: String?
+    var judgmentNotice: JudgmentNotice?
+    var unsavedDialog = false
+    var notificationsAllowed: Bool?
+    var emailLogin: EmailLoginFlow?
+    var hostedAccount = false
+    var signOut: SignOutDialogState?
+    var accountDelete: AccountDeleteFlow?
+
+    @MainActor static var current = SetBoard()
+}
 
 struct SettingsOverlayView: View {
+    @ObservedObject var session: AccountSession
     @ObservedObject var store: Store
     let saveShortcut: (UInt32, UInt32, Bool) -> Void
     @State private var key: UInt32 = 49
     @State private var modifiers: UInt32 = 2048
-    @State private var enabled = true
     @State private var editingShortcut = false
+    /// 刚才没注册成功的组合。
+    @State private var rejectedShortcut: String?
     @State private var showQueueDetails = false
     @State private var exporting = false
     @State private var excerptToWithdraw: Excerpt?
     @State private var confirmDisconnect = false
+    @State private var signOutDialog: SignOutDialogState?
+    @State private var signOutWorking = false
+    @State private var signOutFailure: String?
+    @State private var deleteFlow: AccountDeleteFlow?
+    @State private var deleteExportMessage: String?
+    @State private var showPrivacyPolicy = false
+    @State private var privacyServerURL: String?
+    @State private var refreshingAccount = false
     @State private var judgmentHasUnsaved = false
     @State private var pendingLeaveAction: (() -> Void)?
+    @State private var systemAllowed: Bool?
 
     private var isPaired: Bool {
         store.credentials != nil && !store.authBlocked
+    }
+
+    private var isAccountSpace: Bool {
+        session.activeSpace != .default || SetBoard.current.hostedAccount
+    }
+
+    private var showSelfHostedCard: Bool {
+        return store.connectMode == .selfHosted
     }
 
     private var failedOperations: [Intent] {
@@ -28,50 +71,64 @@ struct SettingsOverlayView: View {
         !store.library.intents.isEmpty || !failedOperations.isEmpty
     }
 
-    private var hasSyncIssue: Bool {
-        store.syncStatus != nil || !failedOperations.isEmpty
+    private var hasExcerptIssue: Bool {
+        store.library.excerpts.contains { $0.status == "needs_preview" || $0.writeStatus == "failed" || $0.status == "failed" }
+    }
+
+    private var dialogOpen: Bool {
+        confirmDisconnect || signOutDialog != nil || deleteFlow != nil || showPrivacyPolicy || pendingLeaveAction != nil
     }
 
     var body: some View {
         GeometryReader { geo in
-            let sheetWidth = min(880, max(740, geo.size.width - 64))
-            let sheetHeight = min(640, max(480, geo.size.height - 56))
-
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             ZStack {
-                Palette.veil
+                Palette.scrim
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { attemptClose() }
 
                 HStack(spacing: 0) {
                     leftNav
-                        .frame(width: 196)
-                        .background(Palette.settingsNav)
-
-                    Rectangle()
-                        .fill(Palette.line.opacity(0.85))
-                        .frame(width: 1)
+                        .frame(width: 204)
+                        .background(Palette.field)
 
                     VStack(spacing: 0) {
-                        rightHeader
-                        Rectangle().fill(Palette.line.opacity(0.6)).frame(height: 1)
-                        rightContent
+                        HStack {
+                            Text(store.settingsTab.rawValue)
+                                .font(.ui(18, .semibold))
+                                .foregroundStyle(Palette.ink)
+                                .accessibilityAddTraits(.isHeader)
+                            Spacer()
+                            if store.settingsTab == .sync && !isPaired && showSelfHostedCard {
+                                ActionButton(title: "隐私政策", face: .plain, height: .small) { openPrivacyPolicy() }
+                                    .accessibilityIdentifier("settings-privacy-policy")
+                            }
+                            IconButton(icon: .close, help: "关闭 Esc") { attemptClose() }
+                        }
+                        .padding(.leading, 28)
+                        .padding(.trailing, 20)
+                        .frame(height: 56)
+                        .padding(.top, 4)
+                        content
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Palette.paper)
                 }
-                .frame(width: sheetWidth, height: sheetHeight)
-                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(Palette.line, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: Color.black.opacity(0.22), radius: 42, y: 20)
+                .frame(width: min(880, max(740, geo.size.width - 64)), height: min(640, max(480, geo.size.height - 56)))
+                .background(Palette.paper)
+                .clipShape(shape)
+                .shadow(color: Palette.shadow, radius: 24, y: 12)
+                .disabled(dialogOpen)
+                .environment(\.cursorRectsSuspended, dialogOpen)
+
+                if dialogOpen { dialog }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onExitCommand { attemptClose() }
+        .foregroundStyle(Palette.ink)
+        .onExitCommand { exit() }
+        // 用 ⌘, 打开时焦点不在浮层里，onExitCommand 收不到 Esc
+        .background { ListArrowKeys(move: { _ in false }, escape: { exit(); return true }) }
         .confirmationDialog(
             "撤回此摘录的外部副本？",
             isPresented: Binding(get: { excerptToWithdraw != nil }, set: { if !$0 { excerptToWithdraw = nil } }),
@@ -82,40 +139,43 @@ struct SettingsOverlayView: View {
         } message: { excerpt in
             Text("目标为 \(excerpt.target.label)。外部已编辑的内容会保留，并显示冲突。")
         }
-        .confirmationDialog(
-            "断开这台 Mac 与个人服务器的连接？",
-            isPresented: $confirmDisconnect,
-            titleVisibility: .visible
-        ) {
-            Button("断开设备", role: .destructive) { store.disconnect() }
-            Button("取消", role: .cancel) {}
-        } message: {
-            Text("断开配对仅解绑这台 Mac，不会删除个人服务器上的历史记录与对话。")
-        }
-        .confirmationDialog(
-            "判断与分类有未保存的修改",
-            isPresented: Binding(get: { pendingLeaveAction != nil }, set: { if !$0 { pendingLeaveAction = nil } }),
-            titleVisibility: .visible
-        ) {
-            Button("放弃修改", role: .destructive) {
-                judgmentHasUnsaved = false
-                let action = pendingLeaveAction
-                pendingLeaveAction = nil
-                action?()
-            }
-            Button("继续编辑", role: .cancel) { pendingLeaveAction = nil }
-        } message: {
-            Text("离开当前页将丢弃尚未保存的判断维度或分类修改。")
-        }
         .onAppear {
-            key = store.library.settings.hotKeyCode
-            modifiers = store.library.settings.hotKeyModifiers
-            enabled = store.library.settings.hotKeyEnabled
+            resetShortcutChoice()
             if store.settingsExpandQueue || !failedOperations.isEmpty {
                 showQueueDetails = true
             }
+            #if DEBUG
+            let board = SetBoard.current
+            showQueueDetails = showQueueDetails || board.queue
+            confirmDisconnect = board.disconnect
+            signOutDialog = board.signOut
+            deleteFlow = board.accountDelete
+            editingShortcut = board.shortcutEditing
+            if board.shortcutFailed { rejectedShortcut = "⌘⌥ K" }
+            if board.unsavedDialog { pendingLeaveAction = {} }
+            systemAllowed = board.notificationsAllowed
+            #endif
         }
-        .task { await store.refreshNotifications() }
+        .task {
+            await store.refreshNotifications()
+            await readAuthorization()
+            if isAccountSpace && isPaired {
+                await refreshAccountInBackground()
+            }
+        }
+        .onChange(of: store.settingsTab) { _, tab in
+            if tab == .sync && isAccountSpace && isPaired {
+                Task { await refreshAccountInBackground() }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await readAuthorization() }
+        }
+    }
+
+    private func exit() {
+        guard session.pendingDefaultImport == nil else { return }
+        if dialogOpen { dismissDialog() } else { attemptClose() }
     }
 
     private func attemptClose() {
@@ -123,6 +183,7 @@ struct SettingsOverlayView: View {
     }
 
     private func attemptLeave(_ action: @escaping () -> Void) {
+        guard !session.authenticating, !exporting else { return }
         if store.settingsTab == .judgment && judgmentHasUnsaved {
             pendingLeaveAction = action
         } else {
@@ -130,870 +191,893 @@ struct SettingsOverlayView: View {
         }
     }
 
-    // MARK: - Left Navigation Rail (196pt)
+    private func dismissDialog() {
+        guard !exporting, !signOutWorking, deleteFlow?.deleting != true else { return }
+        confirmDisconnect = false
+        signOutDialog = nil
+        signOutFailure = nil
+        deleteFlow = nil
+        deleteExportMessage = nil
+        showPrivacyPolicy = false
+        privacyServerURL = nil
+        pendingLeaveAction = nil
+    }
+
+    @ViewBuilder
+    private var dialog: some View {
+        Palette.scrim
+            .ignoresSafeArea()
+            .contentShape(Rectangle())
+            .onTapGesture { dismissDialog() }
+        if let signOutDialog {
+            signOutDialogView(signOutDialog)
+        } else if deleteFlow != nil {
+            accountDeleteDialogView
+        } else if showPrivacyPolicy {
+            PrivacyPolicyDialog(
+                webURL: resolvedPrivacyWebURL(),
+                onClose: { dismissDialog() }
+            )
+            .environment(\.cursorRectsSuspended, false)
+        } else if confirmDisconnect {
+            SettingsDialog(title: "断开这台 Mac？", message: "只是不再同步。服务器上的内容不会删，这台 Mac 上的也都留着。") {
+                ActionButton(title: "取消") { confirmDisconnect = false }
+                    .keyboardShortcut(.defaultAction)
+                ActionButton(title: "断开", face: .dangerSolid) {
+                    confirmDisconnect = false
+                    store.disconnect()
+                }
+                .accessibilityIdentifier("disconnect-confirm")
+            }
+        } else {
+            SettingsDialog(title: "改动还没保存", message: "离开这一页，刚才的修改就没了。") {
+                ActionButton(title: "不要了", face: .danger) {
+                    judgmentHasUnsaved = false
+                    let action = pendingLeaveAction
+                    pendingLeaveAction = nil
+                    action?()
+                }
+                ActionButton(title: "接着改", face: .solid) { pendingLeaveAction = nil }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func signOutDialogView(_ state: SignOutDialogState) -> some View {
+        switch state {
+        case .confirmClean:
+            SettingsDialog(
+                title: "退出当前账号？",
+                message: "服务器上的内容不会删，已同步的本机缓存会从这台 Mac 清掉。换别人登录看不到，重新登录会再下载。",
+                error: signOutFailure,
+                width: 400
+            ) {
+                ActionButton(title: "取消", face: .quiet) { dismissDialog() }
+                    .disabled(signOutWorking)
+                ActionButton(title: signOutWorking ? "正在退出…" : "退出登录", face: .dangerSolid) {
+                    performDeleteSignOut()
+                }
+                .disabled(signOutWorking)
+                .accessibilityIdentifier("signout-confirm-delete")
+            }
+        case .clearedAfterWait:
+            SettingsDialog(
+                title: "已全部同步",
+                message: "服务器上的内容不会删，已同步的本机缓存会从这台 Mac 清掉。换别人登录看不到，重新登录会再下载。",
+                error: signOutFailure,
+                width: 400
+            ) {
+                ActionButton(title: "取消", face: .quiet) { dismissDialog() }
+                    .disabled(signOutWorking)
+                ActionButton(title: signOutWorking ? "正在退出…" : "退出登录", face: .dangerSolid) {
+                    performDeleteSignOut()
+                }
+                .disabled(signOutWorking)
+                .accessibilityIdentifier("signout-confirm-delete")
+            }
+        case .confirmPending(let count, let reason):
+            SettingsDialog(
+                title: "还有 \(count) 项操作没传上去",
+                titleColor: Palette.rust,
+                message: "可以等操作上传完成。如果现在退出，未传内容会留在当前账号的本机空间。导出只包含服务器已收到的资料。",
+                error: signOutFailure ?? reason,
+                width: 440
+            ) {
+                ActionButton(title: exporting ? "导出中…" : "导出服务器资料…", face: .quiet) {
+                    exportLibrary()
+                }
+                .disabled(exporting || signOutWorking || store.api == nil)
+                .accessibilityIdentifier("signout-export")
+
+                ActionButton(title: "仍要退出", face: .danger) {
+                    performDeactivateSignOut()
+                }
+                .disabled(signOutWorking || exporting)
+                .accessibilityIdentifier("signout-keep-isolated")
+
+                ActionButton(title: signOutWorking ? "正在同步…" : "等它传完", face: .solid) {
+                    waitAndSyncBeforeSignOut()
+                }
+                .disabled(signOutWorking || exporting)
+                .accessibilityIdentifier("signout-wait-sync")
+            }
+        case .confirmDrafts:
+            SettingsDialog(
+                title: "这台 Mac 上还有草稿",
+                message: "退出后，草稿会留在当前账号的本机空间。重新登录这个账号可继续编辑。",
+                error: signOutFailure,
+                width: 400
+            ) {
+                ActionButton(title: "取消", face: .quiet, action: dismissDialog)
+                    .disabled(signOutWorking)
+                ActionButton(title: "保留并退出", face: .danger, action: performDeactivateSignOut)
+                    .disabled(signOutWorking)
+            }
+        case .unverifiablePending(let reason):
+            SettingsDialog(
+                title: "无法核对未传内容",
+                titleColor: Palette.rust,
+                message: "\(reason) 退出后会保留当前账号的本机空间。导出只包含服务器已收到的资料。",
+                error: signOutFailure,
+                width: 440
+            ) {
+                ActionButton(title: "取消", face: .quiet) { dismissDialog() }
+                .disabled(signOutWorking || exporting)
+                ActionButton(title: exporting ? "导出中…" : "导出服务器资料…", face: .quiet) {
+                    exportLibrary()
+                }
+                .disabled(exporting || signOutWorking || store.api == nil)
+                ActionButton(title: "保留并退出", face: .danger) {
+                    performDeactivateSignOut()
+                }
+                .disabled(signOutWorking || exporting)
+            }
+        }
+    }
+
+    // MARK: - 左栏导航
 
     private var leftNav: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                BrandMark(size: 16)
-                Text("设置")
-                    .font(Palette.title(17.5))
-                    .tracking(1.2)
-                    .foregroundStyle(Palette.green)
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 6)
-            .frame(height: 56)
-
-            VStack(spacing: 4) {
-                ForEach(Store.SettingsTab.allCases) { tab in
-                    SettingsNavRow(
-                        tab: tab,
-                        selected: store.settingsTab == tab,
-                        dotStyle: navDotStyle(for: tab)
-                    ) {
-                        guard store.settingsTab != tab else { return }
-                        attemptLeave { store.settingsTab = tab }
-                    }
+            Text("设置")
+                .font(.ui(18, .semibold))
+                .padding(.horizontal, 10)
+                .padding(.bottom, 14)
+            ForEach(Store.SettingsTab.allCases) { tab in
+                SettingsNavRow(tab: tab, selected: store.settingsTab == tab, mark: mark(for: tab)) {
+                    guard store.settingsTab != tab else { return }
+                    attemptLeave { store.settingsTab = tab }
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.top, 6)
-
-            Spacer(minLength: 16)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(isPaired ? "拾页 macOS · 已配对" : "拾页 macOS · 仅本机")
-                    .font(Palette.sans(11))
-                    .foregroundStyle(Palette.muted)
-                if isPaired, let host = URL(string: store.library.settings.server)?.host {
-                    Text(host)
-                        .font(Palette.sans(10.5))
-                        .foregroundStyle(Palette.muted.opacity(0.78))
-                        .lineLimit(1)
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 16)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 20)
     }
 
-    private func navDotStyle(for tab: Store.SettingsTab) -> SettingsNavRow.DotStyle {
+    private func mark(for tab: Store.SettingsTab) -> SettingsNavRow.Mark {
         switch tab {
-        case .sync:
-            if hasSyncIssue { return .rust }
-            if isPaired { return .green }
-            return .none
-        case .judgment:
-            return judgmentHasUnsaved ? .orange : .none
-        case .reminders:
-            let hasExcerptIssue = store.library.excerpts.contains { $0.status == "needs_preview" || $0.writeStatus == "failed" || $0.status == "failed" }
-            return hasExcerptIssue ? .rust : .none
-        case .general:
-            return .none
+        case .sync: store.syncStatus != nil || !failedOperations.isEmpty ? .warn : .none
+        case .judgment: judgmentHasUnsaved ? .unsaved : .none
+        case .reminders: hasExcerptIssue ? .warn : .none
+        case .general: .none
         }
     }
 
-    // MARK: - Right Header (56pt)
-
-    private var rightHeader: some View {
-        HStack(spacing: 10) {
-            Text(store.settingsTab.rawValue)
-                .font(Palette.title(19))
-                .foregroundStyle(Palette.green)
-            Text(store.settingsTab.subtitle)
-                .font(Palette.sans(12))
-                .foregroundStyle(Palette.muted)
-                .lineLimit(1)
-            Spacer(minLength: 12)
-            Button { attemptClose() } label: {
-                HStack(spacing: 5) {
-                    Text("Esc")
-                        .font(.system(size: 11, weight: .medium))
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                .foregroundStyle(Palette.muted)
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .background(Palette.sidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .pointer()
-            .help("关闭设置 (Esc)")
-        }
-        .padding(.horizontal, 28)
-        .frame(height: 56)
-    }
-
-    // MARK: - Right Content Body
+    // MARK: - 内容
 
     @ViewBuilder
-    private var rightContent: some View {
+    private var content: some View {
         switch store.settingsTab {
-        case .sync:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if isPaired {
-                        pairedServerCard
-                        AddPhoneCard(store: store)
-                    } else {
-                        ConnectServerCard(store: store)
-                    }
-                    queueAndStorageCard
-                    if isPaired {
-                        disconnectFooter
-                    }
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
-                .paperScrollbars()
-            }
-        case .general:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    themePreviewCard
-                    shortcutCard
-                    dailyReviewCard
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
-                .paperScrollbars()
-            }
-        case .judgment:
-            JudgmentSettingsSection(store: store, hasUnsavedChanges: $judgmentHasUnsaved)
-        case .reminders:
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    notificationsCard
-                    excerptsCard
-                }
-                .padding(.horizontal, 28)
-                .padding(.vertical, 22)
-                .paperScrollbars()
-            }
+        case .sync: page { syncPage }
+        case .general: page { generalPage }
+        case .judgment: JudgmentSettingsSection(store: store, hasUnsavedChanges: $judgmentHasUnsaved)
+        case .reminders: page { remindersPage }
         }
     }
 
-    // MARK: - Tab 1: Sync & Device
-
-    private var pairedServerCard: some View {
-        VStack(alignment: .leading, spacing: 15) {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Palette.selected)
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "server.rack")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Palette.green)
-                }
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text("个人服务器")
-                            .font(Palette.sans(15).weight(.semibold))
-                            .foregroundStyle(Palette.ink)
-                        serverOnlinePill
-                    }
-                    HStack(spacing: 6) {
-                        Text(store.library.settings.server)
-                            .textSelection(.enabled)
-                            .accessibilityIdentifier("server-url")
-                        Text("·")
-                        if let last = store.library.settings.lastSync {
-                            Text("上次同步 \(displayDate(last))")
-                        } else {
-                            Text("尚未完成首次同步")
-                        }
-                    }
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                HStack(spacing: 8) {
-                    compactButton(title: exporting ? "导出中…" : "导出资料…", icon: "arrow.down.circle", style: .bordered) {
-                        exportLibrary()
-                    }
-                    .disabled(exporting || store.api == nil)
-
-                    compactButton(title: store.syncing ? "同步中…" : "立即同步", icon: "arrow.clockwise", style: .primary) {
-                        Task { await store.sync() }
-                    }
-                    .disabled(store.syncing)
-                }
-            }
-
-            if let message = store.syncStatus {
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.rust)
-                        .padding(.top, 2)
-                    Text(message)
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.rust)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
-                .background(Palette.warm, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.warmBorder, lineWidth: 1))
-            }
-
-            if let capabilities = store.capabilities {
-                agentCapabilityGrid(capabilities)
-            }
-        }
-        .padding(18)
-        .background(cardBackground)
-    }
-
-    private var serverOnlinePill: some View {
-        let healthy = store.syncStatus == nil
-        return HStack(spacing: 5) {
-            if healthy {
-                Circle().fill(Palette.green).frame(width: 6, height: 6)
-            } else {
-                Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9.5))
-            }
-            Text(!healthy ? "同步需处理" : store.syncing || store.library.settings.lastSync == nil ? "正在同步" : "在线 · 已同步")
-                .font(Palette.sans(11).weight(.medium))
-                .foregroundStyle(healthy ? Palette.green : Palette.rust)
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background(healthy ? Palette.selected : Palette.warm, in: Capsule())
-    }
-
-    private func agentCapabilityGrid(_ cap: ServerCapabilities) -> some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: cap.aiAvailable ? "sparkles" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.rust)
-                    Text(cap.aiAvailable ? "智能体已就绪" : "智能体当前不可用")
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.rust)
-                }
-                Spacer()
-                if let provider = cap.aiProvider, !provider.isEmpty {
-                    Text(provider)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 7)
-                        .frame(height: 20)
-                        .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                }
-            }
-
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("提炼与问答模型")
-                        .font(Palette.sans(11))
-                        .foregroundStyle(Palette.muted)
-                    Text(cap.aiModel ?? (cap.aiAvailable ? "默认模型" : "未配置"))
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-                }
+    private func page<V: View>(@ViewBuilder _ body: () -> V) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0, content: body)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 26)
                 .frame(maxWidth: .infinity, alignment: .leading)
-
-                Rectangle().fill(Palette.line.opacity(0.75)).frame(width: 1, height: 28)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("模型供应方")
-                        .font(Palette.sans(11))
-                        .foregroundStyle(Palette.muted)
-                    Text(cap.aiInferenceLocation ?? "个人服务器")
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(1)
-                }
-                .frame(width: 110, alignment: .leading)
-
-                Rectangle().fill(Palette.line.opacity(0.75)).frame(width: 1, height: 28)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("服务端状态")
-                        .font(Palette.sans(11))
-                        .foregroundStyle(Palette.muted)
-                    Text(cap.aiAvailable ? "自动提炼开启" : (cap.aiReason ?? "已暂停"))
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(cap.aiAvailable ? Palette.green : Palette.rust)
-                        .lineLimit(1)
-                }
-                .frame(width: 108, alignment: .leading)
-            }
-
-            if let dataSent = cap.aiDataSent, !dataSent.isEmpty {
-                Rectangle().fill(Palette.line.opacity(0.55)).frame(height: 1)
-                HStack(alignment: .top, spacing: 8) {
-                    Text("读取边界")
-                        .font(Palette.sans(11.5).weight(.medium))
-                        .foregroundStyle(Palette.muted)
-                    Text(dataSent)
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.ink)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+                .paperScrollbars()
         }
-        .padding(14)
-        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line.opacity(0.85), lineWidth: 1))
+        .defaultScrollAnchor(SetBoard.current.bottom ? .bottom : .top)
     }
 
-    private var queueAndStorageCard: some View {
-        let entryCount = store.pendingEntries.count
-        let opCount = store.library.intents.count
-        let failedCount = failedOperations.count
-        let localOnly = !store.everPaired && failedCount == 0
-        let hasWarning = failedCount > 0
-        let waiting = opCount > 0 && !localOnly
+    // MARK: - 账号与同步
 
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: hasWarning ? "exclamationmark.triangle.fill" : waiting ? "arrow.up.circle" : "checkmark.circle.fill")
-                    .font(.system(size: 14))
-                    .foregroundStyle(hasWarning ? Palette.rust : Palette.green)
+    @ViewBuilder
+    private var syncPage: some View {
+        if isPaired && isAccountSpace {
+            accountSyncPage
+        } else if isPaired {
+            SettingsHeading("你的服务器")
+            serverGroup
 
-                if failedCount > 0 {
-                    Text(store.everPaired ? "离线队列：\(failedCount) 项需处理，\(opCount) 项待同步" : "本机记录：\(failedCount) 项需处理")
-                        .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(Palette.rust)
-                } else if localOnly {
-                    Text(entryCount > 0 ? "本机记录：\(entryCount) 条，都已存好" : "本机记录")
-                        .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                } else if opCount > 0 {
-                    let summary = entryCount > 0 && entryCount != opCount
-                        ? "\(entryCount) 条记录 · \(opCount) 项操作待传"
-                        : "\(opCount) 项操作待传"
-                    Text("离线队列：\(summary)")
-                        .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                } else {
-                    Text("离线队列：0 项待传")
-                        .font(Palette.sans(13.5).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                }
+            SettingsHeading("这台 Mac 上的内容")
+            contentGroup
 
+            SettingsHeading("手机")
+            AddPhoneCard(store: store)
+
+            HStack(spacing: 8) {
+                ActionButton(title: "断开服务器…", face: .danger, height: .small) { confirmDisconnect = true }
+                    .disabled(store.syncing)
+                    .padding(.leading, -11)
                 Spacer(minLength: 8)
+                ActionButton(title: "隐私政策", face: .plain, height: .small) { openPrivacyPolicy() }
+                    .padding(.trailing, -11)
+                    .accessibilityIdentifier("settings-privacy-policy")
+            }
+            .padding(.top, 18)
+        } else {
+            if isAccountSpace {
+                HStack(spacing: 8) {
+                    SettingsLabel("当前账号需要重新登录", AccountQuotaDisplay.displayEmail(store.accountInfo))
+                    ActionButton(title: "退出登录…", face: .danger, height: .small, action: beginSignOut)
+                        .disabled(session.authenticating)
+                        .accessibilityIdentifier("account-sign-out")
+                }
+                .groupedRow(first: true)
+                .rowGroup()
+                .padding(.top, 8)
+            }
+            if showSelfHostedCard {
+                ConnectServerCard(session: session, store: store) {
+                    store.connectMode = .email
+                }
+                .padding(.top, 8)
+            } else {
+                EmailLoginCard(
+                    session: session,
+                    store: store,
+                    onSwitchToSelfHosted: { store.connectMode = .selfHosted },
+                    onOpenPrivacy: { server in openPrivacyPolicy(server: server) }
+                )
+                .padding(.top, 8)
+            }
 
-                if hasQueueItems {
-                    Button(showQueueDetails ? "收起明细" : "查看明细") {
-                        withAnimation(.easeInOut(duration: 0.16)) { showQueueDetails.toggle() }
+            SettingsHeading("这台 Mac 上的内容")
+            contentGroup
+        }
+    }
+
+    @ViewBuilder
+    private var accountSyncPage: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("当前账号")
+                .font(.ui(14, .semibold))
+                .foregroundStyle(Palette.teal)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            ActionButton(title: "退出登录…", face: .danger, height: .small) {
+                beginSignOut()
+            }
+            .disabled(store.syncing || signOutWorking || exporting)
+            .padding(.trailing, -11)
+            .accessibilityIdentifier("account-sign-out")
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+
+        accountGroup
+
+        SettingsHeading("当前额度", "每日额度次日 00:00 重置，每月额度下月 1 日重置")
+        quotaSection
+
+        SettingsHeading("这台 Mac 上的内容")
+        contentGroup
+
+        HStack(spacing: 8) {
+            ActionButton(title: "隐私政策", face: .plain, height: .small) { openPrivacyPolicy() }
+                .padding(.leading, -11)
+                .accessibilityIdentifier("settings-privacy-policy")
+            Spacer(minLength: 8)
+            ActionButton(title: "注销账号…", face: .danger, height: .small) {
+                beginDeleteAccount()
+            }
+            .disabled(store.syncing || signOutWorking || exporting)
+            .padding(.trailing, -11)
+            .accessibilityIdentifier("account-delete-open")
+        }
+        .padding(.top, 14)
+    }
+
+    private var accountGroup: some View {
+        let healthy = store.syncStatus == nil
+        let info = store.accountInfo
+        let email = AccountQuotaDisplay.displayEmail(info)
+        let plan = AccountQuotaDisplay.planLabel(info?.plan ?? "体验")
+        let paused = info.map { $0.servicePaused || $0.monthlyAllowanceUsedUp } ?? false
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if healthy {
+                    Circle().fill(Palette.goodBar).frame(width: 8, height: 8).accessibilityHidden(true)
+                } else {
+                    LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(email)
+                            .font(.ui(13.5, .semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("account-email")
+                        Text(plan)
+                            .font(.ui(12, .semibold))
+                            .fixedSize()
+                            .foregroundStyle(paused ? Palette.rust : Palette.teal)
+                            .padding(.horizontal, 9)
+                            .frame(height: 22)
+                            .background(paused ? Palette.warn : Palette.mint, in: Capsule(style: .circular))
+                            .accessibilityLabel("等级 \(plan)")
+                            .accessibilityIdentifier("account-plan-badge")
                     }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12).weight(.medium))
-                    .foregroundStyle(hasWarning ? Palette.rust : Palette.green)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .pointer()
-
-                    if !failedOperations.isEmpty {
-                        Button {
-                            for op in failedOperations where !(op.action == .upsert && op.previous == nil) {
-                                store.retryHeld(op.id)
+                    if let message = store.syncStatus {
+                        Text(message)
+                            .font(.ui(12))
+                            .foregroundStyle(Palette.rust)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        HStack(spacing: 10) {
+                            Text(store.library.settings.lastSync == nil ? "尚未完成首次同步" : "已同步")
+                            if let lastSync = store.library.settings.lastSync {
+                                Text(AccountQuotaDisplay.syncTimeText(lastSync))
                             }
-                            Task { await store.sync() }
-                        } label: {
-                            Text("全部重试")
-                                .font(Palette.sans(11.5).weight(.semibold))
-                                .foregroundStyle(Palette.onGreen)
-                                .padding(.horizontal, 9)
-                                .frame(height: 24)
-                                .background(Palette.green, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         }
-                        .buttonStyle(.plain)
-                        .pointer()
+                        .font(.ui(12))
+                        .foregroundStyle(Palette.sub)
                     }
+                }
+                Spacer(minLength: 8)
+                ActionButton(title: store.syncing ? "同步中…" : "现在同步", face: .mint, height: .small) {
+                    Task {
+                        await store.sync()
+                        await refreshAccountInBackground()
+                    }
+                }
+                .disabled(store.syncing)
+            }
+            .groupedRow(first: true)
+
+            AddPhoneCard(
+                store: store,
+                title: "手机",
+                subtitle: "用手机上的浮标扫码，连同一账号",
+                embedded: true
+            )
+        }
+        .rowGroup()
+    }
+
+    @ViewBuilder
+    private var quotaSection: some View {
+        if let info = store.accountInfo {
+            let metrics = AccountQuotaDisplay.metrics(for: info)
+            let warnings = AccountQuotaDisplay.warnings(for: info)
+            VStack(spacing: 10) {
+                if !warnings.isEmpty {
+                    ForEach(warnings) { warning in
+                        HStack(alignment: .top, spacing: 10) {
+                            LineIcon(.warn, size: 18, weight: 2)
+                                .foregroundStyle(Palette.rust)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(warning.title)
+                                    .font(.ui(13, .semibold))
+                                    .foregroundStyle(Palette.ink)
+                                Text(warning.detail)
+                                    .font(.ui(12))
+                                    .foregroundStyle(Palette.sub)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Palette.warn, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("quota-warning-\(warning.id)")
+                    }
+                }
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 22), GridItem(.flexible())], spacing: 14) {
+                    ForEach(metrics) { metric in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Text(metric.title)
+                                    .font(.ui(13, .medium))
+                                    .foregroundStyle(Palette.ink)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(metric.valueLabel)
+                                    .font(.ui(12))
+                                    .foregroundStyle(metric.exhausted ? Palette.rust : Palette.sub)
+                                    .lineLimit(1)
+                            }
+                            GeometryReader { bar in
+                                let width = max(0, min(bar.size.width, bar.size.width * metric.ratio))
+                                ZStack(alignment: .leading) {
+                                    Capsule(style: .circular).fill(Palette.line)
+                                    if width > 0 {
+                                        Capsule(style: .circular)
+                                            .fill(metric.exhausted ? Palette.rust : Palette.teal)
+                                            .frame(width: width)
+                                    }
+                                }
+                            }
+                            .frame(height: 6)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(metric.title)，\(metric.valueLabel)")
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.field, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .accessibilityIdentifier("account-quota-grid")
+            }
+        } else {
+            HStack(spacing: 12) {
+                SettingsLabel(refreshingAccount ? "正在获取额度…" : "暂未获取到当前额度", "收录、全文搜索和提醒不受影响")
+                ActionButton(title: refreshingAccount ? "刷新中…" : "刷新", face: .plain, height: .small) {
+                    Task { await refreshAccountInBackground() }
+                }
+                .disabled(refreshingAccount || store.api == nil)
+            }
+            .groupedRow(first: true)
+            .rowGroup()
+        }
+    }
+
+    private var serverGroup: some View {
+        let healthy = store.syncStatus == nil
+        let server = store.library.settings.server
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if healthy {
+                    Circle().fill(Palette.goodBar).frame(width: 8, height: 8).accessibilityHidden(true)
                 } else {
-                    Text(store.everPaired ? "离线收录暂存本机，恢复连接后自动同步" : "收下的内容都存在这台 Mac 上")
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.muted)
+                    LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(server.hasPrefix("https://") ? String(server.dropFirst(8)) : server)
+                        .font(.ui(13.5, .medium))
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                        .accessibilityIdentifier("server-url")
+                    if let message = store.syncStatus {
+                        Text(message).font(.ui(12)).foregroundStyle(Palette.rust)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(store.library.settings.lastSync.map { "上次同步 \(displayDate($0))" } ?? "尚未完成首次同步")
+                            .font(.ui(12)).foregroundStyle(Palette.sub)
+                    }
+                }
+                Spacer(minLength: 8)
+                ActionButton(title: store.syncing ? "同步中…" : "现在同步", height: .small) {
+                    Task { await store.sync() }
+                }
+                .disabled(store.syncing)
+            }
+            .groupedRow(first: true)
+
+            if let capabilities = store.capabilities { capabilityRows(capabilities) }
+        }
+        .rowGroup()
+    }
+
+    @ViewBuilder
+    private func capabilityRows(_ cap: ServerCapabilities) -> some View {
+        HStack(spacing: 12) {
+            SettingsLabel("提炼和问答", cap.aiAvailable ? "已就绪" : "当前不可用")
+            if cap.aiAvailable {
+                Text("自动提炼开着").font(.ui(12)).foregroundStyle(Palette.sub)
+            } else {
+                FailureLabel(cap.aiReason ?? "已暂停", size: 12)
+            }
+        }
+        .groupedRow()
+        if cap.aiModel != nil || cap.aiProvider != nil || cap.aiInferenceLocation != nil {
+            HStack(spacing: 12) {
+                SettingsLabel("模型", [cap.aiProvider, cap.aiModel].compactMap { $0 }.joined(separator: "  "))
+                if let location = cap.aiInferenceLocation {
+                    Text("运行在\(location)").font(.ui(12)).foregroundStyle(Palette.sub)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-            .background(hasWarning ? Palette.warm : .clear)
+            .groupedRow()
+        }
+        if let sent = cap.aiDataSent, !sent.isEmpty {
+            SettingsLabel("会发给模型的内容", sent).groupedRow()
+        }
+    }
 
-            if showQueueDetails && hasQueueItems {
-                Rectangle().fill(Palette.line.opacity(0.6)).frame(height: 1)
-                offlineQueueList
-            }
-
-            Rectangle().fill(Palette.line.opacity(0.6)).frame(height: 1)
-
-            HStack(spacing: 10) {
-                Image(systemName: "folder")
-                    .font(.system(size: 13.5))
-                    .foregroundStyle(Palette.muted)
-                Text("本机目录")
-                    .font(Palette.sans(13).weight(.medium))
-                    .foregroundStyle(Palette.ink)
-                Text(abbreviatedPath(store.directory.path))
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .textSelection(.enabled)
+    private var contentGroup: some View {
+        let count = store.entries.count
+        let waiting = store.library.intents.count
+        let failed = failedOperations.count
+        let status = failed > 0 ? "\(failed) 项需要处理" + (store.everPaired && waiting > 0 ? "，\(waiting) 项操作等着传" : "")
+            : !store.everPaired ? "都已存在这台 Mac 上"
+            : waiting > 0 ? "\(waiting) 项操作等着传" : "没有等着传的操作"
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("\(count) 条记录").font(.ui(13.5, .medium))
+                    if failed > 0 {
+                        FailureLabel(status, size: 12)
+                    } else {
+                        Text(status).font(.ui(12)).foregroundStyle(Palette.sub)
+                    }
+                }
                 Spacer(minLength: 8)
-                compactButton(title: "在访达中显示", style: .bordered) {
+                if hasQueueItems && (store.everPaired || failed > 0) {
+                    Button {
+                        showQueueDetails.toggle()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(showQueueDetails ? "收起" : "看看是哪些")
+                            LineIcon(showQueueDetails ? .up : .down, size: 14, weight: 2)
+                        }
+                    }
+                    .buttonStyle(PaperStyle(face: .plain, height: .small))
+                }
+            }
+            .groupedRow(first: true)
+
+            if showQueueDetails && hasQueueItems && (store.everPaired || failed > 0) { queueRows }
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("放在哪里").font(.ui(13.5, .medium))
+                    Text(store.everPaired ? "断网、断开服务器都还在" : "断网也能用")
+                        .font(.ui(12)).foregroundStyle(Palette.sub)
+                    Text(abbreviatedPath(store.directory.path))
+                        .font(.ui(12)).foregroundStyle(Palette.sub)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                }
+                Spacer(minLength: 8)
+                ActionButton(title: "在访达中显示", icon: .folder, face: .plain, height: .small) {
                     NSWorkspace.shared.activateFileViewerSelecting([store.directory])
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 13)
+            .groupedRow()
+
+            if isPaired {
+                HStack(spacing: 12) {
+                    SettingsLabel("导出一份", "从服务器导出记录、对话、原文与附件，可导入自托管版")
+                    ActionButton(title: exporting ? "导出中…" : "导出资料…", face: .plain, height: .small) {
+                        exportLibrary()
+                    }
+                    .disabled(exporting || store.api == nil)
+                }
+                .groupedRow()
+            }
         }
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .rowGroup()
     }
 
-    private var offlineQueueList: some View {
+    @ViewBuilder
+    private var queueRows: some View {
         let entryIds = Set(store.pendingEntries.map(\.id))
-        let orphanIntents = store.library.intents.filter { !entryIds.contains($0.entryId) }
-        return VStack(alignment: .leading, spacing: 9) {
-            ForEach(store.pendingEntries) { entry in
-                let ops = store.library.intents.filter { $0.entryId == entry.id }
-                let opSummary = ops.map(\.action.label).joined(separator: " · ")
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: "arrow.up.circle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.muted)
-                        .padding(.top, 2)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.title).font(Palette.sans(12.5)).foregroundStyle(Palette.ink).lineLimit(1)
-                        if !ops.isEmpty {
-                            Text("\(ops.count) 项操作：\(opSummary)").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                        }
-                    }
-                    Spacer()
-                    Button("打开") { store.open(entry.id) }
-                        .buttonStyle(.plain)
-                        .font(Palette.sans(12).weight(.medium))
-                        .foregroundStyle(Palette.green)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 3)
-                        .contentShape(Rectangle())
-                        .pointer()
-                }
-            }
-            ForEach(orphanIntents) { intent in
-                HStack(spacing: 8) {
-                    Image(systemName: "arrow.up.circle").font(.system(size: 12)).foregroundStyle(Palette.muted)
-                    Text("独立操作：\(intent.action.label)").font(Palette.sans(12)).foregroundStyle(Palette.muted)
-                    Spacer()
-                }
-            }
-            ForEach(failedOperations) { operation in
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.rust)
-                    Text(operation.error ?? "操作待处理")
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.ink)
-                        .lineLimit(2)
-                    Spacer()
-                    if operation.action == .upsert && operation.previous == nil {
-                        compactButton(title: "查看本机原文", style: .bordered) { store.open(operation.entryId) }
-                    } else {
-                        compactButton(title: "重试", style: .bordered) { store.retryHeld(operation.id) }
+        ForEach(failedOperations) { operation in
+            let entry = store.entries.first { $0.id == operation.entryId }
+            let failedCreate = operation.action == .upsert && operation.previous == nil
+            HStack(spacing: 12) {
+                LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+                SettingsLabel(entry?.displayTitle ?? operation.action.label, operation.error ?? "操作待处理")
+                if entry != nil {
+                    ActionButton(title: failedCreate ? "查看本机原文" : "打开", face: .plain, height: .small) {
+                        store.open(operation.entryId)
                     }
                 }
+                if !failedCreate {
+                    ActionButton(title: "重试", height: .small) { store.retryHeld(operation.id) }
+                }
             }
+            .groupedRow()
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(Palette.paper.opacity(0.6))
+        ForEach(store.pendingEntries) { entry in
+            let ops = store.library.intents.filter { $0.entryId == entry.id }
+            HStack(spacing: 12) {
+                LineIcon(.clock, size: 18, weight: 2).foregroundStyle(Palette.teal)
+                SettingsLabel(entry.displayTitle, "等着传：" + ops.map(\.action.label).joined(separator: "、"))
+                ActionButton(title: "打开", face: .plain, height: .small) { store.open(entry.id) }
+            }
+            .groupedRow()
+        }
+        ForEach(store.library.intents.filter { !entryIds.contains($0.entryId) }) { intent in
+            HStack(spacing: 12) {
+                LineIcon(.clock, size: 18, weight: 2).foregroundStyle(Palette.teal)
+                SettingsLabel(intent.action.label, "等着传")
+            }
+            .groupedRow()
+        }
+        if failedOperations.contains(where: { !($0.action == .upsert && $0.previous == nil) }) {
+            HStack {
+                ActionButton(title: "全部再试一次", icon: .sync, height: .small) {
+                    for op in failedOperations where !(op.action == .upsert && op.previous == nil) {
+                        store.retryHeld(op.id)
+                    }
+                    Task { await store.sync() }
+                }
+                Spacer()
+            }
+            .groupedRow()
+        }
     }
 
-    private var disconnectFooter: some View {
+    // MARK: - 通用与录入
+
+    @ViewBuilder
+    private var generalPage: some View {
+        SettingsHeading("外观", "主窗口、索问和随手记一起换")
         HStack(spacing: 12) {
-            Text("断开配对仅解绑这台 Mac，不会删除服务器上的历史记录与对话。")
-                .font(Palette.sans(12))
-                .foregroundStyle(Palette.muted)
-            Spacer(minLength: 10)
-            Button {
-                confirmDisconnect = true
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "link.badge.minus")
-                        .font(.system(size: 11.5))
-                    Text("断开设备…")
-                        .font(Palette.sans(12).weight(.medium))
-                }
-                .foregroundStyle(Palette.rust)
-                .padding(.horizontal, 11)
-                .frame(height: 28)
-                .background(Palette.warm, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.warmBorder, lineWidth: 1))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .pointer(disabled: store.syncing)
-        }
-        .padding(.horizontal, 4)
-        .padding(.top, 10)
-    }
-
-    // MARK: - Tab 2: General & Capture
-
-    private var themePreviewCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("外观主题")
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                Text("主窗口、索问与随手记浮窗同步切换")
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-            }
-
-            HStack(spacing: 12) {
-                ForEach(ThemeMode.allCases, id: \.self) { mode in
-                    ThemeVisualCard(
-                        mode: mode,
-                        selected: store.library.settings.resolvedThemeMode == mode
-                    ) {
-                        store.updateSettings { $0.themeMode = mode }
-                        NSApp.appearance = mode.nsAppearance
-                    }
+            ForEach(ThemeMode.allCases, id: \.self) { mode in
+                ThemeCard(mode: mode, selected: store.library.settings.resolvedThemeMode == mode) {
+                    store.updateSettings { $0.themeMode = mode }
+                    NSApp.appearance = mode.nsAppearance
                 }
             }
         }
-        .padding(18)
-        .background(cardBackground)
-    }
 
-    private var shortcutCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("全局随手记快捷键")
-                        .font(Palette.sans(14).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                    Text(store.hotKeyStatus.isEmpty ? "在任意应用呼出记事浮窗" : store.hotKeyStatus)
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.muted)
-                }
-                Spacer()
-                Toggle("", isOn: Binding(
-                    get: { enabled },
-                    set: { next in
-                        enabled = next
-                        saveShortcut(key, modifiers, next)
-                    }
-                ))
-                .toggleStyle(.switch)
-                .labelsHidden()
-                .accessibilityLabel("启用全局快捷键")
-                .pointer()
-            }
+        SettingsHeading("随手记")
+        shortcutGroup
 
-            HStack(spacing: 10) {
-                Text(GlobalShortcut.display(store.library.settings))
-                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(enabled ? Palette.green : Palette.muted)
-                    .padding(.horizontal, 10)
-                    .frame(height: 26)
-                    .background(Palette.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                Text("当前组合键")
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                Spacer()
-                Button(editingShortcut ? "收起改键" : "更改快捷键") {
-                    withAnimation(.easeInOut(duration: 0.16)) { editingShortcut.toggle() }
-                }
-                .buttonStyle(.plain)
-                .font(Palette.sans(12).weight(.medium))
-                .foregroundStyle(enabled ? Palette.green : Palette.muted)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-                .pointer(disabled: !enabled)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(Palette.paper, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.line.opacity(0.8), lineWidth: 1))
-
-            if editingShortcut {
-                HStack(spacing: 10) {
-                    Picker("修饰键", selection: $modifiers) {
-                        ForEach(GlobalShortcut.modifiers, id: \.0) { pair in Text(pair.1).tag(pair.0) }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: 170)
-                    .pointer()
-
-                    Picker("按键", selection: $key) {
-                        ForEach(GlobalShortcut.keys, id: \.0) { pair in Text(pair.1).tag(pair.0) }
-                    }
-                    .pickerStyle(.menu)
-                    .frame(maxWidth: 140)
-                    .pointer()
-
-                    Spacer()
-
-                    compactButton(title: "取消", style: .subtle) {
-                        key = store.library.settings.hotKeyCode
-                        modifiers = store.library.settings.hotKeyModifiers
-                        withAnimation(.easeInOut(duration: 0.16)) { editingShortcut = false }
-                    }
-
-                    compactButton(title: "应用快捷键", style: .primary) {
-                        saveShortcut(key, modifiers, enabled)
-                        withAnimation(.easeInOut(duration: 0.16)) { editingShortcut = false }
-                    }
-                }
-                .disabled(!enabled)
-            }
-        }
-        .padding(18)
-        .background(cardBackground)
-    }
-
-    private var dailyReviewCard: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("显示每日回顾")
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                Text("每天首次打开拾页时展示今日回顾")
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-            }
-            Spacer()
+        SettingsHeading("今日回顾")
+        HStack(spacing: 12) {
+            SettingsLabel("每天第一次打开时展示", "看不看都行，随时能关")
             Toggle("", isOn: Binding(
                 get: { store.library.settings.showReview },
                 set: { value in store.updateSettings { $0.showReview = value } }
             ))
-            .toggleStyle(.switch)
+            .toggleStyle(.paperSwitch)
             .labelsHidden()
             .accessibilityLabel("显示每日回顾")
-            .pointer()
         }
-        .padding(18)
-        .background(cardBackground)
+        .groupedRow(first: true)
+        .rowGroup()
     }
 
-    // MARK: - Tab 4: Reminders & Knowledge Base
-
-    private var notificationsCard: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Mac 系统通知")
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                Text(store.notificationStatus)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
+    private var shortcutGroup: some View {
+        let settings = store.library.settings
+        let enabled = settings.hotKeyEnabled
+        // 启动时没注册上：开着但不可用。
+        let unavailable = enabled && !store.hotKeyReady && !store.hotKeyStatus.isEmpty && rejectedShortcut == nil
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                SettingsLabel("在任何应用里都能记", "按快捷键弹出小窗")
+                Toggle("", isOn: Binding(get: { enabled }, set: { apply(key, modifiers, $0) }))
+                    .toggleStyle(.paperSwitch)
+                    .labelsHidden()
+                    .accessibilityLabel("启用全局快捷键")
             }
-            Spacer(minLength: 10)
-            HStack(spacing: 8) {
-                if store.api != nil {
-                    if store.library.settings.isPrimary == true {
-                        HStack(spacing: 5) {
-                            Image(systemName: "bell.badge")
-                                .font(.system(size: 11.5))
-                            Text("这台 Mac 会提醒")
-                                .font(Palette.sans(12).weight(.medium))
-                        }
-                        .foregroundStyle(Palette.green)
-                        .padding(.horizontal, 10)
-                        .frame(height: 28)
-                        .background(Palette.selected, in: Capsule())
+            .groupedRow(first: true)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("快捷键").font(.ui(13.5, .medium))
+                    if unavailable {
+                        FailureLabel(store.hotKeyStatus, size: 12)
                     } else {
-                        compactButton(title: "让这台 Mac 提醒", style: .subtle) {
-                            Task { await store.setPrimaryReminder() }
-                        }
+                        Text(!enabled ? "已关闭" : store.hotKeyReady ? "可以用" : "在任意应用呼出记事浮窗")
+                            .font(.ui(12)).foregroundStyle(Palette.sub)
                     }
                 }
-
-                compactButton(title: "启用系统通知", style: .bordered) {
-                    Task { await store.enableNotifications() }
+                Spacer(minLength: 8)
+                if enabled {
+                    HStack(spacing: 6) {
+                        ForEach(GlobalShortcut.display(settings).split(separator: " ").map(String.init), id: \.self) { KeyCap($0) }
+                    }
+                    .accessibilityElement(children: .combine)
                 }
+                ActionButton(title: editingShortcut ? "收起" : "换一个", face: .plain, height: .small) {
+                    editingShortcut.toggle()
+                    resetShortcutChoice()
+                }
+                .disabled(!enabled)
+            }
+            .groupedRow()
+
+            if editingShortcut && enabled { shortcutEditor }
+
+            if let rejectedShortcut {
+                HStack(spacing: 10) {
+                    LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+                    SettingsLabel("\(rejectedShortcut) 被别的应用占了",
+                                  enabled ? "还在用原来的 \(GlobalShortcut.display(settings))" : "全局快捷键仍然关着")
+                }
+                .groupedRow()
+                .accessibilityElement(children: .combine)
             }
         }
-        .padding(18)
-        .background(cardBackground)
+        .rowGroup()
     }
 
-    private var excerptsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("精选同步记录")
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
+    private var shortcutEditor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("修饰键").font(.ui(12)).foregroundStyle(Palette.sub)
+            HStack(spacing: 6) {
+                ForEach(GlobalShortcut.modifiers, id: \.0) { pair in
+                    Button(pair.1) { modifiers = pair.0 }
+                        .buttonStyle(ChipStyle(selected: modifiers == pair.0))
+                        .accessibilityLabel("修饰键 \(pair.1)")
+                        .accessibilityAddTraits(modifiers == pair.0 ? .isSelected : [])
+                }
+            }
+            Text("按键").font(.ui(12)).foregroundStyle(Palette.sub).padding(.top, 4)
+            HStack(spacing: 6) {
+                ForEach(GlobalShortcut.keys, id: \.0) { pair in
+                    Button(pair.1) { key = pair.0 }
+                        .buttonStyle(ChipStyle(selected: key == pair.0))
+                        .accessibilityLabel("按键 \(pair.1)")
+                        .accessibilityAddTraits(key == pair.0 ? .isSelected : [])
+                }
+            }
+            HStack(spacing: 8) {
+                Text("改成 \(shortcutName(key, modifiers))").font(.ui(12)).foregroundStyle(Palette.sub)
                 Spacer()
-                Text("Obsidian / Basic Memory")
-                    .font(Palette.sans(11.5))
-                    .foregroundStyle(Palette.muted)
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
-
-            Rectangle().fill(Palette.line.opacity(0.6)).frame(height: 1)
-
-            if store.library.excerpts.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "bookmark")
-                        .font(.system(size: 20, weight: .light))
-                        .foregroundStyle(Palette.muted.opacity(0.75))
-                    Text("暂无已确认的摘录")
-                        .font(Palette.sans(13).weight(.medium))
-                        .foregroundStyle(Palette.ink)
-                    Text("在「索问」回答或本条对话中点击「精选」，审核差异后即可同步到外部知识库。")
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.muted)
-                        .multilineTextAlignment(.center)
+                ActionButton(title: "取消", face: .quiet, height: .small) {
+                    resetShortcutChoice()
+                    editingShortcut = false
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
-                .padding(.horizontal, 24)
+                ActionButton(title: "就用这个", face: .solid, height: .small) {
+                    apply(key, modifiers, true)
+                    editingShortcut = false
+                }
+            }
+            .padding(.top, 6)
+        }
+        .padding(.vertical, 4)
+        .groupedRow()
+    }
+
+    private func shortcutName(_ code: UInt32, _ modifiers: UInt32) -> String {
+        var settings = Settings()
+        settings.hotKeyCode = code
+        settings.hotKeyModifiers = modifiers
+        return GlobalShortcut.display(settings)
+    }
+
+    private func resetShortcutChoice() {
+        key = store.library.settings.hotKeyCode
+        modifiers = store.library.settings.hotKeyModifiers
+    }
+
+    /// 保存只在注册成功时写进设置，没写进去就是没成。
+    private func apply(_ code: UInt32, _ modifiers: UInt32, _ enabled: Bool) {
+        let attempted = shortcutName(code, modifiers)
+        saveShortcut(code, modifiers, enabled)
+        let saved = store.library.settings
+        let ok = saved.hotKeyCode == code && saved.hotKeyModifiers == modifiers && saved.hotKeyEnabled == enabled
+        rejectedShortcut = ok ? nil : attempted
+        resetShortcutChoice()
+    }
+
+    // MARK: - 提醒与知识库
+
+    @ViewBuilder
+    private var remindersPage: some View {
+        SettingsHeading("到点提醒")
+        remindersGroup
+        Text(store.notificationStatus)
+            .font(.ui(12)).foregroundStyle(Palette.sub)
+            .textSelection(.enabled)
+            .padding(.top, 6)
+            .padding(.horizontal, 4)
+
+        SettingsHeading("写进知识库的摘录", "Obsidian 或 Basic Memory")
+        excerptGroup
+    }
+
+    private var remindersGroup: some View {
+        let settings = store.library.settings
+        let rings = settings.localNotifications && (settings.serverId == nil || settings.isPrimary == true)
+        return VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                LineIcon(.mac, size: 20).foregroundStyle(Palette.teal)
+                SettingsLabel("这台 Mac 会响", "手机可以同时响，互不影响")
+                Toggle("", isOn: Binding(get: { rings }, set: setRings))
+                    .toggleStyle(.paperSwitch)
+                    .labelsHidden()
+                    .accessibilityLabel("这台 Mac 会响")
+                    .disabled(settings.serverId != nil && store.api == nil)
+            }
+            .groupedRow(first: true)
+
+            HStack(spacing: 12) {
+                LineIcon(.bell, size: 20).foregroundStyle(Palette.teal)
+                SettingsLabel("系统通知", systemAllowed == true ? "已经允许" : "还没允许，到点只在浮标里显示")
+                if systemAllowed == true {
+                    LineIcon(.tick, size: 18, weight: 2.2).foregroundStyle(Palette.teal)
+                } else {
+                    ActionButton(title: "去打开", height: .small) { allowNotifications() }
+                }
+            }
+            .groupedRow()
+        }
+        .rowGroup()
+    }
+
+    private func setRings(_ on: Bool) {
+        Task {
+            if store.api != nil {
+                await store.setPrimaryReminder(on)
+            } else if on {
+                await store.enableNotifications()
             } else {
-                ForEach(Array(store.library.excerpts.enumerated()), id: \.element.id) { index, item in
-                    if index > 0 {
-                        Rectangle().fill(Palette.line.opacity(0.55)).frame(height: 1).padding(.horizontal, 18)
-                    }
-                    HStack(alignment: .center, spacing: 14) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 7) {
-                                Text(item.destination ?? item.text)
-                                    .font(Palette.sans(13).weight(.semibold))
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
-                                excerptBadge(item)
-                            }
-                            if item.destination != nil {
-                                Text(item.text)
-                                    .font(Palette.sans(11.5))
-                                    .foregroundStyle(Palette.muted)
-                                    .lineLimit(1)
-                            }
-                            if let error = item.error {
-                                FailureLabel(error, size: 11.5)
-                            }
-                        }
-
-                        Spacer(minLength: 8)
-
-                        HStack(spacing: 6) {
-                            if item.status == "needs_preview" {
-                                compactButton(title: "核对差异", style: .bordered) { store.excerptDraft = item }
-                            } else if item.writeStatus == "failed" || item.status == "failed" {
-                                compactButton(title: "重试写入", style: .bordered) { Task { await store.retryExcerpt(item) } }
-                            }
-                            if item.status != "withdrawing",
-                               item.status == "synced" || ["written", "conflict"].contains(item.writeStatus ?? "") {
-                                compactButton(title: "撤回副本…", style: .subtle) { excerptToWithdraw = item }
-                                    .disabled(store.api == nil)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 13)
-                }
+                store.updateSettings { $0.localNotifications = false }
+                await store.refreshNotifications()
             }
         }
-        .background(cardBackground)
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func excerptBadge(_ item: Excerpt) -> some View {
-        let isWarn = item.status == "needs_preview" || item.status == "failed" || item.writeStatus == "failed" || item.writeStatus == "conflict"
-        return HStack(spacing: 4) {
-            if isWarn { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 9)) }
-            Text("\(item.target.label) · \(excerptStatus(item.status))")
-        }
-            .font(Palette.sans(10.5).weight(.medium))
-            .foregroundStyle(isWarn ? Palette.rust : Palette.green)
-            .padding(.horizontal, 7)
-            .frame(height: 19)
-            .background(isWarn ? Palette.warm : Palette.selected, in: Capsule())
-    }
-
-    // MARK: - Helpers
-
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(Palette.elevated)
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Palette.line.opacity(0.9), lineWidth: 1)
-            )
-    }
-
-    private enum CompactButtonStyle { case primary, bordered, subtle }
-
-    private func compactButton(
-        title: String,
-        icon: String? = nil,
-        style: CompactButtonStyle,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                Text(title)
-                    .font(Palette.sans(12).weight(style == .primary ? .semibold : .medium))
+    private func allowNotifications() {
+        Task {
+            await store.enableNotifications()
+            await readAuthorization()
+            // 以前拒绝过就不会再弹窗，只能去系统设置。
+            if systemAllowed == false,
+               let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                NSWorkspace.shared.open(url)
             }
-            .foregroundStyle(style == .primary ? Palette.onGreen : style == .bordered ? Palette.green : Palette.muted)
-            .padding(.horizontal, 11)
-            .frame(height: 29)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(style == .primary ? Palette.green : style == .bordered ? Palette.paper : .clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(style == .primary ? .clear : Palette.line, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .pointer()
     }
 
-    private func abbreviatedPath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
-        return path
+    private func readAuthorization() async {
+        // 隔离资料库和没有包标识的进程取不到系统通知中心。
+        guard !store.isolated, !store.fixture, Bundle.main.bundleIdentifier != nil else { return }
+        let status = await SystemNotifications(center: .current()).authorization()
+        systemAllowed = status == .authorized || status == .provisional
     }
 
-    private func exportLibrary() {
-        guard let api = store.api else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.zip]
-        panel.nameFieldStringValue = "拾页资料.zip"
-        panel.message = "导出服务器上的条目、对话、原文快照和附件。"
-        guard let window = NSApp.keyWindow else { return }
-        exporting = true
-        panel.beginSheetModal(for: window) { result in
-            guard result == .OK, let destination = panel.url else { exporting = false; return }
-            Task {
-                defer { exporting = false }
-                do {
-                    try await api.export(to: destination)
-                    store.notice = "资料已导出到「\(destination.lastPathComponent)」。"
-                } catch { store.notice = "导出失败。\(error.localizedDescription)" }
+    private var excerptGroup: some View {
+        VStack(spacing: 0) {
+            if store.library.excerpts.isEmpty {
+                SettingsLabel("还没有写过摘录", "在「索问」回答或对话里点「精选」，核对差异后写进知识库。")
+                    .groupedRow(first: true)
+            }
+            ForEach(Array(store.library.excerpts.enumerated()), id: \.element.id) { index, item in
+                excerptRow(item).groupedRow(first: index == 0)
+            }
+        }
+        .rowGroup()
+    }
+
+    private func excerptRow(_ item: Excerpt) -> some View {
+        let changed = item.status == "needs_preview" || item.writeStatus == "conflict"
+        let failed = item.writeStatus == "failed" || item.status == "failed" || item.status == "partial"
+        let status = item.status == "needs_preview" ? "待核对差异" : item.writeStatus == "conflict" ? "那边改过了"
+            : failed ? "写入没成功" : excerptStatus(item.status)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text).font(.ui(13.5, .medium)).lineLimit(1)
+                Text([item.target.label, item.destination].compactMap { $0 }.joined(separator: "  "))
+                    .font(.ui(12)).foregroundStyle(Palette.sub).lineLimit(1)
+                if let error = item.error { FailureLabel(error, size: 12) }
+            }
+            Spacer(minLength: 8)
+            if changed || failed {
+                FailureLabel(status, size: 12)
+                    .fixedSize()
+            } else {
+                Text(status).font(.ui(12)).foregroundStyle(Palette.sub)
+            }
+            if item.status == "needs_preview" {
+                ActionButton(title: "对照看看", face: .plain, height: .small) { store.excerptDraft = item }
+            } else if item.writeStatus == "failed" || item.status == "failed" {
+                ActionButton(title: "再试一次", face: .plain, height: .small) { Task { await store.retryExcerpt(item) } }
+            }
+            if item.status != "withdrawing", item.status == "synced" || ["written", "conflict"].contains(item.writeStatus ?? "") {
+                ActionButton(title: "撤回…", face: .quiet, height: .small) { excerptToWithdraw = item }
+                    .disabled(store.api == nil)
             }
         }
     }
@@ -1003,52 +1087,354 @@ struct SettingsOverlayView: View {
         case "synced": "已写入"
         case "writing": "正在写入"
         case "withdrawing": "正在撤回"
-        case "needs_preview": "待核对差异"
-        case "failed", "partial": "写入待处理"
         case "withdrawn": "已撤回"
         default: "待同步"
+        }
+    }
+
+    // MARK: - 其他
+
+    private func refreshAccountInBackground() async {
+        guard !store.fixture, !refreshingAccount, isAccountSpace, isPaired else { return }
+        refreshingAccount = true
+        defer { refreshingAccount = false }
+        _ = try? await store.refreshAccount()
+    }
+
+    private func beginSignOut() {
+        signOutFailure = nil
+        let result = Result { try session.pendingUploadSummary() }
+        signOutDialog = SignOutDialogState.resolve(summaryResult: result)
+    }
+
+    private func performDeleteSignOut() {
+        guard !signOutWorking, !exporting, session.store === store else { return }
+        signOutWorking = true
+        signOutFailure = nil
+        let space = session.activeSpace
+        Task {
+            defer { signOutWorking = false }
+            do {
+                try await session.deleteSpace(space, confirmPendingUploads: false)
+                signOutDialog = nil
+            } catch {
+                signOutFailure = error.localizedDescription
+            }
+        }
+    }
+
+    private func performDeactivateSignOut() {
+        guard !signOutWorking, !exporting, session.store === store else { return }
+        signOutWorking = true
+        signOutFailure = nil
+        Task {
+            defer { signOutWorking = false }
+            do {
+                try await session.deactivateCurrentSpace(clearCredentials: true)
+                signOutDialog = nil
+            } catch {
+                signOutFailure = error.localizedDescription
+            }
+        }
+    }
+
+    private func waitAndSyncBeforeSignOut() {
+        guard !signOutWorking, !exporting, session.store === store else { return }
+        signOutWorking = true
+        signOutFailure = nil
+        Task {
+            defer { signOutWorking = false }
+            // 若后台同步正在进行，先等它结束，再尝试补发一次并重算未传数量。
+            var waited = 0
+            while store.syncing && waited < 50 {
+                try? await Task.sleep(for: .milliseconds(100))
+                waited += 1
+            }
+            if !store.syncing {
+                await store.sync()
+            }
+            guard session.store === store else { return }
+            let result = Result { try session.pendingUploadSummary() }
+            let fallback = failedOperations.first?.error ?? store.syncStatus
+            signOutDialog = SignOutDialogState.afterWaitSync(summaryResult: result, fallbackReason: fallback)
+        }
+    }
+
+    private func openPrivacyPolicy(server: String? = nil) {
+        let trimmed = server?.trimmingCharacters(in: .whitespacesAndNewlines)
+        privacyServerURL = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        showPrivacyPolicy = true
+    }
+
+    private func resolvedPrivacyWebURL() -> URL? {
+        if let privacyServerURL, let url = AccountPrivacyPolicy.webURL(for: privacyServerURL) {
+            return url
+        }
+        let configuredServer = store.library.settings.server.trimmingCharacters(in: .whitespacesAndNewlines)
+        if configuredServer != Settings.localServer || store.everPaired,
+           let url = AccountPrivacyPolicy.webURL(for: configuredServer) {
+            return url
+        }
+        if let hosted = HostedServiceConfig.resolvedServerURL() {
+            return AccountPrivacyPolicy.webURL(for: hosted)
+        }
+        return nil
+    }
+
+    private func beginDeleteAccount() {
+        guard isAccountSpace && isPaired else { return }
+        deleteExportMessage = nil
+        deleteFlow = AccountDeleteFlow(boundEmail: store.accountInfo?.email)
+    }
+
+    @ViewBuilder
+    private var accountDeleteDialogView: some View {
+        let binding = Binding<AccountDeleteFlow>(
+            get: { deleteFlow ?? AccountDeleteFlow(boundEmail: store.accountInfo?.email) },
+            set: { deleteFlow = $0 }
+        )
+        AccountDeleteDialog(
+            flow: binding,
+            exporting: exporting,
+            canExport: store.api != nil,
+            exportMessage: deleteExportMessage,
+            onExport: {
+                deleteExportMessage = nil
+                exportLibrary { result in
+                    switch result {
+                    case .success(let filename):
+                        deleteExportMessage = "已导出到「\(filename)」。"
+                    case .failure(let error):
+                        deleteExportMessage = "导出失败。\(error.localizedDescription)"
+                    }
+                }
+            },
+            onCancel: { dismissDialog() },
+            onConfirm: { performDeleteAccount() }
+        )
+        .environment(\.cursorRectsSuspended, false)
+    }
+
+    private func performDeleteAccount() {
+        guard !exporting, session.store === store, var flow = deleteFlow, flow.canSubmit else { return }
+        flow.deleting = true
+        flow.error = nil
+        deleteFlow = flow
+        let confirm = flow.confirmText
+        let email = flow.emailToSend
+        Task {
+            do {
+                _ = try await session.deleteCurrentAccount(confirm: confirm, email: email)
+                deleteFlow = nil
+                deleteExportMessage = nil
+                session.store.notice = "账号已注销，数据已清除"
+                session.store.showSettingsOverlay = false
+            } catch {
+                guard var current = deleteFlow else { return }
+                current.deleting = false
+                current.error = current.mapError(error)
+                deleteFlow = current
+            }
+        }
+    }
+
+    private func abbreviatedPath(_ path: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        if path.hasPrefix(home) { return "~" + path.dropFirst(home.count) }
+        return path
+    }
+
+    private func exportLibrary(onFinished: ((Result<String, Error>) -> Void)? = nil) {
+        guard !exporting, session.store === store, let api = store.api else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.zip]
+        panel.nameFieldStringValue = "浮标资料.zip"
+        panel.message = "导出服务器已收到的资料，可导入自托管版。未同步的本机内容仍留在这台 Mac。"
+        guard let window = NSApp.keyWindow else { return }
+        exporting = true
+        panel.beginSheetModal(for: window) { result in
+            guard result == .OK, let destination = panel.url, session.store === store,
+                  store.api?.token == api.token, store.api?.base == api.base else { exporting = false; return }
+            Task {
+                defer { exporting = false }
+                do {
+                    try await api.export(to: destination)
+                    store.notice = "资料已导出到「\(destination.lastPathComponent)」。"
+                    onFinished?(.success(destination.lastPathComponent))
+                } catch {
+                    let safeError = SecretRedaction.sanitizeError(error, secrets: [api.token])
+                    store.notice = "导出失败。\(safeError.localizedDescription)"
+                    onFinished?(.failure(safeError))
+                }
+            }
         }
     }
 }
 
 typealias SettingsView = SettingsOverlayView
 
-// MARK: - Settings Nav Row & Visual Theme Preview Card
+// MARK: - 设置里的共用部件
+
+struct SettingsHeading: View {
+    let title: String
+    var note: String?
+
+    init(_ title: String, _ note: String? = nil) {
+        self.title = title
+        self.note = note
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.ui(14, .semibold)).foregroundStyle(Palette.teal).accessibilityAddTraits(.isHeader)
+            if let note { Text(note).font(.ui(12)).foregroundStyle(Palette.sub) }
+        }
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+}
+
+/// 一行的标题和说明，占满剩余宽度。
+struct SettingsLabel: View {
+    let title: String
+    let detail: String
+
+    init(_ title: String, _ detail: String = "") {
+        self.title = title
+        self.detail = detail
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.ui(13.5, .medium)).lineLimit(2)
+            if !detail.isEmpty {
+                Text(detail).font(.ui(12)).foregroundStyle(Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// 输入框。`raised` 用在浅灰分组里。出错时红色描边，调用方同时给出文字。
+struct SettingsField: View {
+    let prompt: String
+    @Binding var text: String
+    var secure = false
+    var raised = false
+    var invalid = false
+    var lines: ClosedRange<Int>?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Group {
+            if secure {
+                SecureField(prompt, text: $text)
+            } else if let lines {
+                TextField(prompt, text: $text, axis: .vertical).lineLimit(lines)
+            } else {
+                TextField(prompt, text: $text)
+            }
+        }
+        .textFieldStyle(.plain)
+        .font(.writing(13.5))
+        .foregroundStyle(Palette.ink)
+        .focused($focused)
+        .padding(.horizontal, 13)
+        .padding(.vertical, 8)
+        .background(raised ? Palette.raised : Palette.field, in: shape)
+        .overlay {
+            if focused {
+                shape.stroke(Palette.teal, lineWidth: 2).allowsHitTesting(false)
+            } else if invalid {
+                shape.strokeBorder(Palette.rust, lineWidth: 1.5).allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+struct SettingsDialog<Buttons: View>: View {
+    let title: String
+    var titleColor: Color = Palette.ink
+    let message: String
+    var error: String?
+    var width: CGFloat = 360
+    @ViewBuilder var buttons: () -> Buttons
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.ui(18, .semibold))
+                .foregroundStyle(titleColor)
+                .accessibilityAddTraits(.isHeader)
+            ViewThatFits(in: .vertical) {
+                detail
+                ScrollView { detail.paperScrollbars() }
+                    .frame(maxHeight: 300)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                buttons()
+            }
+            .padding(.top, 10)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .frame(width: width)
+        .background(Palette.paper, in: shape)
+        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        .shadow(color: Palette.shadow, radius: 24, y: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .environment(\.cursorRectsSuspended, false)
+    }
+
+    private var detail: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(message).font(.ui(13.5)).foregroundStyle(Palette.body)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error, !error.isEmpty {
+                FailureLabel(error, size: 12.5)
+                    .padding(.top, 4)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
 
 private struct SettingsNavRow: View {
-    enum DotStyle { case none, green, orange, rust }
+    enum Mark { case none, unsaved, warn }
 
     let tab: Store.SettingsTab
     let selected: Bool
-    let dotStyle: DotStyle
+    let mark: Mark
     let action: () -> Void
     @State private var hovered = false
 
+    private var icon: Icon {
+        switch tab {
+        case .sync: .sync
+        case .general: .gear
+        case .judgment: .judge
+        case .reminders: .bell
+        }
+    }
+
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: tab.icon)
-                    .font(.system(size: 13, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected || hovered ? Palette.green : Palette.muted)
-                    .frame(width: 16)
-                Text(tab.rawValue)
-                    .font(Palette.sans(13).weight(selected ? .semibold : .medium))
-                    .foregroundStyle(selected || hovered ? Palette.green : Palette.ink)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                switch dotStyle {
-                case .green:
-                    ZStack {
-                        Circle().fill(Palette.dotHalo).frame(width: 12, height: 12)
-                        Circle().fill(Palette.green).frame(width: 6, height: 6)
-                    }
-                case .orange:
-                    Circle().fill(Palette.orange).frame(width: 6.5, height: 6.5)
-                case .rust:
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Palette.rust)
-                        .accessibilityLabel("需处理")
+            HStack(spacing: 10) {
+                LineIcon(icon, size: 17).foregroundStyle(Palette.teal)
+                Text(tab.rawValue).font(.ui(13, selected ? .semibold : .regular)).lineLimit(1)
+                Spacer(minLength: 2)
+                switch mark {
+                case .unsaved:
+                    Circle().fill(Palette.dueInk).frame(width: 7, height: 7).accessibilityLabel("未保存")
+                case .warn:
+                    LineIcon(.warn, size: 14, weight: 2).foregroundStyle(Palette.rust)
+                        .accessibilityHidden(false).accessibilityLabel("需处理")
                 case .none:
                     EmptyView()
                 }
@@ -1056,129 +1442,272 @@ private struct SettingsNavRow: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
             .frame(height: 36)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(selected ? Palette.elevated : (hovered ? Palette.sidebarHover : .clear))
-                    .shadow(color: selected ? Color.black.opacity(0.06) : .clear, radius: 3, y: 1)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(selected ? Palette.line : .clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background {
+                if selected {
+                    shape.fill(Palette.raised).shadow(color: Palette.shadow.opacity(0.6), radius: 2, y: 1)
+                } else if hovered {
+                    shape.fill(Palette.hover)
+                }
+            }
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
+        .modifier(FocusRing(shape: shape))
         .onHover { hovered = $0 }
         .pointer()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
-private struct ThemeVisualCard: View {
+/// 外观三选一。预览就是真的日夜两套海景。
+private struct ThemeCard: View {
     let mode: ThemeMode
     let selected: Bool
     let action: () -> Void
-    @State private var hovered = false
-
-    private var title: String {
-        switch mode {
-        case .system: "跟随系统"
-        case .light: "日间宣纸"
-        case .dark: "暗夜松墨"
-        }
-    }
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 8) {
-                previewGraphic
-                    .frame(height: 52)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(Palette.line, lineWidth: 1)
-                    )
-
-                HStack(spacing: 4) {
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(Palette.green)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    switch mode {
+                    case .system:
+                        preview(night: false)
+                        preview(night: true)
+                    case .light: preview(night: false)
+                    case .dark: preview(night: true)
                     }
-                    Text(title)
-                        .font(Palette.sans(12).weight(selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? Palette.green : Palette.muted)
                 }
+                .frame(height: 76)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .accessibilityHidden(true)
+                HStack(spacing: 6) {
+                    if selected { LineIcon(.tick, size: 14, weight: 2.6).foregroundStyle(Palette.teal) }
+                    Text(mode.label).font(.ui(13, selected ? .semibold : .regular))
+                }
+                .frame(height: 30)
             }
-            .padding(9)
+            .padding(4)
             .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(selected ? Palette.selected.opacity(0.65) : hovered ? Palette.paper : Palette.paper.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(selected ? Palette.green : Palette.line, lineWidth: selected ? 1.5 : 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(shape.strokeBorder(selected ? Palette.teal : Palette.stroke, lineWidth: selected ? 2 : 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .modifier(FocusRing(shape: shape))
         .pointer()
+        .accessibilityLabel(mode.label)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder
-    private var previewGraphic: some View {
-        switch mode {
-        case .system:
-            HStack(spacing: 0) {
+    private func preview(night: Bool) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .topLeading) {
+                SeaArtwork(config: SeaConfig(width: geo.size.width, height: 44, scale: 0.24, anchor: 78,
+                                             night: night ? 1 : 0))
                 VStack(alignment: .leading, spacing: 5) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 20/255, green: 62/255, blue: 53/255)).frame(width: 24, height: 4)
-                    RoundedRectangle(cornerRadius: 1.5).fill(Color(red: 207/255, green: 218/255, blue: 208/255)).frame(width: 34, height: 3)
-                    Spacer()
+                    Capsule().fill(Palette.ink.opacity(0.8)).frame(width: geo.size.width * 0.6, height: 4)
+                    Capsule().fill(Palette.sub.opacity(0.6)).frame(width: geo.size.width * 0.4, height: 4)
                 }
-                .padding(7)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Color(red: 252/255, green: 251/255, blue: 246/255))
-
-                VStack(alignment: .leading, spacing: 5) {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 140/255, green: 197/255, blue: 179/255)).frame(width: 24, height: 4)
-                    RoundedRectangle(cornerRadius: 1.5).fill(Color(red: 42/255, green: 59/255, blue: 53/255)).frame(width: 34, height: 3)
-                    Spacer()
-                }
-                .padding(7)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(Color(red: 17/255, green: 24/255, blue: 22/255))
+                .padding(.horizontal, 10)
+                .padding(.top, 9)
+                .frame(width: geo.size.width, height: 32, alignment: .topLeading)
+                .background(Palette.paper, in: UnevenRoundedRectangle(topLeadingRadius: 8, topTrailingRadius: 8))
+                .offset(y: 44)
             }
-        case .light:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 20/255, green: 62/255, blue: 53/255)).frame(width: 34, height: 4)
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 218/255, green: 83/255, blue: 43/255)).frame(width: 12, height: 4)
-                }
-                RoundedRectangle(cornerRadius: 2).fill(Color(red: 207/255, green: 218/255, blue: 208/255)).frame(width: 68, height: 3.5)
-                RoundedRectangle(cornerRadius: 2).fill(Color(red: 227/255, green: 238/255, blue: 230/255)).frame(width: 48, height: 3.5)
-                Spacer()
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Color(red: 252/255, green: 251/255, blue: 246/255))
-        case .dark:
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 140/255, green: 197/255, blue: 179/255)).frame(width: 34, height: 4)
-                    Spacer()
-                    RoundedRectangle(cornerRadius: 2).fill(Color(red: 235/255, green: 111/255, blue: 73/255)).frame(width: 12, height: 4)
-                }
-                RoundedRectangle(cornerRadius: 2).fill(Color(red: 42/255, green: 59/255, blue: 53/255)).frame(width: 68, height: 3.5)
-                RoundedRectangle(cornerRadius: 2).fill(Color(red: 27/255, green: 40/255, blue: 36/255)).frame(width: 48, height: 3.5)
-                Spacer()
-            }
-            .padding(8)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(Color(red: 17/255, green: 24/255, blue: 22/255))
         }
+        .environment(\.colorScheme, night ? .dark : .light)
+        .clipped()
+    }
+}
+
+private struct AccountDeleteDialog: View {
+    @Binding var flow: AccountDeleteFlow
+    let exporting: Bool
+    let canExport: Bool
+    let exportMessage: String?
+    let onExport: () -> Void
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            Text("彻底注销账号？")
+                .font(.ui(18, .semibold))
+                .foregroundStyle(Palette.rust)
+                .accessibilityAddTraits(.isHeader)
+
+            ViewThatFits(in: .vertical) {
+                fields
+                ScrollView { fields.paperScrollbars() }
+                    .frame(maxHeight: 340)
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                ActionButton(title: "取消", face: .quiet, action: onCancel)
+                    .disabled(flow.deleting || exporting)
+                    .accessibilityIdentifier("account-delete-cancel")
+                ActionButton(title: flow.deleting ? "正在注销…" : "彻底注销", face: .dangerSolid, action: onConfirm)
+                    .disabled(!flow.canSubmit || exporting)
+                    .accessibilityIdentifier("account-delete-submit")
+            }
+            .padding(.top, 16)
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 20)
+        .frame(width: 440)
+        .background(Palette.paper, in: shape)
+        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        .shadow(color: Palette.shadow, radius: 24, y: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier("account-delete-dialog")
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("确认后将立即清空服务器上的全部记录、附件与账号信息，同时清除这台 Mac 的本机空间，无法恢复。灾备备份最长保留 30 天，到期自动清除。")
+                .font(.ui(13))
+                .foregroundStyle(Palette.body)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+
+            HStack(spacing: 10) {
+                Text("可先导出服务器资料，未同步的本机内容也会删除")
+                    .font(.ui(12))
+                    .foregroundStyle(Palette.sub)
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                ActionButton(title: exporting ? "导出中…" : "先导出资料…", face: .quiet, height: .small, action: onExport)
+                    .disabled(exporting || flow.deleting || !canExport)
+                    .accessibilityIdentifier("account-delete-export")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(Palette.field, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.top, 14)
+
+            if let exportMessage, !exportMessage.isEmpty {
+                Text(exportMessage)
+                    .font(.ui(12))
+                    .foregroundStyle(Palette.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+
+            if let boundEmail = flow.normalizedBoundEmail {
+                Text("输入当前邮箱核对（\(boundEmail)）")
+                    .font(.ui(12.5, .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                SettingsField(prompt: boundEmail, text: $flow.emailText)
+                    .disabled(flow.deleting || exporting)
+                    .accessibilityLabel("输入当前邮箱核对")
+                    .accessibilityIdentifier("account-delete-email")
+                    .padding(.top, 5)
+            }
+
+            Text("输入「\(AccountDeleteFlow.confirmPhrase)」确认")
+                .font(.ui(12.5, .semibold))
+                .foregroundStyle(Palette.ink)
+                .padding(.top, 12)
+            SettingsField(prompt: AccountDeleteFlow.confirmPhrase, text: $flow.confirmText)
+                .disabled(flow.deleting || exporting)
+                .onSubmit {
+                    if flow.canSubmit { onConfirm() }
+                }
+                .accessibilityLabel("输入注销账号确认")
+                .accessibilityIdentifier("account-delete-confirm-input")
+                .padding(.top, 5)
+
+            if let error = flow.error, !error.isEmpty {
+                FailureLabel(error, size: 12.5)
+                    .padding(.top, 10)
+                    .accessibilityIdentifier("account-delete-error")
+            }
+
+        }
+    }
+}
+
+private struct PrivacyPolicyDialog: View {
+    let webURL: URL?
+    let onClose: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(AccountPrivacyPolicy.title)
+                        .font(.ui(18, .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("生效日期 \(AccountPrivacyPolicy.effectiveDate)")
+                        .font(.ui(12))
+                        .foregroundStyle(Palette.sub)
+                }
+                Spacer()
+                IconButton(icon: .close, help: "关闭 Esc", action: onClose)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 18)
+            .padding(.bottom, 12)
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(AccountPrivacyPolicy.intro)
+                        .font(.ui(13))
+                        .foregroundStyle(Palette.body)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    ForEach(Array(AccountPrivacyPolicy.sections.enumerated()), id: \.offset) { _, section in
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(section.title)
+                                .font(.ui(13.5, .semibold))
+                                .foregroundStyle(Palette.teal)
+                            ForEach(Array(section.paragraphs.enumerated()), id: \.offset) { _, paragraph in
+                                Text(paragraph)
+                                    .font(.ui(12.5))
+                                    .foregroundStyle(Palette.body)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .paperScrollbars()
+            }
+
+            Rectangle().fill(Palette.line).frame(height: 1)
+
+            HStack(spacing: 8) {
+                if let webURL {
+                    ActionButton(title: "在浏览器打开网页版", icon: .ext, face: .plain, height: .small) {
+                        NSWorkspace.shared.open(webURL)
+                    }
+                    .padding(.leading, -11)
+                    .accessibilityIdentifier("privacy-policy-open-web")
+                }
+                Spacer()
+                ActionButton(title: "关闭", face: .solid, action: onClose)
+                    .accessibilityIdentifier("privacy-policy-close")
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 14)
+        }
+        .frame(width: 560, height: 500)
+        .background(Palette.paper, in: shape)
+        .overlay(shape.strokeBorder(Palette.stroke, lineWidth: 1))
+        .shadow(color: Palette.shadow, radius: 24, y: 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityIdentifier("privacy-policy-dialog")
     }
 }

@@ -33,6 +33,8 @@ def _aware(v: datetime) -> datetime:
 Tz = Annotated[str, AfterValidator(_tz)]
 Aware = Annotated[datetime, AfterValidator(_aware)]
 Text = Annotated[str, Field(max_length=200_000)]
+DevicePlatform = Literal["android", "macos", "ios", "other"]
+DEVICE_PLATFORMS = ("android", "macos", "ios", "other")
 ItemType = Literal["article", "idea", "task", "note"]
 TargetName = Literal["obsidian", "basic_memory"]
 
@@ -69,9 +71,12 @@ class ClaimIn(In):
     code: str = Field(min_length=4, max_length=32)
     device_id: UUID
     device_name: str = Field(min_length=1, max_length=100)
-    platform: Literal["android", "macos", "other"]
+    platform: DevicePlatform
+    expected_server_id: UUID | None = None
     app_version: str | None = Field(None, max_length=50)
     timezone: Tz
+    # 客户端声明按账号隔离本机资料；多用户服务要求为 true
+    account_isolation: bool | None = None
 
 
 class DevicePatch(In):
@@ -95,6 +100,8 @@ class AttachmentIn(In):
 class ItemIn(In):
     id: UUID
     type: ItemType | None = None
+    processing_policy: Literal["storage_only_v1"] | None = None
+    processing_scope: str | None = Field(None, max_length=64)
     text: Text = ""
     url: str | None = Field(None, max_length=4000)
     title: str | None = Field(None, max_length=500)
@@ -194,11 +201,13 @@ class MessageIn(In):
     skill_id: str | None = Field(None, max_length=50)
     selection: SelectionModel | None = None
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=20)
+    processing_scope: str | None = Field(None, max_length=64)
 
 
 class SkillIn(In):
     skill_id: str = Field(max_length=50)
     reply_id: UUID | None = None
+    processing_scope: str | None = Field(None, max_length=64)
 
 
 class QuestionIn(In):
@@ -207,6 +216,11 @@ class QuestionIn(In):
     item_ids: list[UUID] | None = Field(None, max_length=100)
     include_knowledge: bool = False
     timezone: Tz = "Asia/Taipei"
+    processing_scope: str | None = Field(None, max_length=64)
+
+
+class ProcessingConsentIn(In):
+    processing_scope: str = Field(min_length=1, max_length=64)
 
 
 class CardActionIn(In):
@@ -307,6 +321,8 @@ class Health(Out):
     contract_version: str
     server_id: str | None
     time: datetime
+    supported_platforms: list[DevicePlatform] | None = None
+    login_method: str | None = None  # pairing / email
 
 
 class Ready(Out):
@@ -346,6 +362,14 @@ class Limits(Out):
     max_text_chars: int
 
 
+class ProcessingProvider(Out):
+    purpose: str
+    provider: str
+    model: str | None
+    location: str | None
+    data_sent: str | None
+
+
 class Capabilities(Out):
     ai: Capability
     transcription: Capability
@@ -354,12 +378,65 @@ class Capabilities(Out):
     knowledge: list[KnowledgeTarget]
     sources: list[SourceCap]
     limits: Limits
+    processing_policy: Literal["storage_only_v1"] | None = None
+    storage_only_attachments: bool = False
+    processing_scope: str | None = None
+    processing_providers: list[ProcessingProvider] = Field(default_factory=list)
 
 
 class PairingCode(Out):
     code: str
     expires_at: datetime
     pairing_uri: str
+
+
+class EmailCodeIn(In):
+    email: str = Field(min_length=3, max_length=254)
+    invite_code: str | None = Field(None, max_length=64)
+
+
+class EmailVerifyIn(In):
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=1, max_length=16)
+    invite_code: str | None = Field(None, max_length=64)
+
+
+class EmailCodeOut(Out):
+    status: str
+    expires_in: int
+
+
+class EmailVerifyOut(PairingCode):
+    account_id: UUID
+
+
+class AccountAmounts(Out):
+    daily_model_calls: int
+    daily_social_calls: int
+    monthly_transcribe_minutes: int
+    storage_bytes: int
+
+
+class Account(Out):
+    account_id: UUID
+    email: str | None
+    plan: str
+    limits: AccountAmounts
+    used: AccountAmounts
+    daily_resets_at: datetime
+    monthly_resets_at: datetime
+    monthly_allowance_used_up: bool
+    service_paused: bool
+
+
+class AccountDeleteIn(In):
+    confirm: str = Field(min_length=1, max_length=32)
+    email: str | None = Field(None, max_length=254)
+
+
+class AccountDeleteOut(Out):
+    status: Literal["deleted"]
+    account_id: str
 
 
 class Device(Out):
@@ -382,6 +459,7 @@ class ClaimOut(Out):
     token: str
     device: Device
     server_id: str
+    account_id: UUID | None = None
 
 
 class DeviceList(Out):
@@ -638,6 +716,8 @@ class AgentRef(Out):
 
 
 class Item(Out):
+    processing_policy: Literal["storage_only_v1"] | None = None
+    processing_scope: str | None = None
     id: UUID
     version: int
     type: ItemType

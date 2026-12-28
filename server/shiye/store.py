@@ -83,9 +83,11 @@ def agent_refs(conn, device_ids: list) -> dict:
 def list_page(conn, *, item_type: str | None = None, source_kind: str | None = None, archived: str = "false",
               trashed: bool = False, q: str | None = None, todo_status: str | None = None,
               since: datetime | None = None, until: datetime | None = None, limit: int = 50,
-              page_token: str | None = None) -> tuple[list, str | None]:
+              page_token: str | None = None, unprotected: bool = False) -> tuple[list, str | None]:
     """按收录时间倒序取一页条目 ID，返回 (ID 列表, 下一页标记)。"""
     where, args = ["deleted_at IS " + ("NOT NULL" if trashed else "NULL")], []
+    if unprotected:
+        where.append("NOT storage_only")
     if item_type:
         where.append("type = %s"), args.append(item_type)
     if source_kind:
@@ -153,6 +155,8 @@ def items_json(conn, ids: list) -> dict[str, dict]:
                 "capture_mode", "archived", "archived_at", "bookmarked", "read", "read_paragraph_id", "processing", "extraction",
                 "analysis", "transcription", "captured_at", "timezone", "created_by_device_id", "created_at",
                 "updated_at", "deleted_at", "purge_at")},
+            "processing_policy": "storage_only_v1" if r.get("storage_only") else None,
+            "processing_scope": r.get("processing_scope"),
             "transcript_revision": r.get("transcript_revision", 0),
             "supplements": r.get("supplements") or [],
             "source": {"kind": r["source_kind"], **{k: r[k] for k in (
@@ -262,7 +266,7 @@ def reindex(conn, item_id) -> None:
         "SELECT text, embedding, embedding_model FROM chunks WHERE item_id = %s AND embedding IS NOT NULL", (item_id,))}
     conn.execute("DELETE FROM chunks WHERE item_id = %s", (item_id,))
     it = conn.execute("SELECT * FROM items WHERE id = %s AND deleted_at IS NULL", (item_id,)).fetchone()
-    if not it:
+    if not it or it["storage_only"]:
         return
     rows: list[tuple] = []
 

@@ -6,11 +6,35 @@ import UserNotifications
 @main
 struct ShiyeApplication {
     @MainActor static func main() {
+        let environment = ProcessInfo.processInfo.environment
+        guard !OtherCopy.wouldTouchRealLibrary(bundle: Bundle.main.bundleIdentifier, environment: environment) else {
+            FileHandle.standardError.write(Data("验收包只能带 SHIYE_DATA_DIR 运行，已退出。\n".utf8))
+            exit(2)
+        }
         let app = NSApplication.shared
-        let delegate = AppController()
-        app.delegate = delegate
-        app.setActivationPolicy(.regular)
-        withExtendedLifetime(delegate) { app.run() }
+        // 等 AppKit 完成启动再弹双开提示，否则弹窗拿不到键盘焦点；仍在建立 `AppController` 读写资料库之前。
+        let gate = LaunchGate(environment: environment)
+        app.delegate = gate
+        app.setActivationPolicy(gate.quiet ? .accessory : .regular)
+        withExtendedLifetime(gate) { app.run() }
+    }
+}
+
+@MainActor
+private final class LaunchGate: NSObject, NSApplicationDelegate {
+    let environment: [String: String]
+    private var controller: AppController?
+    var quiet: Bool { environment["SHIYE_DATA_DIR"] != nil && environment["SHIYE_BACKGROUND"] != "0" }
+
+    init(environment: [String: String]) { self.environment = environment }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        OtherCopy.waitUntilAlone(environment: environment)
+        let controller = AppController()
+        self.controller = controller
+        NSApp.delegate = controller
+        NSApp.setActivationPolicy(controller.quiet ? .accessory : .regular)
+        controller.applicationDidFinishLaunching(notification)
     }
 }
 
@@ -24,9 +48,10 @@ final class QuickPanel: NSPanel {
 
 @MainActor
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
-    let store: Store
-    let voice: VoiceCapture
-    let captureDraft = CaptureDraft()
+    let session: AccountSession
+    var store: Store { session.store }
+    var voice: VoiceCapture { session.voice }
+    var captureDraft: CaptureDraft { session.captureDraft }
     let shortcut = GlobalShortcut()
     let environment = ProcessInfo.processInfo.environment
     var mainWindow: NSWindow?
@@ -37,8 +62,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private var libraryChanges: AnyCancellable?
     var syncTimer: Timer?
     var captureWasExternal = false
+    /// 浮窗正在淡出：逻辑上已经关了。
+    private var captureClosing = false
+    private var captureGeneration = 0
+    private var captureTop: CGFloat?
+    private var previousApp: NSRunningApplication?
+    var capturePanelShown: Bool { panel?.isVisible == true && !captureClosing }
     private weak var hiddenTitlebar: NSWindow?
     private var suppressTitlebar = false
+    /// 隔离测试默认不打扰正在用电脑的人：不激活、不抢键盘焦点、不占全局快捷键、菜单栏和程序坞。
+    /// 只有必须验证前台行为时才设 `SHIYE_BACKGROUND=0`。
+    var quiet: Bool { store.isolated && environment["SHIYE_BACKGROUND"] != "0" }
 
     override init() {
         let env = ProcessInfo.processInfo.environment
@@ -46,18 +80,88 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let defaultDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Shiye", isDirectory: true)
         let fixture = provided != nil && env["SHIYE_FIXTURES"] == "1"
-        store = Store(directory: provided ?? defaultDirectory, fixture: fixture, isolated: provided != nil)
-        voice = VoiceCapture(store: store)
+        session = AccountSession(rootDirectory: provided ?? defaultDirectory, fixture: fixture, isolated: provided != nil)
         super.init()
+        session.onBeforeSpaceSwitch = { [weak self] in
+            guard let self else { return }
+            self.hideCapture(restoreFocus: false)
+            self.panel?.orderOut(nil)
+            self.panel?.contentViewController = nil
+        }
+        session.onAfterSpaceSwitch = { [weak self] nextStore, nextVoice in
+            self?.rebindActiveSpace(store: nextStore, voice: nextVoice)
+        }
+    }
+
+    static func replaceContentViewController(_ controller: NSViewController, in window: NSWindow,
+                                             fallbackSize: NSSize = NSSize(width: 1280, height: 780),
+                                             minimumSize: NSSize = NSSize(width: 960, height: 560)) {
+        let savedFrame = window.frame
+        let savedMinSize = NSSize(
+            width: max(window.minSize.width, minimumSize.width),
+            height: max(window.minSize.height, minimumSize.height)
+        )
+        let validSavedFrame = savedFrame.width >= savedMinSize.width && savedFrame.height >= savedMinSize.height
+        let contentSize = validSavedFrame ? window.contentRect(forFrameRect: savedFrame).size : fallbackSize
+        controller.view.frame = NSRect(origin: .zero, size: contentSize)
+        window.contentViewController = controller
+        window.minSize = savedMinSize
+        if validSavedFrame {
+            window.setFrame(savedFrame, display: true)
+        } else {
+            window.setContentSize(fallbackSize)
+            window.center()
+        }
+    }
+
+    private func rebindActiveSpace(store nextStore: Store, voice nextVoice: VoiceCapture) {
+        NSApp.appearance = nextStore.library.settings.resolvedThemeMode.nsAppearance
+        if !nextStore.isolated {
+            let center = UNUserNotificationCenter.current()
+            center.delegate = nextStore.notifications
+            nextStore.notifications.delivered = { [weak self] key in
+                Task { await self?.store.reportDelivered(key) }
+            }
+        }
+        if let mainWindow {
+            let wasVisible = mainWindow.isVisible
+            let wasKey = mainWindow.isKeyWindow
+            let main = NSHostingController(rootView: MainView(session: session, store: nextStore, draft: captureDraft, voice: nextVoice, capture: { [weak self] in
+                self?.toggleComposer()
+            }, tryPanel: { [weak self] in
+                self?.showCapturePanel()
+            }, saveShortcut: { [weak self] code, modifiers, enabled in
+                self?.applyShortcut(code, modifiers, enabled)
+            }))
+            main.sizingOptions = []
+            Self.replaceContentViewController(main, in: mainWindow)
+            if wasVisible && !quiet {
+                if wasKey {
+                    NSApp.activate(ignoringOtherApps: true)
+                    mainWindow.makeKeyAndOrderFront(nil)
+                } else {
+                    mainWindow.orderFront(nil)
+                }
+            }
+        }
+        if statusItem != nil {
+            updateStatusItem()
+            libraryChanges = nextStore.$library.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateStatusItem() }
+            }
+        }
+        if nextStore.api != nil {
+            Task { await nextStore.sync(automatic: true) }
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = store.library.settings.resolvedThemeMode.nsAppearance
         installMenu()
-        installStatusItem()
+        if !quiet { installStatusItem() }
         shortcut.pressed = { [weak self] in self?.toggleCapture() }
         let settings = store.library.settings
-        if !store.isolated || environment["SHIYE_TEST_HOTKEY"] == "1" || store.fixture {
+        if !store.isolated || environment["SHIYE_TEST_HOTKEY"] == "1" || (store.fixture && !quiet) {
             let registered = shortcut.configure(code: settings.hotKeyCode, modifiers: settings.hotKeyModifiers,
                                                 enabled: settings.hotKeyEnabled)
             store.hotKeyReady = registered && settings.hotKeyEnabled
@@ -78,7 +182,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         runLocalAcceptance()
         syncTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.session.switchingSpace else { return }
                 self.store.tick()
                 self.updateStatusItem()
                 await self.store.sync(automatic: true)
@@ -100,6 +204,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        do {
+            try session.persistDrafts()
+        } catch {
+            guard !quiet else { return .terminateCancel }
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "草稿还没存进这台 Mac"
+            alert.informativeText = "先继续编辑，检查本机存储后再退出，或复制文字留存。"
+            alert.addButton(withTitle: "继续编辑")
+            alert.addButton(withTitle: "仍要退出")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+        voice.cancelPendingStart()
+        if voice.recording { voice.finishRecording() }
+        return .terminateNow
+    }
+
     func applicationDidBecomeActive(_ notification: Notification) {
         store.tick()
         updateStatusItem()
@@ -115,7 +237,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 780),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                   backing: .buffered, defer: false)
-            window.title = "拾页"
+            window.title = "浮标"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             // 空的 unified 工具栏让系统把红绿灯在 52pt 头部内垂直居中。
@@ -126,7 +248,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             window.minSize = NSSize(width: 960, height: 560)
             window.backgroundColor = Palette.nsPaper
             window.delegate = self
-            let main = NSHostingController(rootView: MainView(store: store, draft: captureDraft, voice: voice, capture: { [weak self] in
+            let main = NSHostingController(rootView: MainView(session: session, store: store, draft: captureDraft, voice: voice, capture: { [weak self] in
                 self?.toggleComposer()
             }, tryPanel: { [weak self] in
                 self?.showCapturePanel()
@@ -140,9 +262,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             window.center()
             mainWindow = window
         }
-        if panel?.isVisible == true { hideCapture() }
-        // 隔离测试可在后台打开窗口，不抢用户正在用的应用。
-        if store.isolated && environment["SHIYE_BACKGROUND"] == "1" {
+        if capturePanelShown { hideCapture(restoreFocus: false) }
+        if quiet {
+            // 只为出图时连窗口也不让人看见；留给自动化操作的窗口垫在最底层。
+            if environment["SHIYE_BOARD_OUTPUT"] != nil { mainWindow?.alphaValue = 0 }
             mainWindow?.orderBack(nil)
         } else {
             NSApp.activate(ignoringOtherApps: true)
@@ -152,7 +275,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func showDailyReview() {
-        guard !store.fixture, store.route == .inbox, mainWindow?.isVisible == true,
+        // 正在看、正在写或开着浮层时不换走，等下次空着再说
+        guard !store.fixture, store.idleOnInbox, mainWindow?.isVisible == true,
               store.library.settings.showReview,
               !Calendar.current.isDateInToday(store.library.settings.reviewOpenedAt ?? .distantPast) else { return }
         guard store.reviewCount > 0 else { return }
@@ -160,9 +284,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         store.updateSettings { $0.reviewOpenedAt = Date() }
     }
 
-    /// 快捷键、菜单与菜单栏图标：拾页在前台时用主窗口右栏，否则弹出浮窗。
+    /// 快捷键、菜单与菜单栏图标：浮标在前台时用主窗口右栏，否则弹出浮窗。
     @objc func toggleCapture() {
-        if panel?.isVisible == true { hideCapture(); return }
+        if capturePanelShown { hideCapture(); return }
         if NSApp.isActive, let window = mainWindow, window.isVisible, !window.isMiniaturized {
             window.makeKeyAndOrderFront(nil)
             toggleComposer()
@@ -175,14 +299,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if store.composing && !store.showSeekOverlay && !store.showSettingsOverlay {
             store.endComposing()
         } else {
-            if panel?.isVisible == true { hideCapture() }
+            if capturePanelShown { hideCapture(restoreFocus: false) }
             store.compose()
         }
     }
 
     func showCapturePanel() {
         if panel == nil {
-            let panel = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 220),
+            let panel = QuickPanel(contentRect: NSRect(x: 0, y: 0, width: 520, height: 260),
                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isMovable = true
             panel.isMovableByWindowBackground = true
@@ -193,34 +317,59 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient]
             panel.backgroundColor = .clear
             panel.isOpaque = false
-            panel.hasShadow = true
+            // 阴影画在纸面上：浮窗上沿是浪的形状，系统阴影会给它描一圈硬边
+            panel.hasShadow = false
             panel.delegate = self
             panel.cancel = { [weak self] in self?.hideCapture() }
             self.panel = panel
         }
         captureWasExternal = !NSApp.isActive
-        let view = CaptureView(store: store, voice: voice, draft: captureDraft, close: { [weak self] in self?.hideCapture() },
-                               showInbox: { [weak self] in self?.showMain() })
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.line.opacity(0.9), lineWidth: 1))
+        previousApp = captureWasExternal ? NSWorkspace.shared.frontmostApplication : nil
+        captureClosing = false
+        captureGeneration += 1
+        let generation = captureGeneration
+        let view = CaptureView(store: store, voice: voice, draft: captureDraft, animated: !quiet, close: { [weak self] in
+            // 上一次浮窗留下的定时收起，不能关掉新开的这一个
+            if self?.captureGeneration == generation { self?.hideCapture() }
+        }, showInbox: { [weak self] in self?.showMain() })
         let hosting = NSHostingController(rootView: view)
         hosting.sizingOptions = .preferredContentSize
         panel?.contentViewController = hosting
         let size = hosting.view.fittingSize
+        let margin = CaptureView.panelMargin
         if let savedTopLeft = capturePanelTopLeft,
-           let targetScreen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: savedTopLeft.x + 20, y: savedTopLeft.y - 20)) }) {
+           let targetScreen = NSScreen.screens.first(where: { $0.visibleFrame.contains(NSPoint(x: savedTopLeft.x + margin.leading + 20, y: savedTopLeft.y - margin.top - 20)) }) {
             let vf = targetScreen.visibleFrame
-            let x = min(max(savedTopLeft.x, vf.minX + 8), vf.maxX - size.width - 8)
-            let y = min(max(savedTopLeft.y - size.height, vf.minY + 8), vf.maxY - size.height - 8)
+            let x = min(max(savedTopLeft.x, vf.minX + 8 - margin.leading), vf.maxX - size.width - 8 + margin.trailing)
+            let y = min(max(savedTopLeft.y - size.height, vf.minY + 8 - margin.bottom), vf.maxY - size.height - 8 + margin.top)
             panel?.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
         } else {
             let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
             if let frame = screen?.visibleFrame {
-                panel?.setFrame(NSRect(x: frame.maxX - size.width - 24, y: frame.maxY - size.height - 18,
+                panel?.setFrame(NSRect(x: frame.maxX - size.width - 24 + margin.trailing, y: frame.maxY - size.height - 18 + margin.top,
                                        width: size.width, height: size.height), display: true)
             }
         }
-        panel?.makeKeyAndOrderFront(nil)
+        captureTop = panel?.frame.maxY
+        // 停掉上一次还没走完的淡出
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            panel?.animator().alphaValue = 1
+        }
+        if quiet {
+            panel?.level = .normal
+            if environment["SHIYE_BOARD_OUTPUT"] != nil { panel?.alphaValue = 0 }
+            panel?.orderBack(nil)
+        } else {
+            panel?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// 高度随内容变时，上沿的浪不动。
+    func windowDidResize(_ notification: Notification) {
+        guard let resized = notification.object as? QuickPanel, resized === panel, !captureClosing,
+              let top = captureTop, resized.frame.maxY != top else { return }
+        resized.setFrameTopLeftPoint(NSPoint(x: resized.frame.minX, y: top))
     }
 
     // 全屏时让系统自动隐藏标题栏与工具栏（连同红绿灯），否则用户设置为常显菜单栏时会盖住头部。
@@ -263,20 +412,48 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // 书写页里录音时关掉主窗口：视图仍在，需要在这里结束录音。
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === mainWindow, panel?.isVisible != true, voice.recording {
-            voice.finishRecording()
+        if notification.object as? NSWindow === mainWindow, !capturePanelShown {
+            voice.cancelPendingStart()
+            if voice.recording { voice.finishRecording() }
+            captureDraft.flush?()
         }
     }
 
     func windowDidMove(_ notification: Notification) {
-        guard let moved = notification.object as? QuickPanel, moved === panel, moved.isVisible else { return }
+        guard let moved = notification.object as? QuickPanel, moved === panel, moved.isVisible, !captureClosing else { return }
+        captureTop = moved.frame.maxY
         capturePanelTopLeft = NSPoint(x: moved.frame.minX, y: moved.frame.maxY)
     }
 
-    func hideCapture() {
-        panel?.orderOut(nil)
+    /// 收起浮窗。从别的应用唤起时，焦点还给原来那个应用。
+    func hideCapture(restoreFocus: Bool = true) {
+        voice.cancelPendingStart()
         if voice.recording { voice.finishRecording() }
-        if !captureWasExternal && mainWindow?.isVisible == true { mainWindow?.makeKey() }
+        voice.forgetDeniedMicrophone()
+        guard let panel, panel.isVisible, !captureClosing else { return }
+        if !session.switchingSpace { captureDraft.flush?() }
+        // 浮窗里开过选文件窗口后应用会被激活，这时要主动切回去
+        if restoreFocus && captureWasExternal && NSApp.isActive && panel.isKeyWindow { previousApp?.activate() }
+        previousApp = nil
+        if !captureWasExternal && mainWindow?.isVisible == true && !quiet { mainWindow?.makeKey() }
+        guard !quiet, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            panel.orderOut(nil)
+            return
+        }
+        captureClosing = true
+        let generation = captureGeneration
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
+            panel.animator().alphaValue = 0
+            panel.animator().setFrame(panel.frame.offsetBy(dx: 0, dy: -16), display: true)
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.captureClosing, self.captureGeneration == generation else { return }
+                self.panel?.orderOut(nil)
+                self.captureClosing = false
+            }
+        }
     }
 
     func applyShortcut(_ code: UInt32, _ modifiers: UInt32, _ enabled: Bool) {
@@ -298,16 +475,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let button = item.button {
             if let url = Bundle.main.url(forResource: "Menu-Mark", withExtension: "svg"),
                let mark = NSImage(contentsOf: url) {
-                mark.size = NSSize(width: 17, height: 17)
+                mark.size = NSSize(width: 18, height: 18)
                 mark.isTemplate = true
                 button.image = mark
             } else {
-                button.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "拾页")
+                button.image = NSImage(systemSymbolName: "tray.and.arrow.down.fill", accessibilityDescription: "浮标")
             }
             button.target = self
             button.action = #selector(toggleCapture)
-            button.toolTip = "拾页 · 随手记"
-            button.setAccessibilityLabel("拾页随手记")
+            button.toolTip = "浮标随手记"
+            button.setAccessibilityLabel("浮标随手记")
             button.addCursorRect(button.bounds, cursor: .pointingHand)
             let dot = DueDotView(frame: NSRect(x: button.bounds.midX + 3, y: 0, width: 8, height: 8))
             dot.frame.origin.y = button.isFlipped ? button.bounds.midY - 10 : button.bounds.midY + 2
@@ -327,14 +504,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         let count = store.dueTaskCount()
         dueDot?.isHidden = count == 0
         let due = "\(count) 件待办到期"
-        statusItem?.button?.toolTip = count == 0 ? "拾页 · 随手记" : due
-        statusItem?.button?.setAccessibilityLabel(count == 0 ? "拾页随手记" : "拾页，" + due)
+        statusItem?.button?.toolTip = count == 0 ? "浮标随手记" : due
+        statusItem?.button?.setAccessibilityLabel(count == 0 ? "浮标随手记" : "浮标，" + due)
     }
 
     /// 菜单「记录」作用的对象：主窗口正在显示的那一条。
     private var menuRecord: Entry? {
         guard let window = mainWindow, window.isKeyWindow, window.attachedSheet == nil, !store.composing,
-              store.route != .review, !store.showSeekOverlay, !store.showSettingsOverlay else { return nil }
+              !store.paneClosed, store.route != .review, !store.showSeekOverlay, !store.showSettingsOverlay else { return nil }
         return store.current
     }
 
@@ -372,13 +549,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func installMenu() {
         let menu = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "拾页")
-        add("关于拾页", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), to: appMenu)
+        let appMenu = NSMenu(title: "浮标")
+        add("关于浮标", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), to: appMenu)
         appMenu.addItem(.separator())
         add("同步与设置…", action: #selector(openSettings), key: ",", to: appMenu, target: self)
-        add("隐藏拾页", action: #selector(NSApplication.hide(_:)), key: "h", to: appMenu)
+        add("隐藏浮标", action: #selector(NSApplication.hide(_:)), key: "h", to: appMenu)
         appMenu.addItem(.separator())
-        add("退出拾页", action: #selector(NSApplication.terminate(_:)), key: "q", to: appMenu)
+        add("退出浮标", action: #selector(NSApplication.terminate(_:)), key: "q", to: appMenu)
         appItem.submenu = appMenu
         menu.addItem(appItem)
 
@@ -462,7 +639,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func runCaptureSmokeTest() {
-        guard store.fixture, environment["SHIYE_KEYBOARD_SMOKE"] == "1" else { return }
+        // 要验证浮窗真的拿到键盘焦点，只能在前台跑。
+        guard store.fixture, !quiet, environment["SHIYE_KEYBOARD_SMOKE"] == "1" else { return }
         let note = "原生快捷收录 · 隔离样例"
         let count = store.entries.count
         let registered = store.hotKeyStatus
@@ -487,7 +665,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
                 isARepeat: false, keyCode: 36) else { NSApp.terminate(nil); return }
             let wasKey = panel.isKeyWindow
             NSApp.sendEvent(event)
-            try? await Task.sleep(for: .milliseconds(350))
+            // 收下后浮窗停 1.4 秒再淡出
+            try? await Task.sleep(for: .milliseconds(2000))
             let reopened = Store(directory: store.directory)
             let saved = reopened.entries.contains { $0.originalText == note } && reopened.entries.count == count + 1
             print("Quick capture: panelKey=\(wasKey) saved=\(saved) closed=\(!panel.isVisible) shortcut=\(registered)")
@@ -497,6 +676,30 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private func applyTestBoard() {
         guard store.fixture, let board = environment["SHIYE_BOARD"] else { return }
+        // 只改本次进程的外观，不写进设置。
+        if let theme = environment["SHIYE_BOARD_THEME"], ["light", "dark"].contains(theme) {
+            NSApp.appearance = NSAppearance(named: theme == "dark" ? .darkAqua : .aqua)
+        }
+        if let size = boardSize ?? (board == "small" ? NSSize(width: 960, height: 560) : nil) {
+            mainWindow?.setContentSize(size)
+        }
+        if Fixtures.boards.contains(board) { applyWindowBoard(board) }
+        #if DEBUG
+        if board == "parts" {
+            mainWindow?.contentView = PartsBoard.hosting()
+            mainWindow?.setContentSize(boardSize ?? PartsBoard.size)
+        }
+        if board.hasPrefix("set-"), let view = Fixtures.settingsBoard(board, store: store) {
+            mainWindow?.contentView = view
+        }
+        #endif
+        #if DEBUG
+        if board.hasPrefix("read-") { store.showReadingBoard(String(board.dropFirst(5))) }
+        if board.hasPrefix("todo-"), let view = store.showTodoBoard(String(board.dropFirst(5))) {
+            mainWindow?.contentView = view
+        }
+        if let view = Fixtures.seekBoard(board, store: store) { mainWindow?.contentView = view }
+        #endif
         if board == "13", let entry = store.entries.first(where: { $0.kind == .idea }) {
             store.open(entry.id, tab: .discussion)
         }
@@ -516,6 +719,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if board == "17" {
             store.openSettingsOverlay(tab: .general)
         }
+        #if DEBUG
+        if board.hasPrefix("capture-") { applyCaptureBoard(String(board.dropFirst(8))) }
+        #endif
         if board == "12" {
             captureDraft.text = "能不能让班长说一段话，自动整理出夜班交接清单？最后再由本人核对。"
             showCapturePanel()
@@ -527,14 +733,56 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
     }
 
+    /// `SHIYE_BOARD_SIZE=1280x780`，主窗口内容尺寸。
+    private var boardSize: NSSize? {
+        let parts = (environment["SHIYE_BOARD_SIZE"] ?? "").split(separator: "x").compactMap { Double($0) }
+        return parts.count == 2 ? NSSize(width: parts[0], height: parts[1]) : nil
+    }
+
+    /// 主窗口画板：换上固定数据，再走到要看的状态。只在固定数据模式里调用。
+    private func applyWindowBoard(_ board: String) {
+        _ = store.transaction { library in
+            library.entries = Fixtures.board(board)
+            library.intents = []
+            library.settings.onboarding = nil
+            if board == "offline" { library.settings.serverId = "fixture" }
+        }
+        let due = SeaPlan.due(store.entries, now: Date())
+        switch board {
+        case "alldone": due.forEach { store.changeReminder($0, .completed) }
+        case "todo": due.first.map { store.open($0.id) }
+        case "article": store.entries.first { $0.kind == .article }.map { store.open($0.id) }
+        case "bookmarks": store.navigate(.bookmarks)
+        case "offline":
+            store.entries.filter { $0.kind != .task }.prefix(3).forEach { store.toggleBookmark($0) }
+            store.syncStatus = "现在连不上服务器，内容都在这台 Mac"
+        case "collapsed":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.scrollList(to: 400) }
+        default: break
+        }
+    }
+
+    /// 把左栏列表滚到指定位置。
+    private func scrollList(to y: CGFloat) {
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.convert(scroll.bounds.origin, to: nil).x < 1 { return scroll }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        guard let content = mainWindow?.contentView, let scroll = find(content) else { return }
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
     private func captureFrame(board: String, directory: URL) {
-        guard let view = (board == "12" ? panel : mainWindow)?.contentView else { return }
+        guard let view = (board == "12" || board.hasPrefix("capture-panel") ? panel : mainWindow)?.contentView else { return }
         view.layoutSubtreeIfNeeded()
         let bounds = view.bounds
         guard let image = view.bitmapImageRepForCachingDisplay(in: bounds) else { return }
         view.cacheDisplay(in: bounds, to: image)
         if let png = image.representation(using: .png, properties: [:]) {
-            try? png.write(to: directory.appendingPathComponent("macos-\(board).png"), options: .atomic)
+            let suffix = [environment["SHIYE_BOARD_SIZE"], environment["SHIYE_BOARD_THEME"]].compactMap { $0 }
+            let name = (["macos", board] + suffix).joined(separator: "-")
+            try? png.write(to: directory.appendingPathComponent("\(name).png"), options: .atomic)
         }
         if environment["SHIYE_BOARD_EXIT"] == "1" { NSApp.terminate(nil) }
     }

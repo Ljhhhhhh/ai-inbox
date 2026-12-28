@@ -876,7 +876,8 @@ internal fun libraryNote(
                 }
             }
             Kind.task -> {
-                if (rounds > 0) parts += "聊过 $rounds 轮"
+                // 聊过 N 轮由行内专属结构（row.discussionRounds）呈现，避免与 meta 重复渲染
+                Unit
             }
             Kind.idea -> {
                 // 聊过 N 轮与「思考中…」由行内专属结构呈现，仅在非思考态异常时补充

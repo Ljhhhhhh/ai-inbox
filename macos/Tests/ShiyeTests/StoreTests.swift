@@ -783,6 +783,17 @@ final class StoreTests: XCTestCase {
         XCTAssertTrue(after422.library.intents.isEmpty)
         XCTAssertEqual(after422.entries.first { $0.id == blocked.id }?.originalBeforeCorrection, invalidOriginal)
 
+        // 服务器记的通知权限被别处改掉后，自动报回本机的实际状态
+        let center = TestNotificationCenter()
+        await reopened.refreshNotifications(using: center)
+        XCTAssertEqual(reopened.library.settings.lastReportedPermission, "granted")
+        let ownAPI = try XCTUnwrap(reopened.api)
+        _ = try await ownAPI.request("PATCH", "/devices/me", ["notification_permission": "unknown"], id: UUID())
+        reopened.nextDeviceRefresh = .distantPast
+        await reopened.refreshNotifications(using: center)
+        let own = try await ownAPI.request("GET", "/devices").objects("devices").first { $0.flag("is_current") }
+        XCTAssertEqual(own?.string("notification_permission"), "granted")
+
         let secondDevice = try XCTUnwrap(second.library.settings.deviceId)
         _ = try await api.request("DELETE", "/devices/\(secondDevice.wire)", id: UUID())
         XCTAssertTrue(second.capture("撤销后仍然本机可存", kind: .idea, audioId: nil, thoughtful: false))
@@ -802,7 +813,7 @@ final class StoreTests: XCTestCase {
         let store = Store(directory: try profile())
         await store.pair(server: server, code: code, deviceName: "Mac 全流程合成验收")
         try await settle(store)
-        XCTAssertTrue(store.capabilities?.aiDescription.contains("shiye-mac-fixture") == true)
+        XCTAssertTrue(store.capabilities?.aiModel == "shiye-mac-fixture")
         let marker = UUID().wire
         let input = "夜班交接 http://" + fixtureURL + "/article?case=" + marker
         XCTAssertTrue(store.capture(input, kind: nil, audioId: nil, thoughtful: false))
@@ -813,9 +824,7 @@ final class StoreTests: XCTestCase {
         await store.loadDetails(analyzed.id)
         let article = try XCTUnwrap(store.entries.first { $0.id == articleId })
         XCTAssertEqual(article.originalText, input)
-        let evidence = try XCTUnwrap(article.reading?.recommendations.first)
-        let paragraph = try XCTUnwrap(article.paragraphs.first { $0.id == evidence.paragraphId })
-        XCTAssertTrue(paragraph.text.contains("负责人和复查时间"))
+        XCTAssertTrue(article.reading?.keyPoints?.first?.contains("负责人和复查时间") == true)
 
         XCTAssertTrue(store.capture("用语音做夜班交接，人工核对记录", kind: .idea, audioId: nil, thoughtful: false))
         let ideaId = try XCTUnwrap(store.current?.id)
@@ -868,7 +877,7 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(store.todaysReview?.cards, [])
         XCTAssertEqual(Store(directory: store.directory).reviewCount, 0)
 
-        let cite = Citation(entryId: articleId, paragraphId: paragraph.id, title: article.title, source: "正文", quote: paragraph.text)
+        let cite = Citation(entryId: articleId, title: article.title, source: "提炼", quote: "每条夜班交接异常都要注明负责人和复查时间")
         let vault = URL(fileURLWithPath: vaultPath)
         func files() -> [URL] {
             let iterator = FileManager.default.enumerator(at: vault, includingPropertiesForKeys: nil)

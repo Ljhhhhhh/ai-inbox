@@ -6,6 +6,7 @@ import uuid
 import pytest
 import stubs
 import test_social_multimodal as multimodal
+from conftest import MULTI, in_context, set_limits, user_args
 from test_social_multimodal import MediaStub, _json_route, _make_png
 from test_video_frames import XHS, douyin, frame_calls, make_video, serve, stt_calls, use_stt
 
@@ -54,7 +55,7 @@ def test_reprocess_reuses_encrypted_image_result(phone, drain, post, media_stub)
     assert not vision_calls() and len([c for c in stub.calls if c[1] == "/img1.png"]) == 1
     [r] = rows("SELECT kind, payload, expires_at - created_at ttl FROM recognition_cache")
     assert r["kind"] == "image" and r["ttl"].total_seconds() == 24 * 3600 and OCR.encode() not in bytes(r["payload"])
-    tables = [t["tablename"] for t in rows("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]
+    tables = [t["tablename"] for t in rows("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")]
     for t in tables:  # 库里任何表都查不到识别出的明文
         assert not rows(f'SELECT 1 FROM "{t}" x WHERE position(%s IN x::text) > 0', OCR), t
     key_file = config.get_settings().data_dir / reccache.KEY_FILE
@@ -106,7 +107,7 @@ def test_first_use_key_race_yields_one_key(tmp_path, monkeypatch):
     def go():
         gate.wait()
         got.append(reccache._file_key())
-    threads = [threading.Thread(target=go) for _ in range(8)]
+    threads = [threading.Thread(target=in_context(go)) for _ in range(8)]
     for t in threads:
         t.start()
     for t in threads:
@@ -188,11 +189,19 @@ def test_cloud_transcription_is_recorded_and_capped(media_stub, monkeypatch, tmp
     finally:
         release.set()
     assert [r["error_code"] for r in rows("SELECT error_code FROM ai_usage ORDER BY id")] == ["transcription_failed", "cancelled"]
-    monkeypatch.setenv("SHIYE_AI_MAX_CALLS_PER_DAY", "2")
-    config.get_settings.cache_clear()
-    with pytest.raises(JobError) as e:
-        transcribe.transcribe(src)
-    assert e.value.code == "ai_budget_exceeded" and len(rows("SELECT 1 FROM ai_usage")) == 2
+    if MULTI:  # 多用户模式按每月转写时长
+        set_limits(monthly_transcribe_minutes=0)
+    else:
+        monkeypatch.setenv("SHIYE_AI_MAX_CALLS_PER_DAY", "2")
+        config.get_settings.cache_clear()
+    try:
+        with pytest.raises(JobError) as e:
+            transcribe.transcribe(src)
+    finally:
+        if MULTI:
+            set_limits(monthly_transcribe_minutes=1_000_000)
+    assert e.value.code == ("transcription_budget_exceeded" if MULTI else "ai_budget_exceeded")
+    assert len(rows("SELECT 1 FROM ai_usage")) == 2
 
 
 @needs_ffmpeg
@@ -210,8 +219,8 @@ def test_local_whisper_is_not_counted(monkeypatch, tmp_path):
     assert transcribe.transcribe(src)["text"] == "本地转写结果" and not rows("SELECT 1 FROM ai_usage")
 
 
-def test_daily_limit_holds_under_concurrency(monkeypatch):
-    monkeypatch.setattr(config.get_settings(), "ai_max_calls_per_day", 5)
+def test_daily_limit_holds_under_concurrency(daily_model_limit):
+    daily_model_limit(5)
     ok, no, gate = [], [], threading.Barrier(16)
 
     def go():
@@ -220,7 +229,7 @@ def test_daily_limit_holds_under_concurrency(monkeypatch):
             ok.append(usage.reserve(None, "vision", "p", "m", "v"))
         except JobError as e:
             no.append(e.code)
-    threads = [threading.Thread(target=go) for _ in range(16)]
+    threads = [threading.Thread(target=in_context(go)) for _ in range(16)]
     for t in threads:
         t.start()
     for t in threads:
@@ -247,7 +256,7 @@ def test_usage_command(monkeypatch, capsys):
 
     rid = usage.reserve(None, "transcribe", "openai_compatible", "asr", "stt-1")
     usage.record(rid, error_code="transcription_failed", latency_ms=1, model="asr", audio_seconds=61.4)
-    monkeypatch.setattr("sys.argv", ["shiye", "usage"])
+    monkeypatch.setattr("sys.argv", ["shiye", "usage", *user_args()])
     with pytest.raises(SystemExit) as e:
         cli.main()
     out = capsys.readouterr().out

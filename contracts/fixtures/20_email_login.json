@@ -1,0 +1,147 @@
+{
+  "name": "20_email_login",
+  "title": "邀请注册、邮箱验证码登录、旧客户端被拒后用同一配对码重新配对",
+  "contract_version": "1.0",
+  "notes": [
+    "多用户服务。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/email/code",
+        "headers": {},
+        "body": {
+          "email": "user@example.com",
+          "invite_code": "<invite_code>"
+        }
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": {
+          "status": "accepted",
+          "expires_in": 600
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/email/verify",
+        "headers": {},
+        "body": {
+          "email": "user@example.com",
+          "code": "000000",
+          "invite_code": "<invite_code>"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "login_failed",
+            "message": "验证码无效或已过期，请重新获取。",
+            "retryable": false,
+            "details": {},
+            "request_id": "0e0c5b62-3c9e-4a0b-9b0e-0c6f5f0c2f11"
+          }
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/auth/email/verify",
+        "headers": {},
+        "body": {
+          "email": "user@example.com",
+          "code": "<email_code>",
+          "invite_code": "<invite_code>"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "code": "K7QF-9M2X",
+          "expires_at": "2026-12-19T02:46:00Z",
+          "pairing_uri": "shiye://pair?base_url=https%3A%2F%2Fexample.com&code=K7QF-9M2X",
+          "account_id": "7b0f3c2a-1d4e-4f6a-9b8c-0a1b2c3d4e5f"
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/pairing/claim",
+        "headers": {},
+        "body": {
+          "code": "<pairing_code>",
+          "device_id": "3a9d5c1e-7b24-4c8f-a6d1-9e0f2b4c6d80",
+          "device_name": "示例手机",
+          "platform": "android",
+          "app_version": "2.0.0",
+          "timezone": "Asia/Shanghai"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "client_upgrade_required",
+            "message": "请先更新应用再登录。",
+            "retryable": false,
+            "details": {},
+            "request_id": "0e0c5b62-3c9e-4a0b-9b0e-0c6f5f0c2f11"
+          }
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "POST",
+        "path": "/v1/pairing/claim",
+        "headers": {},
+        "body": {
+          "code": "<pairing_code>",
+          "device_id": "3a9d5c1e-7b24-4c8f-a6d1-9e0f2b4c6d80",
+          "device_name": "示例手机",
+          "platform": "android",
+          "app_version": "2.0.0",
+          "timezone": "Asia/Shanghai",
+          "account_isolation": true
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "token": "shy_<redacted>",
+          "device": {
+            "id": "3a9d5c1e-7b24-4c8f-a6d1-9e0f2b4c6d80",
+            "name": "示例手机",
+            "platform": "android",
+            "app_version": "2.0.0",
+            "timezone": "Asia/Shanghai",
+            "is_primary_reminder": true,
+            "notification_permission": "unknown",
+            "paired_at": "2026-12-19T02:36:00Z",
+            "last_seen_at": "2026-12-19T02:36:00Z",
+            "revoked_at": null,
+            "is_current": true
+          },
+          "server_id": "2898fd9f-e6fe-4dd3-a100-c664a63f9ccb",
+          "account_id": "7b0f3c2a-1d4e-4f6a-9b8c-0a1b2c3d4e5f"
+        }
+      }
+    }
+  ]
+}

@@ -31,11 +31,16 @@ enum PairingInvite: Equatable {
         return .code(link.string ?? serverURI)
     }
 
+    /// 深色码、白底。系统生成的图只带一格静区，显示时四周再补白边。
     static func qrImage(_ text: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(text.utf8)
         filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
+        let tint = CIFilter.falseColor()
+        tint.inputImage = filter.outputImage
+        tint.color0 = CIColor(red: 0x13 / 255, green: 0x2F / 255, blue: 0x37 / 255)
+        tint.color1 = .white
+        guard let output = tint.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
               let image = CIContext().createCGImage(output, from: output.extent) else { return nil }
         return NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
     }
@@ -44,6 +49,9 @@ enum PairingInvite: Equatable {
 /// 设置里就地展开二维码，不弹窗。
 struct AddPhoneCard: View {
     @ObservedObject var store: Store
+    var title = "把手机连上来"
+    var subtitle = "用手机上的浮标扫码，连同一台服务器"
+    var embedded = false
     @State private var invite: PairingInvite?
     @State private var code = ""
     @State private var expires: Date?
@@ -53,88 +61,91 @@ struct AddPhoneCard: View {
     private var shown: Bool { invite != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let rows = VStack(spacing: 0) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Palette.selected)
-                        .frame(width: 40, height: 40)
-                    Image(systemName: "iphone")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Palette.green)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("添加手机")
-                        .font(Palette.sans(15).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                    Text("用手机上的拾页扫码，连接同一台服务器")
-                        .font(Palette.sans(12))
-                        .foregroundStyle(Palette.muted)
-                }
-                Spacer(minLength: 8)
-                Button {
+                LineIcon(.phone, size: 20).foregroundStyle(Palette.teal)
+                SettingsLabel(title, subtitle)
+                ActionButton(title: loading ? "生成中…" : shown ? "收起" : "显示二维码", face: shown ? .quiet : .mint,
+                             height: .small) {
                     if shown { invite = nil } else { Task { await request() } }
-                } label: {
-                    Text(loading ? "生成中…" : shown ? "收起" : "显示二维码")
-                        .font(Palette.sans(12).weight(.medium))
-                        .foregroundStyle(Palette.green)
-                        .padding(.horizontal, 11)
-                        .frame(height: 29)
-                        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .pointer(disabled: loading || store.api == nil)
                 .disabled(loading || store.api == nil)
                 .accessibilityIdentifier("add-phone")
             }
+            .groupedRow(first: !embedded)
 
             if let problem {
-                FailureLabel(problem, size: 12)
+                HStack(spacing: 8) {
+                    FailureLabel(problem, size: 12)
+                    Spacer(minLength: 8)
+                    ActionButton(title: "再试一次", height: .small) { Task { await request() } }
+                        .disabled(loading || store.api == nil)
+                }
+                .groupedRow()
             }
 
             if let invite {
-                HStack(alignment: .top, spacing: 18) {
-                    if case .code(let payload) = invite, let image = PairingInvite.qrImage(payload) {
-                        Image(nsImage: image)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 168, height: 168)
-                            .padding(10)
-                            .background(Color.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .accessibilityLabel("配对二维码")
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        if case .unreachable(let reason) = invite {
-                            FailureLabel(reason, size: 12)
-                        } else {
-                            Text("在手机上打开拾页，点「扫码连接服务器」，对准这个二维码。")
-                                .font(Palette.sans(12))
-                                .foregroundStyle(Palette.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Text(code)
-                            .font(.system(size: 20, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Palette.green)
-                            .textSelection(.enabled)
-                        if let expires {
-                            Text("有效至 \(expires.formatted(date: .omitted, time: .shortened))，只能用一次")
-                                .font(Palette.sans(11.5))
-                                .foregroundStyle(Palette.muted)
-                        }
-                    }
-                    Spacer(minLength: 0)
+                TimelineView(.periodic(from: .now, by: 5)) { context in
+                    details(invite, expired: expires.map { context.date >= $0 } ?? false)
                 }
+                .groupedRow()
             }
         }
-        .padding(18)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Palette.elevated)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Palette.line.opacity(0.9), lineWidth: 1))
-        )
+        Group {
+            if embedded {
+                rows
+            } else {
+                rows.rowGroup()
+            }
+        }
+        #if DEBUG
+        .onAppear {
+            if let board = SetBoard.current.invite { (invite, code, expires) = (board.invite, board.code, board.expires) }
+            problem = SetBoard.current.inviteProblem
+        }
+        #endif
+    }
+
+    private func details(_ invite: PairingInvite, expired: Bool) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            if !expired, case .code(let payload) = invite, let image = PairingInvite.qrImage(payload) {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 176, height: 176)
+                    .padding(14)
+                    .background(Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .accessibilityLabel("配对二维码")
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                if expired {
+                    FailureLabel("这个配对码过期了", size: 13)
+                } else if case .unreachable(let reason) = invite {
+                    FailureLabel(reason, size: 13)
+                } else {
+                    Text("用手机扫这个码").font(.ui(15, .semibold))
+                    Text("打开手机上的浮标，点「扫码连接服务器」。")
+                        .font(.ui(13)).foregroundStyle(Palette.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !expired {
+                    Text("配对码 \(code)")
+                        .font(.system(size: 13, design: .monospaced))
+                        .textSelection(.enabled)
+                    if let expires {
+                        Text("\(expires.formatted(date: .omitted, time: .shortened)) 前有效，只能用一次")
+                            .font(.ui(12)).foregroundStyle(Palette.sub)
+                    }
+                }
+                ActionButton(title: loading ? "生成中…" : "换一个码", icon: .sync, height: .small) {
+                    Task { await request() }
+                }
+                .disabled(loading || store.api == nil)
+                .padding(.top, 4)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 8)
     }
 
     private func request() async {
@@ -144,12 +155,18 @@ struct AddPhoneCard: View {
         defer { loading = false }
         do {
             let result = try await api.request("POST", "/pairing/codes")
-            guard let value = result.string("code"), let uri = result.string("pairing_uri") else {
+            guard store.api?.token == api.token, store.api?.base == api.base else { return }
+            guard let value = result.string("code"), let uri = result.string("pairing_uri"),
+                  let expiration = result.date("expires_at") else {
                 throw ClientFailure(message: "服务器没有返回配对码。")
             }
             code = value
-            expires = result.string("expires_at").flatMap(API.parseDate)
-            invite = .make(serverURI: uri, code: value, ownBase: store.library.settings.server)
-        } catch { problem = "没有拿到配对码。\(error.localizedDescription)" }
+            expires = expiration
+            invite = .make(serverURI: uri, code: value, ownBase: api.base.absoluteString)
+        } catch {
+            guard store.api?.token == api.token, store.api?.base == api.base else { return }
+            let detail = SecretRedaction.sanitize(error.localizedDescription, secrets: [api.token])
+            problem = "没有拿到配对码。\(detail)"
+        }
     }
 }

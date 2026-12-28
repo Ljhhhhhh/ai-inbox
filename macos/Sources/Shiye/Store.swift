@@ -9,6 +9,8 @@ final class Store: ObservableObject {
     @Published var syncStatus: String?
     /// 配对没有成功的原因，只在连接卡片里显示。
     @Published var pairingError: String?
+    /// 配对错误写在连接卡片的哪一步下面：1 地址，2 配对码，3 连接。
+    var pairingStep = 1
     @Published var syncing = false
     @Published var asking = false
     @Published var route: Route = .inbox
@@ -30,12 +32,15 @@ final class Store: ObservableObject {
     @Published var knowledgeMatches: [KnowledgeMatch] = []
     @Published var knowledgeUnavailable: [String] = []
     @Published var searchedKnowledge = false
-    @Published var remoteQuestionIds: [UUID] = []
+    /// 从索问打开记录时输入框里的字，「回到索问」时放回去。
+    var seekDraft: String?
+    @Published var askedQuestions: [AskedQuestion] = []
     /// 右栏是否为随手记书写页。
     @Published private(set) var composing = false
     @Published var showSeekOverlay = false
     @Published var showSettingsOverlay = false
     @Published var settingsTab: SettingsTab = .sync
+    @Published var connectMode: ConnectMode = .email
     @Published var settingsExpandQueue = false
     @Published var returnContext: ReturnContext?
     /// 左侧正在看的同类文章；为空时按 `route` 和 `filter` 显示。
@@ -49,6 +54,16 @@ final class Store: ObservableObject {
     private var heldUnread: UUID?
     /// 刚归档、还可以撤销的记录。
     @Published var archivedUndo: UUID?
+    /// 最近一次写进本机的提醒改动，回执和撤销用。
+    @Published var reminderReceipt: ReminderReceipt?
+    /// 最后一次做完「今天的提醒」的回执，海面上的「撤销完成」用。
+    @Published var finishedReceipt: ReminderReceipt?
+    /// 最近一次写盘失败的说明；下次写成功就清掉。
+    @Published var saveFailure: String?
+    /// 右栏没有打开任何记录：刚启动，或按 Esc 收起。
+    @Published var paneClosed = true
+    /// 窗口内点「收下」时按钮的位置，收下后圆点从这里飞出。
+    var captureOrigin: CGRect?
     /// 到分钟变化时触发界面重算「今天」、到期等。
     @Published private(set) var minute = 0
     var lastReviewAttempt = Date.distantPast
@@ -58,10 +73,20 @@ final class Store: ObservableObject {
     var nextDeviceRefresh = Date.distantPast
     var refreshingNotifications = false
     var notificationsNeedRefresh = false
+    /// 本空间是否仍是当前活动空间。切换走后置为 false，禁止再操作通知中心和发起新一轮同步。
+    @Published private(set) var isActiveSpace = true
+    /// 本空间目录已被新的 Store 实例接管，禁止再写回 library.json。
+    private(set) var diskWriteRevoked = false
+    /// 当前空间的账号与额度缓存（多用户服务）。
+    @Published var accountInfo: AccountInfo?
+    /// 已水合过的快照 ID（按 Store 实例隔离，避免跨账号串缓存）。
+    var hydratedSnapshots = Set<String>()
     var readingPositions: [UUID: (DetailTab, String?)] = [:]
     let directory: URL
     let fixture: Bool
     let isolated: Bool
+    /// 多用户账号空间绑定的 `account_id`；默认空间为空。
+    let expectedAccountId: String?
     var credentials: Credentials?
     let notifications = ReminderNotifications()
 
@@ -82,28 +107,17 @@ final class Store: ObservableObject {
     }
 
     enum SettingsTab: String, CaseIterable, Identifiable {
-        case sync = "同步与设备"
+        case sync = "账号与同步"
         case general = "通用与录入"
         case judgment = "判断与分类"
         case reminders = "提醒与知识库"
 
         var id: String { rawValue }
-        var icon: String {
-            switch self {
-            case .sync: "arrow.triangle.2.circlepath"
-            case .general: "slider.horizontal.3"
-            case .judgment: "sparkles"
-            case .reminders: "bell"
-            }
-        }
-        var subtitle: String {
-            switch self {
-            case .sync: "个人服务器、设备与本机记录"
-            case .general: "外观主题、全局快捷键与每日回顾偏好"
-            case .judgment: "修改仅影响之后的提炼"
-            case .reminders: "Mac 系统通知与外部知识库精选同步"
-            }
-        }
+    }
+
+    enum ConnectMode: Equatable {
+        case email
+        case selfHosted
     }
 
     enum ReturnContext: Equatable {
@@ -129,33 +143,93 @@ final class Store: ObservableObject {
         case reading = "提炼", snapshot = "引用原文", discussion = "本条对话"
     }
 
-    init(directory: URL, fixture: Bool = false, isolated: Bool = true) {
+    init(directory: URL, fixture: Bool = false, isolated: Bool = true, expectedAccountId: String? = nil) {
         self.directory = directory
         self.fixture = fixture
         self.isolated = isolated
+        self.expectedAccountId = expectedAccountId.flatMap(AccountSpaceID.normalizeAccountId)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
             try FileManager.default.createDirectory(at: directory.appendingPathComponent("Audio"), withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
+            var decoded = Library()
             let file = directory.appendingPathComponent("library.json")
             if FileManager.default.fileExists(atPath: file.path) {
-                do { library = try JSONDecoder().decode(Library.self, from: Data(contentsOf: file)) }
+                do { decoded = try JSONDecoder().decode(Library.self, from: Data(contentsOf: file)) }
                 catch {
                     storageError = "本地资料库读取失败，写入已暂停。\(error.localizedDescription)"
                     return
                 }
             } else if fixture {
-                library.entries = Fixtures.entries()
-                try persist(library)
+                decoded.entries = Fixtures.entries()
+                try persist(decoded)
             } else {
-                library.settings.onboarding = Onboarding()
+                decoded.settings.onboarding = Onboarding()
+                if let expected = self.expectedAccountId {
+                    decoded.settings.accountId = expected
+                }
             }
+            // 校验空间与账号绑定一致性，防止把别的账号数据当作当前空间读写
+            if let expected = self.expectedAccountId {
+                if let stored = decoded.settings.accountId, stored != expected {
+                    storageError = "本机账号空间与当前账号不一致，写入已暂停。"
+                    return
+                }
+                if decoded.settings.accountId == nil && decoded.settings.serverId != nil {
+                    storageError = "该资料库已绑定其他服务，写入已暂停。"
+                    return
+                }
+            } else if decoded.settings.accountId != nil {
+                storageError = "默认空间包含多用户账号绑定，写入已暂停。"
+                return
+            }
+            library = decoded
+            if expectedAccountId == nil && library.settings.serverId != nil {
+                connectMode = .selfHosted
+            }
+            accountInfo = library.settings.accountInfo
             if let id = library.settings.deviceId {
-                credentials = try CredentialStorage.read(id: id, directory: isolated ? directory : nil)
+                if let loaded = try CredentialStorage.read(id: id, directory: isolated ? directory : nil) {
+                    if loaded.accountId == self.expectedAccountId && loaded.accountId == library.settings.accountId {
+                        credentials = loaded
+                    } else {
+                        authBlocked = true
+                        syncStatus = "本机凭证与当前账号空间不匹配，请重新登录。"
+                    }
+                }
             }
         } catch { storageError = "本地存储初始化失败。\(error.localizedDescription)" }
         selection = shownEntries.first?.id
+    }
+
+    func deactivate() {
+        isActiveSpace = false
+    }
+
+    func revokeDiskOwnership() {
+        isActiveSpace = false
+        diskWriteRevoked = true
+    }
+
+    var storageFullIntents: [Intent] {
+        library.failedIntents.filter { $0.errorCode == ServiceErrorCode.storageFull }
+    }
+
+    func retryStorageFull() {
+        let ids = storageFullIntents.map(\.id)
+        guard !ids.isEmpty else { return }
+        transaction { db in
+            for id in ids {
+                guard let index = db.failedIntents.firstIndex(where: { $0.id == id }) else { continue }
+                var intent = db.failedIntents.remove(at: index)
+                intent.error = nil
+                intent.errorCode = nil
+                if intent.action == .upsert && intent.previous == nil { db.intents.insert(intent, at: 0) }
+                else { db.intents.append(intent) }
+            }
+        }
+        Task { await sync() }
     }
 
     var entries: [Entry] { library.entries.filter { !$0.deleted } }
@@ -301,6 +375,7 @@ final class Store: ObservableObject {
         showSettingsOverlay = false
         let holding = heldUnread == id && showingDetail && current?.id == id
         composing = false
+        paneClosed = false
         categoryScope = nil
         route = entry.archived ? .archive : .inbox
         filter = nil
@@ -342,8 +417,16 @@ final class Store: ObservableObject {
         }
     }
 
-    func openSettingsOverlay(tab: SettingsTab? = nil, expandQueue: Bool = false) {
+    /// 停在收件箱，右边什么也没开。
+    var idleOnInbox: Bool {
+        route == .inbox && paneClosed && !composing && !showSeekOverlay && !showSettingsOverlay
+    }
+
+    func openSettingsOverlay(tab: SettingsTab? = nil, expandQueue: Bool = false, connectMode: ConnectMode? = nil) {
         showSeekOverlay = false
+        if let connectMode {
+            self.connectMode = connectMode
+        }
         if let tab {
             settingsTab = tab
         } else if credentials == nil {
@@ -389,7 +472,8 @@ final class Store: ObservableObject {
     func moveSelection(_ step: Int) -> Bool {
         let rows = shownEntries
         guard !rows.isEmpty else { return false }
-        let index = rows.firstIndex { $0.id == current?.id }
+        let currentID = current?.id
+        let index = rows.firstIndex { $0.id == currentID }
         let next = index.map { min(rows.count - 1, max(0, $0 + step)) } ?? (step > 0 ? 0 : rows.count - 1)
         if index != next { select(rows[next].id) }
         return true
@@ -399,6 +483,7 @@ final class Store: ObservableObject {
         preserveReadingPosition()
         userOpened(id, holding: heldUnread == id && showingDetail && current?.id == id)
         composing = false
+        paneClosed = false
         if route == .review { route = .inbox }
         returnContext = nil
         selection = id
@@ -475,14 +560,17 @@ final class Store: ObservableObject {
             notice = storageError
             return false
         }
+        guard !diskWriteRevoked else { return false }
         var snapshot = library
         change(&snapshot)
         do {
             try persist(snapshot)
             library = snapshot
+            if saveFailure != nil { saveFailure = nil }
             return true
         } catch {
             notice = "保存失败。\(error.localizedDescription)"
+            saveFailure = notice
             return false
         }
     }
@@ -538,13 +626,13 @@ final class Store: ObservableObject {
         }
         if let url = record.sourceUrl, record.kind == .article,
            let existing = entries.first(where: { $0.sourceUrl == url && $0.kind == .article }) {
-            if existing.originalText != record.originalText || record.audioId != nil {
+            if existing.originalText != record.originalText || record.audioId != nil || !attachments.isEmpty {
                 // The prior source and its discussion stay intact. The new input remains a separate note.
                 record.kind = .note
                 record.autoKind = false
                 if !put(record) { return false }
             }
-            notice = existing.originalText == submitted ? "已打开之前收录的链接。" : "已打开之前收录的链接，本次输入已另存为笔记。"
+            notice = record.kind == .article ? "已打开之前收录的链接。" : "已打开之前收录的链接，本次输入已另存为笔记。"
             open(existing.id, byUser: false)
             return true
         }

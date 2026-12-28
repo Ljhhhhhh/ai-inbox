@@ -1,0 +1,66 @@
+{
+  "name": "21_account_quota",
+  "title": "查看账号额度，附件空间用完时仍能收录",
+  "contract_version": "1.0",
+  "notes": [
+    "多用户服务。原件留在本机。"
+  ],
+  "steps": [
+    {
+      "device": "android",
+      "request": {
+        "method": "GET",
+        "path": "/v1/account",
+        "headers": {},
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "account_id": "7b0f3c2a-1d4e-4f6a-9b8c-0a1b2c3d4e5f",
+          "email": "user@example.com",
+          "plan": "体验",
+          "limits": {
+            "daily_model_calls": 100,
+            "daily_social_calls": 5,
+            "monthly_transcribe_minutes": 60,
+            "storage_bytes": 1073741824
+          },
+          "used": {
+            "daily_model_calls": 100,
+            "daily_social_calls": 0,
+            "monthly_transcribe_minutes": 2,
+            "storage_bytes": 1073741000
+          },
+          "daily_resets_at": "2026-12-19T16:00:00Z",
+          "monthly_resets_at": "2026-12-31T16:00:00Z",
+          "monthly_allowance_used_up": false,
+          "service_paused": false
+        }
+      }
+    },
+    {
+      "device": "android",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/attachments/9c1e4a77-2b53-4d0a-8f16-5e3b7a9c0d21/content",
+        "headers": {},
+        "body": "<binary>"
+      },
+      "response": {
+        "status": 413,
+        "headers": {},
+        "body": {
+          "error": {
+            "code": "storage_full",
+            "message": "附件空间已用完，原件还在本机。清空回收站或删除不需要的附件后可以继续上传。",
+            "retryable": false,
+            "details": {},
+            "request_id": "0e0c5b62-3c9e-4a0b-9b0e-0c6f5f0c2f11"
+          }
+        }
+      }
+    }
+  ]
+}

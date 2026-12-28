@@ -19,6 +19,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -128,6 +131,7 @@ internal fun HomeRecordRow(
     onComplete: () -> Unit = {},
     onReopen: () -> Unit = {},
     onConfirmTime: () -> Unit = {},
+    onMore: ((Rect?) -> Unit)? = null,
 ) {
     val c = tones
     val id = row.id
@@ -190,12 +194,15 @@ internal fun HomeRecordRow(
 
     // 海面那条飞行时，底板、标题、时间由飞行层画。
     val flown = if (seaRow == null) Modifier else Modifier.graphicsLayer { alpha = if (seaRowHidden()) 0f else 1f }
+    // 长按记录行在根视图里的位置，只写进数组引用，滚动途中零重组。
+    val anchorRef = remember { arrayOfNulls<Rect>(1) }
 
     Column(modifier.fillMaxWidth().then(landingModifier)) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .tideClick(role = Role.Button, action = onOpen)
+                .onGloballyPositioned { anchorRef[0] = it.boundsInRoot() }
+                .tideClick(role = Role.Button, onLong = onMore?.let { cb -> { cb(anchorRef[0]) } }, action = onOpen)
                 .defaultMinSize(minHeight = 64.dp)
                 .semantics(mergeDescendants = true) {
                     contentDescription = row.accessibility
@@ -206,6 +213,7 @@ internal fun HomeRecordRow(
                         if (canComplete) add(CustomAccessibilityAction("做完了") { onComplete(); true })
                         if (canReopen) add(CustomAccessibilityAction("重新打开") { onReopen(); true })
                         if (canConfirm) add(CustomAccessibilityAction("确认提醒时间") { onConfirmTime(); true })
+                        if (onMore != null) add(CustomAccessibilityAction("更多操作") { onMore(anchorRef[0]); true })
                     }
                     if (actions.isNotEmpty()) customActions = actions
                 }
@@ -846,6 +854,8 @@ private fun RelationSheetRecordItem(
 internal fun HomeEmptyWelcome(
     paired: Boolean,
     onPickKind: (Kind) -> Unit,
+    onEmailLogin: () -> Unit = {},
+    onConnectServer: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val c = tones
@@ -904,6 +914,47 @@ internal fun HomeEmptyWelcome(
             showDivider = false,
             onClick = { onPickKind(Kind.task) },
         )
+        if (!paired) {
+            Spacer(Modifier.height(6.dp))
+            TintCard(Tint.Mint) {
+                Say("多台设备同步，开启提炼和转写", 15f, color = c.ink, strong = true, line = 22f / 15f)
+                Say("不登录也能一直在这台手机上记。", 13.5f, color = c.sub, line = 20f / 13.5f)
+                val largeFont = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
+                if (largeFont) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        TidePrimary("邮箱登录", Modifier.fillMaxWidth(), act = onEmailLogin)
+                        HomeCardSecondaryButton("连自己的服务器", Modifier.fillMaxWidth(), onConnectServer)
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TidePrimary("邮箱登录", Modifier.weight(1f), act = onEmailLogin)
+                        HomeCardSecondaryButton("连自己的服务器", Modifier.weight(1f), onConnectServer)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeCardSecondaryButton(label: String, modifier: Modifier, act: () -> Unit) {
+    val c = tones
+    Box(
+        modifier
+            .clip(CircleShape)
+            .tideClick(base = c.raised, action = act)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Say(label, 14.5f, color = c.teal, strong = true, line = 20f / 14.5f, align = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 

@@ -7,8 +7,10 @@ from functools import lru_cache
 import httpx
 import numpy as np
 
+from . import llm, quota, usage
 from .config import get_settings
-from .jobs import JobError
+from .db import multi
+from .jobs import JobError, Superseded, operator_only, unbilled_status
 from .textindex import query_tokens, term_weight, tokens
 from .util import clip, iso
 
@@ -27,11 +29,11 @@ def embed_status() -> tuple[bool, str | None]:
         try:
             import fastembed  # noqa: F401
         except ImportError:
-            return False, "服务器缺少向量组件，仅使用全文检索。"
+            return False, operator_only("服务器缺少向量组件，仅使用全文检索。", "语义检索暂时不可用，仅使用全文检索。")
         return True, None
     if s.embed_provider == "openai_compatible" and s.embed_base_url and s.embed_model:
         return True, None
-    return False, "向量模型配置无效，仅使用全文检索。"
+    return False, operator_only("向量模型配置无效，仅使用全文检索。", "语义检索暂时不可用，仅使用全文检索。")
 
 
 def embed_model() -> str:
@@ -45,8 +47,24 @@ def _fast(name: str):
     return TextEmbedding(name, cache_dir=str(get_settings().data_dir / "models"))
 
 
+def _rejected_cost(e: Exception) -> float | None:
+    """明确没有计费时返回应记的费用（通常是 0），否则返回 None 保留估价。"""
+    if isinstance(e, llm.NOT_SENT):
+        return 0.0
+    if isinstance(e, httpx.HTTPStatusError) and unbilled_status(e.response.status_code):
+        try:
+            return usage.cost_of(e.response.json()) or 0.0
+        except ValueError:
+            return 0.0
+    return None
+
+
 def embed(texts: list[str]) -> list[np.ndarray]:
     s = get_settings()
+    entry = None
+    if multi() and s.embed_provider == "openai_compatible":  # 付费接口：先占额度
+        price = quota.price("embed_price_input")
+        entry = quota.charge("embed", embed_model(), sum(map(len, texts)) * price / 1_000_000)
     try:
         if s.embed_provider == "fastembed":
             with _lock:
@@ -56,8 +74,15 @@ def embed(texts: list[str]) -> list[np.ndarray]:
             r = httpx.post(s.embed_base_url.rstrip("/") + "/embeddings", headers=h, timeout=60,
                            json={"model": embed_model(), "input": texts})
             r.raise_for_status()
-            vs = [np.asarray(d["embedding"], np.float32) for d in sorted(r.json()["data"], key=lambda d: d["index"])]
+            body = r.json()
+            if entry is not None:
+                n = (body.get("usage") or {}).get("prompt_tokens")
+                cost = usage.cost_of(body)
+                quota.settle(entry, cost=cost if cost is not None else (n * price / 1_000_000 or None) if isinstance(n, int) else None)
+            vs = [np.asarray(d["embedding"], np.float32) for d in sorted(body["data"], key=lambda d: d["index"])]
     except Exception as e:
+        if entry is not None and (rejected := _rejected_cost(e)) is not None:
+            quota.settle(entry, cost=rejected)
         raise JobError("embedding_failed", "向量模型暂时不可用。", retryable=True) from e
     return [v / (np.linalg.norm(v) or 1) for v in vs]
 
@@ -65,9 +90,14 @@ def embed(texts: list[str]) -> list[np.ndarray]:
 # ---------- 检索 ----------
 def search(conn, q: str, *, mode: str = "hybrid", item_type: str | None = None, archived: str = "all", limit: int = 20,
            item_ids=None, exclude=None, fields: list[str] | None = None, qvec=None, user_only: bool = False, min_cover: float = 0.2,
-           min_similarity: float | None = None) -> list[dict]:
-    """qvec 由调用方在事务外预先计算，为 None 时只用全文。"""
-    where, args = ["i.deleted_at IS NULL"], {}
+           min_similarity: float | None = None, for_model: bool = False) -> list[dict]:
+    """qvec 由调用方在事务外预先计算，为 None 时只用全文。for_model 为 True 时不取等待重新确认处理范围的记录。"""
+    where, args = ["i.deleted_at IS NULL", "NOT i.storage_only"], {}
+    if for_model:
+        from .consent import scope
+
+        where.append("(i.processing_scope IS NULL OR i.processing_scope = %(scope)s)")
+        args["scope"] = scope()
     if item_type:
         where.append("i.type = %(t)s")
         args["t"] = item_type
@@ -142,6 +172,8 @@ def query_vector(q: str):
         return None
     try:
         return embed([q])[0]
+    except (quota.QuotaExceeded, Superseded):  # 只关这个人的语义检索，全文检索照常，也不进入全站冷却
+        return None
     except JobError:
         _down_until = time.monotonic() + QUERY_COOLDOWN
         return None

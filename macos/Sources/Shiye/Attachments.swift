@@ -85,14 +85,16 @@ enum MediaImport {
     }
 
     @MainActor
-    static func pickFiles(into store: Store, maxRemaining: Int) -> [Attachment] {
+    static func pickFiles(into store: Store, maxRemaining: Int, types: [UTType] = []) -> [Attachment] {
         guard maxRemaining > 0 else { return [] }
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
         panel.prompt = "添加"
+        if !types.isEmpty { panel.allowedContentTypes = types }
         guard panel.runModal() == .OK else { return [] }
+        guard store.isActiveSpace else { return [] }
         var added: [Attachment] = []
         for url in panel.urls.prefix(maxRemaining) {
             do {
@@ -114,20 +116,30 @@ enum MediaImport {
         guard !matched.isEmpty else { return false }
         Task { @MainActor in
             var added: [Attachment] = []
+            defer {
+                if !store.isActiveSpace {
+                    for item in added { try? FileManager.default.removeItem(at: store.attachmentURL(item.id)) }
+                }
+            }
             for provider in matched.prefix(maxRemaining) {
+                guard store.isActiveSpace else { return }
                 if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                     if let url = await loadFileURL(from: provider) {
+                        guard store.isActiveSpace else { return }
                         do { added.append(try importFile(from: url, into: store)) }
                         catch { store.notice = error.localizedDescription }
                     }
                 } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
                     if let image = await loadImage(from: provider) {
+                        guard store.isActiveSpace else { return }
                         do { added.append(try importPasteboardImage(image, into: store)) }
                         catch { store.notice = error.localizedDescription }
                     }
                 }
             }
-            if !added.isEmpty { onAdd(added) }
+            guard store.isActiveSpace else { return }
+            // 一个都没进来也回调，调用方据此收尾
+            onAdd(added)
         }
         return true
     }
@@ -162,6 +174,7 @@ enum MediaImport {
     }
 }
 
+/// 还没发出去的附件：一排标签，每个都能撤掉。
 struct DraftAttachmentsStrip: View {
     @Binding var attachments: [Attachment]
     @ObservedObject var store: Store
@@ -170,60 +183,34 @@ struct DraftAttachmentsStrip: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(attachments) { att in
-                    if att.kind == "image" {
-                        ZStack(alignment: .topTrailing) {
-                            LocalImageThumb(url: store.attachmentURL(att.id), size: 54)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                            removeButton(for: att)
+                    HStack(spacing: 6) {
+                        if att.kind == "image" {
+                            LocalImageThumb(url: store.attachmentURL(att.id), size: 20)
+                                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .accessibilityHidden(true)
+                        } else {
+                            LineIcon(.file, size: 14).foregroundStyle(Palette.teal)
                         }
-                    } else {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.fill")
-                                .font(.system(size: 13))
-                                .foregroundStyle(Palette.green)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(att.filename)
-                                    .font(Palette.sans(12).weight(.medium))
-                                    .foregroundStyle(Palette.ink)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: 130, alignment: .leading)
-                                Text(MediaImport.formatBytes(att.byteSize))
-                                    .font(Palette.sans(10.5))
-                                    .foregroundStyle(Palette.muted)
-                            }
-                            Button { remove(att) } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(Palette.muted)
-                                    .frame(width: 18, height: 18)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .pointer()
+                        Text(att.filename).font(.ui(12.5)).lineLimit(1).truncationMode(.middle)
+                            .frame(maxWidth: 180).fixedSize()
+                        Text(MediaImport.formatBytes(att.byteSize)).font(.ui(12)).foregroundStyle(Palette.sub)
+                        Button { remove(att) } label: {
+                            LineIcon(.close, size: 13, weight: 2)
+                                .frame(width: 18, height: 18)
+                                .contentShape(Circle())
                         }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                        .buttonStyle(.plain)
+                        .pointer()
+                        .help("移除附件")
+                        .accessibilityLabel("移除附件 \(att.filename)")
                     }
+                    .padding(.leading, 11).padding(.trailing, 6)
+                    .frame(height: 28)
+                    .background(Palette.field, in: Capsule())
                 }
             }
             .padding(.vertical, 2)
         }
-    }
-
-    private func removeButton(for att: Attachment) -> some View {
-        Button { remove(att) } label: {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 14))
-                .foregroundStyle(.white, Palette.ink.opacity(0.75))
-                .frame(width: 18, height: 18)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .pointer()
-        .offset(x: 4, y: -4)
     }
 
     private func remove(_ att: Attachment) {
@@ -232,7 +219,7 @@ struct DraftAttachmentsStrip: View {
     }
 }
 
-private struct LocalImageThumb: View {
+struct LocalImageThumb: View {
     let url: URL
     let size: CGFloat
 
@@ -244,12 +231,15 @@ private struct LocalImageThumb: View {
                 .frame(width: size, height: size)
                 .clipped()
         } else {
-            ZStack {
-                Palette.parchment
-                Image(systemName: "photo").foregroundStyle(Palette.muted)
-            }
-            .frame(width: size, height: size)
+            LineIcon(.img, size: size - 4).foregroundStyle(Palette.sub).frame(width: size, height: size)
         }
+    }
+}
+
+extension Attachment {
+    /// 没传完的附件照实说存在哪里。
+    func uploadNote(everPaired: Bool) -> String? {
+        state == "ready" ? nil : everPaired ? "等待上传" : "仅本机"
     }
 }
 
@@ -263,76 +253,21 @@ struct AttachmentsGalleryView: View {
     private var files: [Attachment] { attachments.filter { $0.kind == "file" } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             if !images.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 200), spacing: 8)], alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 10)], alignment: .leading, spacing: 10) {
                     ForEach(images) { att in
-                        RemoteImageThumb(attachment: att, store: store)
-                            .frame(height: 120)
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .onTapGesture { previewAttachment = att }
-                            .pointer()
-                            .contextMenu {
-                                Button("复制图片") { Task { await store.copyAttachment(att) } }
-                                Button("查看大图") { previewAttachment = att }
-                            }
-                            .overlay(alignment: .topTrailing) { copyButton(att, title: "复制图片").padding(5) }
+                        ImageTile(attachment: att, store: store) { previewAttachment = att }
                     }
                 }
             }
             if !files.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(files) { att in
-                        HStack(spacing: 8) {
-                        Button { openFile(att) } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: "doc.text.fill")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(Palette.green)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(att.filename)
-                                        .font(Palette.sans(13).weight(.medium))
-                                        .foregroundStyle(Palette.ink)
-                                        .lineLimit(1)
-                                    HStack(spacing: 6) {
-                                        Text(MediaImport.formatBytes(att.byteSize))
-                                        if att.state != "ready" {
-                                            Text(store.everPaired ? "· 等待上传" : "· 仅本机")
-                                        } else if att.extractState == "succeeded" {
-                                            Text("· 已提取文本").foregroundStyle(Palette.green)
-                                        }
-                                    }
-                                    .font(Palette.sans(11.5))
-                                    .foregroundStyle(Palette.muted)
-                                }
-                                Spacer()
-                                if loadingIds.contains(att.id) {
-                                    ProgressView().controlSize(.small)
-                                } else {
-                                    Image(systemName: "arrow.up.right.square")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Palette.muted)
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
-                            .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .pointer()
-                        .contextMenu {
-                            Button("复制文件") { Task { await store.copyAttachment(att) } }
-                            Button("打开") { openFile(att) }
-                        }
-                        copyButton(att, title: "复制文件")
-                        }
+                VStack(spacing: 0) {
+                    ForEach(Array(files.enumerated()), id: \.element.id) { index, att in
+                        fileRow(att).groupedRow(first: index == 0)
                     }
                 }
+                .rowGroup()
             }
         }
         .sheet(item: $previewAttachment) { att in
@@ -340,20 +275,33 @@ struct AttachmentsGalleryView: View {
         }
     }
 
-    private func copyButton(_ att: Attachment, title: String) -> some View {
-        Button { Task { await store.copyAttachment(att) } } label: {
-            Image(systemName: "doc.on.doc")
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Palette.green)
-                .frame(width: 26, height: 26)
-                .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                .contentShape(Rectangle())
+    private func fileRow(_ att: Attachment) -> some View {
+        HStack(spacing: 10) {
+            LineIcon(.file, size: 20).foregroundStyle(Palette.teal)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(att.filename).font(.ui(13.5, .medium)).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 10) {
+                    Text(MediaImport.formatBytes(att.byteSize))
+                    if let note = att.uploadNote(everPaired: store.everPaired) {
+                        Text(note)
+                    } else if att.extractState == "succeeded" {
+                        Text("已提取文本")
+                    }
+                }
+                .font(.ui(12)).foregroundStyle(Palette.sub)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if loadingIds.contains(att.id) {
+                ProgressView().controlSize(.small)
+            }
+            ActionButton(title: "打开", face: .quiet, height: .small) { openFile(att) }
+            IconButton(icon: .copy, help: "复制文件") { Task { await store.copyAttachment(att) } }
         }
-        .buttonStyle(.plain)
-        .pointer()
-        .help(title)
-        .accessibilityLabel(title)
+        .contextMenu {
+            Button("复制文件") { Task { await store.copyAttachment(att) } }
+            Button("打开") { openFile(att) }
+        }
     }
 
     private func openFile(_ att: Attachment) {
@@ -376,14 +324,65 @@ struct AttachmentsGalleryView: View {
     }
 
     private func open(_ source: URL, as att: Attachment) {
-        NSWorkspace.shared.open((try? Clipboard.namedCopy(of: source, for: att)) ?? source)
+        let copy = try? Clipboard.namedCopy(of: source, for: att, isolatedUnder: store.isolated ? store.directory : nil)
+        NSWorkspace.shared.open(copy ?? source)
     }
+}
+
+/// 一张图。指上去出现「复制图片」「放大看」，读屏和右键也能用到。
+private struct ImageTile: View {
+    let attachment: Attachment
+    @ObservedObject var store: Store
+    let preview: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        Button(action: preview) {
+            Color.clear
+                .frame(height: 132)
+                .frame(maxWidth: .infinity)
+                .overlay { RemoteImageThumb(attachment: attachment, store: store) }
+                .clipShape(shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .pointer()
+        .modifier(FocusRing(shape: shape))
+        .accessibilityLabel("图片 \(attachment.filename)")
+        .accessibilityHint("放大看")
+        .accessibilityAction(named: "复制图片") { copy() }
+        .contextMenu {
+            Button("复制图片") { copy() }
+            Button("放大看", action: preview)
+        }
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                HStack(spacing: 4) {
+                    IconButton(icon: .copy, help: "复制图片") { copy() }
+                    IconButton(icon: .eye, help: "放大看", action: preview)
+                }
+                .background(Palette.raised, in: Capsule())
+                .padding(6)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            if let note = attachment.uploadNote(everPaired: store.everPaired) {
+                Text(note).font(.ui(12)).padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Palette.raised, in: Capsule()).padding(6)
+            }
+        }
+        .onHover { hovering = $0 }
+    }
+
+    private func copy() { Task { await store.copyAttachment(attachment) } }
 }
 
 private struct RemoteImageThumb: View {
     let attachment: Attachment
     @ObservedObject var store: Store
     @State private var image: NSImage?
+    @State private var missing = false
 
     var body: some View {
         Group {
@@ -393,10 +392,12 @@ private struct RemoteImageThumb: View {
                     .scaledToFill()
             } else {
                 ZStack {
-                    Palette.parchment
-                    Image(systemName: "photo")
-                        .font(.system(size: 20))
-                        .foregroundStyle(Palette.muted)
+                    Palette.field
+                    VStack(spacing: 4) {
+                        LineIcon(.img, size: 20)
+                        if missing { Text("读不到这张图").font(.ui(12)) }
+                    }
+                    .foregroundStyle(Palette.sub)
                 }
             }
         }
@@ -414,6 +415,7 @@ private struct RemoteImageThumb: View {
             if let fetched = try? await store.downloadThumbnail(attachment) {
                 image = NSImage(contentsOf: fetched)
             }
+            missing = image == nil
         }
     }
 }
@@ -425,18 +427,22 @@ private struct AttachmentImageSheet: View {
     @State private var image: NSImage?
     @State private var error: String?
     @State private var copied = false
+    /// 点「再试一次」加一，重新取图。
+    @State private var attempt = 0
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
                 Text(attachment.filename)
-                    .font(Palette.sans(14).weight(.semibold))
+                    .font(.ui(14, .semibold))
                     .foregroundStyle(Palette.ink)
                 Spacer()
-                ActionButton(title: copied ? "已复制" : "复制图片", icon: copied ? "checkmark" : "doc.on.doc", face: .line) { copy() }
+                ActionButton(title: copied ? "已复制" : "复制图片", icon: copied ? .tick : .copy, face: .mint) { copy() }
                     .keyboardShortcut("c", modifiers: .command)
                     .help("复制图片（⌘C）")
                 ActionButton(title: "关闭", face: .quiet) { dismiss() }.keyboardShortcut(.cancelAction)
+                    // 空格也能关。
+                    .background { Button("") { dismiss() }.keyboardShortcut(.space, modifiers: []).hidden() }
             }
             if let image {
                 Image(nsImage: image)
@@ -445,27 +451,29 @@ private struct AttachmentImageSheet: View {
                     .frame(maxWidth: 820, maxHeight: 620)
             } else if let error {
                 FailureLabel(error)
+                ActionButton(title: "再试一次", icon: .sync) { self.error = nil; attempt += 1 }
             } else {
                 ProgressView("正在加载图片…").padding(40)
             }
             if let extracted = attachment.extractedText, !extracted.isEmpty {
                 ScrollView {
                     Text(extracted)
-                        .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.muted)
+                        .font(.ui(12.5))
+                        .foregroundStyle(Palette.sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                         .paperScrollbars()
                 }
                 .frame(maxHeight: 110)
                 .padding(10)
-                .background(Palette.parchment, in: RoundedRectangle(cornerRadius: 8))
+                .background(Palette.field, in: RoundedRectangle(cornerRadius: 8))
             }
         }
         .padding(18)
         .frame(minWidth: 480, minHeight: 360)
         .background(Palette.paper)
-        .task(id: attachment.id) {
+        .foregroundStyle(Palette.ink)
+        .task(id: attempt) {
             let local = store.attachmentURL(attachment.id)
             if let img = NSImage(contentsOf: local) {
                 image = img

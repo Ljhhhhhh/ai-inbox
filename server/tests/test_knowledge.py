@@ -3,12 +3,15 @@ import uuid
 from pathlib import Path
 
 import pytest
+from conftest import MULTI
 
 U = lambda: str(uuid.uuid4())  # noqa: E731
 
 
 @pytest.fixture
 def vault():
+    if MULTI:
+        pytest.skip("Obsidian 在多用户模式下关闭，服务拒绝带它启动")
     from shiye.config import get_settings
     v = get_settings().obsidian_vault
     shutil.rmtree(v, ignore_errors=True)
@@ -139,9 +142,13 @@ def test_basic_memory_real_cli(phone, capture, drain, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
     env = {"HOME": os.environ["HOME"], "BASIC_MEMORY_CONFIG_DIR": str(tmp_path / "cfg"), "BASIC_MEMORY_SEMANTIC_SEARCH_ENABLED": "false"}
-    proc.run(["basic-memory", "project", "add", "shiye-test", str(tmp_path / "kb"), "--local"], timeout=180, env=env, proxy=True)
-    cfg = tmp_path / "cfg" / "config.json"  # 隔离环境没有向量模型缓存，避免联网下载
-    cfg.write_text(json.dumps(json.loads(cfg.read_text()) | {"semantic_search_enabled": False}))
+    proc.run(["basic-memory", "project", "add", "shiye-test", str(tmp_path / "kb"), "--local"], timeout=180, env=env)
+    cfg = tmp_path / "cfg" / "config.json"  # 隔离环境没有向量模型缓存，避免联网下载与更新检查
+    data = json.loads(cfg.read_text()) | {"semantic_search_enabled": False}
+    if "semantic_embedding_provider" in data:  # basic-memory 1.0+ 移除了 semantic_search_enabled，默认会拉取 fastembed 模型
+        data |= {"semantic_embedding_provider": "openai", "semantic_embedding_api_key": None,
+                 "auto_update": False, "cloud_promo_opt_out": True, "skip_initialization_sync": True}
+    cfg.write_text(json.dumps(data))
     monkeypatch.setattr(get_settings(), "basic_memory_project", "shiye-test")
     monkeypatch.setattr(get_settings(), "basic_memory_config_dir", tmp_path / "cfg")
     i = capture("夜班交接也许")["id"]
