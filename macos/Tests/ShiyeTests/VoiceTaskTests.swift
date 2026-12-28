@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Shiye
 
@@ -30,7 +31,7 @@ final class VoiceTaskTests: XCTestCase {
             reminder: amb, fallbackTimezone: "Asia/Taipei",
             paired: true, pendingSync: false, setupState: nil, now: Date()
         )
-        XCTAssertEqual(ambCard.status, "待确认时段")
+        XCTAssertEqual(ambCard.status, "选一个时间")
         XCTAssertTrue(ambCard.note?.contains("03:00 或 15:00") ?? false)
     }
 
@@ -184,14 +185,17 @@ final class VoiceTaskTests: XCTestCase {
 
     @MainActor
     func testDelayedAuthorizationCancelledOnLeaveOrSwitchDoesNotStartRecording() async {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-test-\(UUID().wire)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory, isolated: true)
         var continuation: CheckedContinuation<Bool, Never>?
         let rec = TaskFollowupRecorder {
             await withCheckedContinuation { continuation = $0 }
         }
         let targetId = UUID()
-        let startTask = Task { await rec.start(targetEntryId: targetId) }
+        let startTask = Task { await rec.start(targetEntryId: targetId, in: store) }
         // 等待授权挂起
-        await Task.yield()
+        for _ in 0..<30 where continuation == nil { try? await Task.sleep(for: .milliseconds(10)) }
         // 模拟切换目标或离开页面
         rec.cancelPendingAuthorization()
         continuation?.resume(returning: true)
@@ -211,11 +215,59 @@ final class VoiceTaskTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: tmp.path))
     }
 
+    @MainActor
+    func testFollowupDraftRestoresOnlyForItsTaskAndAccountAndIsDeletedWithSpace() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-test-\(UUID().wire)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = AccountSession(rootDirectory: directory, detailDrafts: DetailDrafts())
+        let account = AccountSpaceID.account(UUID().wire)
+        let targetId = UUID()
+        try await session.switchTo(account)
+        let file = TaskFollowupRecorder.draftURL(for: targetId, in: session.store)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1, 2, 3]).write(to: file)
+        let recorder = TaskFollowupRecorder()
+        recorder.restorePendingDraft(for: UUID(), in: session.store)
+        XCTAssertFalse(recorder.hasPendingDraft)
+        recorder.restorePendingDraft(for: targetId, in: session.store)
+        XCTAssertTrue(recorder.hasPendingDraft)
+        XCTAssertEqual(recorder.boundTargetId, targetId)
+
+        try await session.switchTo(.default)
+        let recreated = TaskFollowupRecorder()
+        recreated.restorePendingDraft(for: targetId, in: session.store)
+        XCTAssertFalse(recreated.hasPendingDraft)
+        XCTAssertNil(session.voice.audioId)
+        try await session.switchTo(account)
+        recreated.restorePendingDraft(for: targetId, in: session.store)
+        XCTAssertEqual(recreated.tempURL, file)
+        XCTAssertNil(session.voice.audioId)
+        try await session.deleteSpace(account, confirmPendingUploads: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
     func testTaskOriginalHasExtrasIncludesSupplements() {
         var entry = Entry.capture("发报价单", kind: .task, audioId: nil)
         entry.title = entry.originalText
         XCTAssertFalse(DetailView.taskOriginalHasExtras(entry))
         entry.supplements = [TaskSupplement(id: "s1", sourceItemId: UUID(), text: "附上产品说明书", createdAt: Date())]
         XCTAssertTrue(DetailView.taskOriginalHasExtras(entry))
+    }
+
+    /// 建议卡片要读资料库。以前靠环境对象取，全应用没人注入，一显示就崩。
+    @MainActor
+    func testProposalCardAndVoiceBarRenderWithoutEnvironment() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-test-\(UUID().wire)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = Store(directory: directory, isolated: true)
+        let entry = Entry(kind: .note, title: "语音记录", originalText: "改到明天")
+        let proposal = VoiceProposal(id: UUID(), sourceItemId: entry.id, sourceRevision: 1, action: "complete",
+                                     status: "pending", targetItemId: UUID(), excerpt: "拿回来了")
+        let view = NSHostingView(rootView: VStack {
+            VoiceProposalCard(store: store, entry: entry, proposal: proposal) { _ in }
+            TaskFollowupVoiceBar(store: store, entry: entry)
+        })
+        view.frame = NSRect(x: 0, y: 0, width: 640, height: 480)
+        view.layoutSubtreeIfNeeded()
     }
 }

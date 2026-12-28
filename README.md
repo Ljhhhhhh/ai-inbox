@@ -86,7 +86,7 @@ inbox.example.com {
 | 平台 | 要求 | 说明 |
 |---|---|---|
 | Android | 8.0 及以上 | 安装 APK。系统可能提示来源未知。Releases 里是旧版「拾页」；源码已换成「[浮标](android/README.md)」，还没有发布安装包 |
-| macOS | 14 及以上，Apple Silicon | 应用未经 Apple 公证。解压移入「应用程序」后，执行 `xattr -dr com.apple.quarantine /Applications/拾页.app`，或在「系统设置 → 隐私与安全性」中点「仍要打开」 |
+| macOS | 14 及以上，Apple Silicon | 应用未经 Apple 公证。解压移入「应用程序」后，执行 `xattr -dr com.apple.quarantine /Applications/浮标.app`，或在「系统设置 → 隐私与安全性」中点「仍要打开」。Releases 里现在是旧名「拾页」的包，命令里的名字换成 `拾页.app`；源码已改名「[浮标](macos/README.md)」，装好后删掉旧的 `拾页.app`，资料还在 |
 
 ### 4. 接入模型（可选）
 

@@ -26,6 +26,12 @@ struct ServerFailure: LocalizedError {
     var retryAfter: TimeInterval?
     var details: JSON
     var errorDescription: String? { message }
+
+    /// 按契约分类：明确不可自动重试的错误码（含 `storage_full`、`output_truncated`、各类超额等）永不自动重试。
+    var isAutoRetryable: Bool {
+        guard !ServiceErrorCode.isNonAutoRetryable(code) else { return false }
+        return retryable
+    }
 }
 
 struct ClientFailure: LocalizedError {
@@ -152,14 +158,20 @@ struct API {
         guard (200..<300).contains(http.statusCode) else {
             let envelope = (try? JSONSerialization.jsonObject(with: errorData())) as? JSON ?? [:]
             let failure = envelope.object("error")
+            let code = failure.string("code") ?? ""
             let retryable: Bool
-            if let flag = failure["retryable"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
+            if ServiceErrorCode.isNonAutoRetryable(code) {
+                retryable = false
+            } else if let flag = failure["retryable"] as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID() {
                 retryable = flag.boolValue
             } else {
                 retryable = [502, 503, 504].contains(http.statusCode)
             }
-            throw ServerFailure(status: http.statusCode, code: failure.string("code") ?? "",
-                                message: failure.string("message") ?? "服务器返回 HTTP \(http.statusCode)。",
+            let rawMessage = failure.string("message")
+                ?? ServiceErrorCode.fallbackMessage(for: code)
+                ?? "服务器返回 HTTP \(http.statusCode)。"
+            throw ServerFailure(status: http.statusCode, code: code,
+                                message: SecretRedaction.sanitize(rawMessage),
                                 retryable: retryable,
                                 retryAfter: http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init),
                                 details: failure.object("details"))
@@ -175,7 +187,6 @@ struct ServerCapabilities {
         let reason: String?
     }
     let aiAvailable: Bool
-    let aiDescription: String
     let aiProvider: String?
     let aiModel: String?
     let aiInferenceLocation: String?
@@ -191,8 +202,6 @@ struct ServerCapabilities {
         aiInferenceLocation = ai.string("inference_location")
         aiDataSent = ai.string("data_sent")
         aiReason = ai.string("reason")
-        aiDescription = [aiProvider, aiModel, aiInferenceLocation, aiDataSent, aiReason]
-            .compactMap { $0 }.joined(separator: " · ")
         knowledge = json.objects("knowledge").compactMap {
             guard let target = $0.string("target").flatMap(KnowledgeTarget.init(rawValue:)) else { return nil }
             return Knowledge(target: target, available: $0.flag("available") && $0.flag("writable"),
@@ -227,9 +236,12 @@ enum WireMapping {
         entry.originalText = json.string("raw_text") ?? entry.originalText
         entry.bodyText = json.string("body_text")
         let speech = json.object("transcription")
+        let speechError = speech.object("error")
+        let speechErrorCode = speechError.string("code")
         entry.serverTranscription = speech.string("state").map {
             ServerTranscription(state: $0, text: speech.string("text"), provider: speech.string("provider"),
-                                error: speech.object("error").string("message"))
+                                error: speechError.string("message") ?? ServiceErrorCode.fallbackMessage(for: speechErrorCode),
+                                errorCode: speechErrorCode)
         }
         entry.captureNotes = json.objects("capture_notes").compactMap { $0.string("text") }
         let source = json.object("source")
@@ -257,8 +269,10 @@ enum WireMapping {
         entry.coverage = extraction.string("coverage")
         let extractionState = extraction.string("state")
         let extractionMessage = extraction.string("message")
+        let extractionErrorCode = extraction.string("error_code")
         entry.extractionState = extractionState
         entry.extractionMessage = extractionMessage
+        entry.extractionErrorCode = extractionErrorCode
         let analysis = json.object("analysis")
         entry.reading = analysis.isEmpty ? nil : Reading(judgment: analysis.string("verdict_label") ?? "内容提炼",
             reason: analysis.string("reason") ?? "", summary: analysis.string("summary") ?? "",
@@ -278,14 +292,21 @@ enum WireMapping {
         let processing = json.object("processing")
         let processingState = processing.string("state") ?? ""
         entry.processingPending = ["queued", "running", "retrying"].contains(processingState)
-        let processingMessage = processing.object("error").string("message")
+        let processingErrorObj = processing.object("error")
+        let processingErrorCode = processingErrorObj.string("code")
+        let processingMessage = processingErrorObj.string("message") ?? ServiceErrorCode.fallbackMessage(for: processingErrorCode)
         if processingState == "failed" {
-            entry.processingError = processingMessage ?? (extractionState == "failed" ? extractionMessage : "处理失败")
+            entry.processingErrorCode = processingErrorCode ?? (extractionState == "failed" ? extractionErrorCode : nil)
+            entry.processingError = processingMessage
+                ?? (extractionState == "failed" ? (extractionMessage ?? ServiceErrorCode.fallbackMessage(for: extractionErrorCode)) : "处理失败")
         } else if !entry.processingPending, let processingMessage {
+            entry.processingErrorCode = processingErrorCode
             entry.processingError = processingMessage
         } else if extractionState == "failed" {
-            entry.processingError = processingMessage ?? extractionMessage
+            entry.processingErrorCode = processingErrorCode ?? extractionErrorCode
+            entry.processingError = processingMessage ?? extractionMessage ?? ServiceErrorCode.fallbackMessage(for: extractionErrorCode)
         } else {
+            entry.processingErrorCode = nil
             entry.processingError = nil
         }
         entry.skill = json.object("conversation").string("active_skill").flatMap(Skill.init(rawValue:)) ?? .general
@@ -400,10 +421,14 @@ enum WireMapping {
     static func message(_ json: JSON) -> Message? {
         guard let id = json.uuid("id"), let role = json.string("role").flatMap(Message.Role.init(rawValue:)) else { return nil }
         let atts = json.objects("attachments").compactMap(attachment)
+        let errorObj = json.object("error")
+        let errorCode = errorObj.string("code")
         return Message(id: id, role: role, text: json.string("text") ?? "",
                        skill: json.string("skill_id").flatMap(Skill.init(rawValue:)) ?? .general,
                        createdAt: json.date("created_at") ?? Date(), seq: json.number("seq"), status: json.string("status"),
-                       error: json.object("error").string("message"), citations: json.objects("citations").compactMap(citation),
+                       error: errorObj.string("message") ?? ServiceErrorCode.fallbackMessage(for: errorCode),
+                       errorCode: errorCode,
+                       citations: json.objects("citations").compactMap(citation),
                        attachments: atts.isEmpty ? nil : atts)
     }
 
@@ -413,12 +438,15 @@ enum WireMapping {
                         title: json.string("title") ?? "原始记录",
                         source: json.number("section_index").map { "第 \($0) 段" }
                             ?? ["analysis": "内容提炼", "attachment": "附件识别"][json.string("field") ?? ""] ?? "原始依据",
-                        quote: json.string("quote") ?? json.string("snippet") ?? "")
+                        quote: json.string("quote") ?? json.string("snippet") ?? "", n: json.number("n"))
     }
 
     static func question(_ json: JSON) -> StandingAnswer? {
         guard let id = json.uuid("id"), ["succeeded", "failed", "invalidated"].contains(json.string("status") ?? "") else { return nil }
-        return StandingAnswer(text: json.string("answer") ?? json.string("gap") ?? json.object("error").string("message") ?? "没有可用的依据。",
+        let errorObj = json.object("error")
+        let errorCode = errorObj.string("code")
+        let fallbackError = errorObj.string("message") ?? ServiceErrorCode.fallbackMessage(for: errorCode)
+        return StandingAnswer(text: json.string("answer") ?? json.string("gap") ?? fallbackError ?? "没有可用的依据。",
                               citations: json.objects("citations").compactMap(citation),
                               scope: json.object("read_scope").string("note"), questionId: id,
                               points: json.objects("points").compactMap {
@@ -429,7 +457,9 @@ enum WireMapping {
                                   guard citation.string("origin") == "knowledge", let n = citation.number("n"),
                                         let path = citation.string("external_ref"), let quote = citation.string("quote") else { return nil }
                                   return KnowledgeCitation(id: n, title: citation.string("title") ?? "知识库", path: path, quote: quote)
-                              })
+                              },
+                              failed: json.string("status") == "succeeded" ? nil : true,
+                              errorCode: errorCode)
     }
 
     static func paragraphs(_ json: JSON) -> [Paragraph] {

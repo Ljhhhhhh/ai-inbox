@@ -153,17 +153,42 @@ private fun restoreTime(value: String): String {
     return at.toString()
 }
 
-internal data class KeptRecording(val id: String, val durationMs: Long, val route: String) {
-    fun encode() = json("audio" to id, "duration" to durationMs, "route" to route)
+/** [think] 是结束录音时的选择；早先留下的没有这一项，按主动思考。 */
+internal data class KeptRecording(val id: String, val durationMs: Long, val route: String, val think: Boolean = true) {
+    fun encode() = json("audio" to id, "duration" to durationMs, "route" to route, "think" to think)
+
+    companion object {
+        fun decode(item: JSONObject) = KeptRecording(item.str("audio"), item.optLong("duration"), item.str("route"),
+            item.optBoolean("think", true))
+    }
 }
 
-/** 只登记已经封装完成的文件。数据库写失败时仍能找回。 */
-internal class SunsetRecordings(context: android.content.Context, private val store: Store) {
-    private val prefs = context.getSharedPreferences("sunset", android.content.Context.MODE_PRIVATE)
+/** 暂缓上传期间改要不要思考：记录和待传内容一起改。已经不在暂缓或发不出去了就返回 false。 */
+internal fun Store.changeHeldThink(id: String, think: Boolean, holdMillis: Long): Boolean = sunsetStorageResult {
+    sunsetTransaction {
+        val current = record(id)?.takeIf { it.str("deleted_at").isBlank() }
+        val create = pending().firstOrNull { it.target == id && it.kind == "create" && !it.payload.has("method") }
+        if (current == null || create == null || !uploadHeld(id)) return@sunsetTransaction false
+        local(current.withThink(think))
+        freeze(create, create.payload.copy().withThink(think))
+        holdUpload(id, holdMillis)
+        true
+    }
+}.getOrDefault(false)
 
-    fun remember(id: String, duration: Long, route: String) {
+private fun JSONObject.withThink(think: Boolean) = put("processing_mode", if (think) "think" else "save")
+    .put("processing_state", if (think || str("type") == Kind.article.name) "queued" else "idle")
+
+/** 只登记已经封装完成的文件。数据库写失败时仍能找回。按账号空间隔离。 */
+internal class SunsetRecordings(context: android.content.Context, private val store: Store) {
+    private val prefs = context.getSharedPreferences(
+        SpaceLayout.of(context, store.space).recordingsPrefsName,
+        android.content.Context.MODE_PRIVATE,
+    )
+
+    fun remember(id: String, duration: Long, route: String, think: Boolean = true) {
         require(store.audio(id).let { it.isFile && it.length() > 0 })
-        val entry = KeptRecording(id, duration, route)
+        val entry = KeptRecording(id, duration, route, think)
         val key = "voice:$id"
         if (!prefs.contains(key)) check(prefs.edit().putString(key, entry.encode().toString()).commit())
     }
@@ -178,9 +203,12 @@ internal class SunsetRecordings(context: android.content.Context, private val st
                     store.get("sunset_recorded:$id").isNotEmpty() || store.get("sunset_capture:$id").isNotEmpty()) {
                     prefs.edit().remove(key).apply()
                     null
-                } else KeptRecording(id, item.optLong("duration"), item.str("route"))
+                } else KeptRecording.decode(item)
             }.distinctBy { it.id }.sortedBy { store.audio(it.id).lastModified() }.toList()
     }
+
+    fun think(id: String): Boolean = prefs.getString("voice:$id", null)
+        ?.let { runCatching { KeptRecording.decode(JSONObject(it)).think }.getOrNull() } ?: true
 
     fun forget(id: String) {
         val edit = prefs.edit().remove("voice:$id")
@@ -210,13 +238,15 @@ internal fun Store.undoSunsetCapture(
                 byteSize = file.length(), sha256 = MediaImport.sha256(file), durationMs = saved.optLong("duration"))
         }
         return sunsetTransaction(checkActive) {
+            // 录音撤回草稿时保留刚才的选择，提示里改过的以记录为准。
+            val thinkOff = if (saved.optBoolean("choice")) record(token.id)?.str("processing_mode") != "think" else null
             check(get(key) == raw && deleteSunsetItem(token.id)) { "这次收录已经处理过了。" }
             val original = saved.str("draft").takeIf(String::isNotEmpty)?.let(QuickDraft::decode)
             val recovered = when {
                 audioAttachment == null -> original
                 original == null -> QuickDraft(attachments = listOf(audioAttachment))
                 else -> original.copy(text = "", attachments = listOf(audioAttachment))
-            }
+            }?.let { if (thinkOff == null) it else it.copy(thinkOff = thinkOff) }
             val previous = quickDraft()
             val empty = live == QuickDraft(generation = live.generation) && live == previous
             val wasCleared = !saved.isNull("next_generation")

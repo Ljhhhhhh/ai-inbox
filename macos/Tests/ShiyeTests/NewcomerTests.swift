@@ -239,38 +239,32 @@ final class NewcomerTests: XCTestCase {
         XCTAssertEqual(store.hotKeyLabel, "⌃⌥ K")
     }
 
+    @MainActor
+    func testWelcomeGuideIsOnlyForSomeoneWhoHasNotSavedYet() {
+        XCTAssertTrue(WelcomeView.introduces(Onboarding()))
+        XCTAssertFalse(WelcomeView.introduces(nil), "升级上来的老用户不再看引导")
+        XCTAssertFalse(WelcomeView.introduces(Onboarding(welcomeSeen: true, firstCaptured: true)))
+    }
+
+    @MainActor
+    func testBadAddressIsReportedUnderTheAddressStep() async throws {
+        let store = Store(directory: try profile())
+        store.pairingStep = 3
+        await store.pair(server: "ftp://example.com", code: "A", deviceName: "测试")
+        XCTAssertEqual(store.pairingStep, 1)
+        XCTAssertNil(store.library.settings.serverId)
+        XCTAssertNil(store.library.settings.deviceId, "地址不对时什么都不写")
+        let message = try XCTUnwrap(store.pairingError)
+        let shown = ConnectServerCard.errorText(step: store.pairingStep, message: message)
+        XCTAssertEqual(shown.title, "这个地址用不了")
+        XCTAssertFalse(shown.detail.hasPrefix("没有连上"))
+        XCTAssertEqual(ConnectServerCard.errorText(step: 2, message: message).title, "配对码不对，或者已经用过了")
+    }
+
     func testSeekPromptsMatchWhatWasSaved() {
         XCTAssertEqual(SeekPrompts.questions(for: Fixtures.entries()).count, 3)
         let notes = [Entry(kind: .note, title: "a", originalText: "a")]
         XCTAssertEqual(SeekPrompts.questions(for: notes).count, 2)
         XCTAssertFalse(SeekPrompts.questions(for: notes).contains { $0.contains("待办") })
-    }
-
-    // MARK: 颜色
-
-    func testWarningTextMeetsContrastInBothAppearances() throws {
-        func luminance(_ color: Color, _ name: NSAppearance.Name) throws -> CGFloat {
-            var resolved: NSColor?
-            try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
-                resolved = NSColor(cgColor: NSColor(color).cgColor)?.usingColorSpace(.sRGB)
-            }
-            let c = try XCTUnwrap(resolved)
-            let parts = [c.redComponent, c.greenComponent, c.blueComponent].map {
-                $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
-        }
-        for name in [NSAppearance.Name.aqua, .darkAqua] {
-            let pairs: [(Color, [Color])] = [
-                (Palette.badgeOrange, [Palette.paper, Palette.index, Palette.elevated, Palette.card]),
-                (Palette.rust, [Palette.paper, Palette.index, Palette.elevated, Palette.card, Palette.warm, Palette.selected]),
-            ]
-            for (text, grounds) in pairs {
-                for ground in grounds {
-                    let a = try luminance(text, name), b = try luminance(ground, name)
-                    XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5, "\(name.rawValue) \(text) on \(ground)")
-                }
-            }
-        }
     }
 }

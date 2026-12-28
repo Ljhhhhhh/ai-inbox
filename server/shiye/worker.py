@@ -5,14 +5,18 @@ import signal
 import socket
 import threading
 import time
-from uuid import uuid4
+from contextvars import copy_context
+from uuid import UUID, uuid4
 
-from . import knowledge, processing
+from psycopg import sql
+
+from . import consent, db, knowledge, login, processing, quota
 from .config import get_settings
 from .db import J, close_pool, tx, write
 from .items import event, purge
 from .jobs import JobError, Superseded, backoff, claim, extend, finish, reschedule
 from .store import touch, touch_item
+from .util import iso
 
 log = logging.getLogger("shiye.worker")
 HANDLERS = {
@@ -29,13 +33,23 @@ def fail(job: dict, err: JobError) -> None:
     try:
         with write() as conn:
             fence(conn, job)
+            if isinstance(err, quota.QuotaExceeded) and job["kind"] == "embed":
+                # 向量任务没有手动重试入口：到恢复时间再跑一次，不占重试次数
+                reschedule(conn, job, iso(err.until), err.info())
+                conn.execute("UPDATE jobs SET attempts = 0 WHERE id = %s", (job["id"],))
+                return
             again = err.retryable and job["attempts"] < job["max_attempts"]
             at = backoff(job, err) if again else None
-            processing.record_failure(conn, job, err.info(), at)
+            info = err.info()
+            if not again and "稍后会重试" in info["message"]:
+                info["message"] = info["message"].replace("稍后会重试", "可以手动重试")
+            elif not again and err.retryable and db.multi() and job["kind"] == "analyze" and err.code in quota.KEEP_ORIGINAL and "重试" not in info["message"]:
+                info["message"] = info["message"].rstrip("。") + "，可以手动重试。"
+            processing.record_failure(conn, job, info, at)
             if again:
-                reschedule(conn, job, at, err.info())
+                reschedule(conn, job, at, info)
             else:
-                finish(conn, job, "failed", err.info())
+                finish(conn, job, "failed", info)
     except Superseded:
         pass
 
@@ -50,20 +64,29 @@ def execute(job: dict, stop: threading.Event) -> None:
                     ok = extend(conn, job)
             except Exception:
                 continue
-            if not ok or stop.is_set():
+            if not ok or stop.is_set() or disabled():
                 cancelled.set()
                 return
-    threading.Thread(target=keep, daemon=True).start()
+    def disabled() -> bool:
+        try:
+            return db.multi() and not db.user_active(db.current_user())
+        except Exception:
+            return False
+    threading.Thread(target=copy_context().run, args=(keep,), daemon=True).start()
     t = time.monotonic()
     try:
         if job["attempts"] > job["max_attempts"]:
             raise JobError("worker_lost", "处理多次中断，已停止自动重试。可以手动重试。")
+        with tx() as conn:  # 排队之后配置可能变过，执行前再核一次
+            held = consent.held(conn, job["kind"], job["item_id"], job["entity_id"])
+        if held:
+            raise consent.ScopeChanged
         processing.mark_running(job)
         HANDLERS[job["kind"]](job, cancelled)
         result = "done"
     except Superseded:
         result = "superseded"
-        if stop.is_set():  # 进程退出：退回队列，不计次数
+        if stop.is_set() or disabled():  # 进程退出或用户停用：退回队列，不计次数
             with tx() as conn:
                 conn.execute("UPDATE jobs SET state = 'queued', attempts = attempts - 1, lease_until = NULL WHERE id = %s "
                              "AND state = 'running' AND worker_id = %s", (job["id"], job["worker_id"]))
@@ -89,13 +112,49 @@ def execute(job: dict, stop: threading.Event) -> None:
              (time.monotonic() - t) * 1000)
 
 
+_CLAIM_LOCK = 7418004
+_served: dict[UUID, float] = {}  # 多用户：本进程上次服务各用户的时间，只有编号和时间
+
+
+def claim_next(worker_id: str) -> tuple[UUID | None, dict | None]:
+    """领取一个任务，返回（所属用户，任务）。单人模式用户为 None。
+
+    多用户模式用一条查询找出有到期任务的用户，运行中任务最少、最久没被服务的优先；
+    并发数大于 1 时单个用户最多占 concurrency - 1 个。挑选和领取在同一把锁里，多个线程不会一起超过上限。"""
+    if not db.multi():
+        with tx() as conn:
+            return None, claim(conn, worker_id)
+    limit = get_settings().worker_concurrency
+    with db.control_tx() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(%s)", (_CLAIM_LOCK,))
+        users = [r["id"] for r in conn.execute("SELECT id FROM users WHERE status = 'active'")]
+        if not users:
+            return None, None
+        per_user = sql.SQL(
+            "SELECT {} AS uid, count(*) FILTER (WHERE (state = 'queued' AND run_at <= now()) "
+            "OR (state = 'running' AND lease_until < now())) AS due, "
+            "count(*) FILTER (WHERE state = 'running' AND lease_until >= now()) AS running "
+            "FROM {}.jobs WHERE state IN ('queued','running')")
+        union = sql.SQL(" UNION ALL ").join(per_user.format(sql.Literal(u), sql.Identifier(db.schema(u))) for u in users)
+        rows = conn.execute(sql.SQL("SELECT * FROM ({}) q WHERE due > 0").format(union)).fetchall()
+        ready = [r for r in rows if limit <= 1 or r["running"] < limit - 1]
+        if not ready:
+            return None, None
+        uid = min(ready, key=lambda r: (r["running"], _served.get(r["uid"], 0)))["uid"]
+        db.enter(conn, uid)
+        job = claim(conn, worker_id)
+    if job:
+        _served[uid] = time.monotonic()
+    return uid, job
+
+
 def loop(worker_id: str, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
-            with tx() as conn:
-                job = claim(conn, worker_id)
+            uid, job = claim_next(worker_id)
             if job:
-                execute(job, stop)
+                with db.use_user(uid):
+                    execute(job, stop)
                 continue
         except Exception as e:
             log.error("worker loop %s", type(e).__name__)
@@ -104,7 +163,22 @@ def loop(worker_id: str, stop: threading.Event) -> None:
 
 
 def tick() -> None:
-    """到期推进与清理，可重复执行。"""
+    """到期推进与清理，可重复执行。多用户模式逐个用户做，一人出错不影响其他人。"""
+    if not db.multi():
+        return _tick()
+    for uid in db.active_users():
+        try:
+            with db.use_user(uid):
+                _tick()
+        except Exception as e:
+            log.error("tick user=%s %s", uid.hex, type(e).__name__)
+    with db.control_tx() as conn:
+        conn.execute("DELETE FROM worker_heartbeat WHERE seen_at < now() - interval '1 day'")
+        conn.execute("DELETE FROM pairing_codes WHERE expires_at < now()")
+        login.cleanup(conn)
+
+
+def _tick() -> None:
     s = get_settings()
     with write() as conn:
         for r in conn.execute("""UPDATE reminders r SET status = 'due', version = r.version + 1, due_at = now(), updated_at = now()
@@ -131,6 +205,7 @@ def tick() -> None:
 
 def main() -> None:
     s = get_settings()
+    db.check_mode()
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
@@ -142,7 +217,7 @@ def main() -> None:
              s.stt_provider, s.embed_provider)
     while not stop.is_set():
         try:
-            with tx() as conn:
+            with db.shared_tx() as conn:
                 conn.execute("INSERT INTO worker_heartbeat VALUES (%s, now()) ON CONFLICT (worker_id) DO UPDATE SET seen_at = now()",
                              (wid,))
             tick()
@@ -151,7 +226,7 @@ def main() -> None:
         stop.wait(2)
     for t in threads:
         t.join(20)
-    with tx() as conn:
+    with db.shared_tx() as conn:
         conn.execute("DELETE FROM worker_heartbeat WHERE worker_id = %s", (wid,))
     close_pool()
     log.info("worker stopped")

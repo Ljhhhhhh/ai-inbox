@@ -32,127 +32,118 @@ enum ClipboardLink {
     }
 }
 
-// MARK: - 共用部件
-
-enum SongTitle {
-    /// 宋体粗体的全角逗号右侧空得过大，收紧一些。
-    static func text(_ value: String, size: CGFloat) -> Text {
-        let parts = value.components(separatedBy: "，")
-        return parts.dropFirst().reduce(Text(parts[0])) { $0 + Text("，").kerning(-size * 0.3) + Text($1) }
-    }
-}
-
-/// 类型色 12% 底的圆角图标块。
-struct KindTile: View {
-    let kind: Kind
-    var glyph: Glyph?
-    var size: CGFloat = 28
-
-    var body: some View {
-        KindGlyph(glyph: glyph ?? kind.glyph, color: Palette.kind(kind), size: size * 0.6)
-            .frame(width: size, height: size)
-            .background(Palette.kind(kind).opacity(0.12), in: RoundedRectangle(cornerRadius: size * 0.29, style: .continuous))
-    }
-}
-
-/// 淡渐变底、右下远山的卡片。远山和暖日只占底部留白 `reserve`，不会到文字和按钮下面。
-private struct HillCard<Content: View>: View {
-    var padding: CGFloat
-    /// 底部留白高度；为空时不画远山。
-    var reserve: CGFloat?
-    var hills = CGSize(width: 270, height: 70)
-    @ViewBuilder var content: () -> Content
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        VStack(alignment: .leading, spacing: 0, content: content)
-            .padding([.horizontal, .top], padding)
-            .padding(.bottom, reserve ?? padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                ZStack {
-                    LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom)
-                    if let reserve {
-                        let radius = reserve * 0.14
-                        DistantHills(size: CGSize(width: hills.width, height: min(hills.height, reserve * 0.62)),
-                                     sunOffset: CGSize(width: 72, height: reserve * 0.75), sunSize: radius)
-                    }
-                }
-                .clipShape(shape)
-            }
-            .overlay(shape.strokeBorder(Palette.line, lineWidth: 1))
-    }
-}
-
-private struct TextLinkButton: View {
-    let title: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text(title)
-                Image(systemName: "chevron.right").font(.system(size: 9.5, weight: .semibold))
-            }
-            .font(Palette.sans(12.5).weight(.semibold))
-            .foregroundStyle(Palette.green)
-            .fixedSize()
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointer()
-    }
-}
-
 // MARK: - 欢迎页
 
+/// 首次打开时的标题。主窗口把海铺到右栏时写在海面上。
+struct WelcomeHeading: View {
+    var onSea = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("看到什么，先收进来")
+                .font(.ui(30, .semibold))
+                .foregroundStyle(onSea ? Palette.sky : Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Text("之后再决定读、做，还是丢掉。")
+                .font(.ui(15))
+                .foregroundStyle(onSea ? Palette.skyLink : Palette.sub)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
 struct WelcomeView: View {
+    @ObservedObject var session: AccountSession
     @ObservedObject var store: Store
     /// 打开书写页并选好类型。
     let start: (Kind) -> Void
+    /// 标题已经写在海面上时，纸面里不再重复。
+    var headingOnSea = false
+
+    init(session: AccountSession, store: Store, start: @escaping (Kind) -> Void, headingOnSea: Bool = false) {
+        self.session = session
+        self.store = store
+        self.start = start
+        self.headingOnSea = headingOnSea
+    }
+
+    /// 只给在这台 Mac 上还没收下过东西的新用户。升级上来的资料库没有进度项。
+    static func introduces(_ progress: Onboarding?) -> Bool {
+        progress.map { !$0.firstCaptured } ?? false
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HeaderDragRegion().frame(height: HeaderMetrics.height)
-            GeometryReader { pane in
-                let roomy = pane.size.height >= 560
-                VStack(spacing: 14) {
-                    card(roomy: roomy, narrow: pane.size.width < 580)
-                    footer
+        GeometryReader { pane in
+            ScrollView {
+                Group {
+                    if Self.introduces(store.library.settings.onboarding) {
+                        entries
+                    } else {
+                        returning
+                    }
                 }
-                .frame(maxWidth: 652)
-                .padding(.horizontal, roomy ? 40 : 24)
-                // 略高于正中，与头部留白平衡。
-                .padding(.bottom, roomy ? HeaderMetrics.height : 16)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(maxWidth: 560, alignment: .leading)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 30)
+                .frame(maxWidth: .infinity, minHeight: pane.size.height, alignment: headingOnSea ? .top : .center)
             }
         }
+        .background(HeaderDragRegion())
         .onAppear { store.markWelcomeSeen() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("welcome")
     }
 
-    private func card(roomy: Bool, narrow: Bool) -> some View {
-        HillCard(padding: narrow ? 24 : 32, reserve: roomy ? 122 : 88,
-                 hills: CGSize(width: narrow ? 230 : 280, height: roomy ? 74 : 54)) {
-            BrandMark(size: roomy ? 52 : 44)
-                .padding(.leading, -5)
-            SongTitle.text("看到什么，先收进来", size: roomy ? 30 : 26)
-                .font(Palette.title(roomy ? 30 : 26).weight(.bold))
-                .foregroundStyle(Palette.green)
-                .padding(.top, roomy ? 16 : 12)
-                .accessibilityAddTraits(.isHeader)
-            Text("之后再决定读、做，还是丢掉。")
-                .font(Palette.sans(14))
-                .foregroundStyle(Palette.muted)
-                .padding(.top, 8)
-            HStack(spacing: narrow ? 10 : 12) {
-                WelcomeEntry(kind: .article, title: "粘贴一个链接", detail: "留着以后读", narrow: narrow) { start(.article) }
-                WelcomeEntry(kind: .idea, title: "记一个想法", detail: "一句话就够", narrow: narrow) { start(.idea) }
-                WelcomeEntry(kind: .task, title: "记一件待办", detail: "明天下午三点交清单", narrow: narrow) { start(.task) }
+    private var entries: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !headingOnSea { WelcomeHeading(onSea: false).padding(.bottom, 24) }
+            VStack(spacing: 0) {
+                WelcomeEntry(kind: .article, title: "粘贴一个链接", detail: "留着以后读") { start(.article) }
+                    .groupedRow(first: true)
+                WelcomeEntry(kind: .idea, title: "记一个想法", detail: "一句话就够") { start(.idea) }
+                    .groupedRow()
+                WelcomeEntry(kind: .task, title: "记一件待办", detail: "明天下午三点交清单") { start(.task) }
+                    .groupedRow()
             }
-            .padding(.top, roomy ? 24 : 18)
+            .rowGroup()
+            if !store.connected {
+                connectCard.padding(.top, 16)
+            }
+            footer.padding(.top, 14)
+        }
+    }
+
+    private var connectCard: some View {
+        HStack(spacing: 12) {
+            LineIcon(.mail, size: 20, weight: 1.9).foregroundStyle(Palette.teal)
+            SettingsLabel("登录浮标，手机和 Mac 一起用", "受邀用户用邮箱验证码登录，也可以连接自己的服务器")
+            ActionButton(title: "连接自己的服务器", face: .quiet, height: .small) {
+                store.openSettingsOverlay(tab: .sync, connectMode: .selfHosted)
+            }
+            .accessibilityIdentifier("welcome-connect")
+            ActionButton(title: "邮箱登录", face: .solid, height: .small) {
+                store.openSettingsOverlay(tab: .sync, connectMode: .email)
+            }
+            .accessibilityIdentifier("welcome-email-login")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .environment(\.onTintedSurface, true)
+        .background(Palette.mint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("welcome-connect-card")
+    }
+
+    /// 用过的人清空了收件箱，不再重新介绍。
+    private var returning: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("还没有记录").font(.ui(18, .semibold)).accessibilityAddTraits(.isHeader)
+            Text("收下的内容会按类型排在左边。").font(.ui(13.5)).foregroundStyle(Palette.sub)
+            ActionButton(title: "记一条", face: .solid) { start(.idea) }
+                .padding(.top, 8)
+                .accessibilityIdentifier("empty-action")
         }
     }
 
@@ -160,34 +151,17 @@ struct WelcomeView: View {
         HStack(spacing: 6) {
             if let combo = store.hotKeyLabel {
                 Text("在任何应用里按")
-                KeyCap(text: combo)
-                Text("随手记")
+                ForEach(combo.split(separator: " ").map(String.init), id: \.self) { KeyCap($0) }
+                Text("也能记")
             }
             Spacer(minLength: 8)
-            if !store.connected {
-                TextLinkButton(title: "连接服务器") { store.openSettingsOverlay(tab: .sync) }
-                    .accessibilityIdentifier("welcome-connect")
-            }
+            Text("不登录也能先在这台 Mac 上记")
+                .font(.ui(12))
+                .foregroundStyle(Palette.sub)
         }
-        .font(Palette.sans(12.5))
-        .foregroundStyle(Palette.muted)
+        .font(.ui(13))
+        .foregroundStyle(Palette.sub)
         .lineLimit(1)
-        .frame(minHeight: 26)
-    }
-}
-
-private struct KeyCap: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(Palette.sans(12).weight(.semibold))
-            .foregroundStyle(Palette.green)
-            .fixedSize()
-            .padding(.horizontal, 7)
-            .frame(height: 21)
-            .background(Palette.card, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
     }
 }
 
@@ -195,70 +169,56 @@ private struct WelcomeEntry: View {
     let kind: Kind
     let title: String
     let detail: String
-    let narrow: Bool
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 0) {
-                KindTile(kind: kind, size: 32)
-                Text(title)
-                    .font(Palette.sans(14).weight(.semibold))
-                    .foregroundStyle(Palette.ink)
-                    .padding(.top, 11)
-                Text(detail)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.top, 3)
+            HStack(spacing: 12) {
+                KindTile(kind: kind)
+                SettingsLabel(title, detail)
+                LineIcon(.right, size: 18, weight: 2).foregroundStyle(Palette.teal)
             }
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .padding(narrow ? 11 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(hovered ? Palette.selected : Palette.card, in: shape)
-            .overlay(shape.strokeBorder(hovered ? Palette.green.opacity(0.45) : Palette.line, lineWidth: 1))
-            .contentShape(shape)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovered = $0 }
+        .modifier(FocusRing(shape: RoundedRectangle(cornerRadius: 10)))
         .pointer()
         .accessibilityLabel("\(title)，\(detail)")
         .accessibilityIdentifier("welcome-\(kind.rawValue)")
     }
 }
 
-/// 还没有记录时，左栏预告四种类型。
+/// 还没有记录时，左栏预告四种类型。这四行是说明，不是记录。
 struct KindPreviewList: View {
-    private static let rows: [(Kind, String)] = [
-        (.article, "文章、视频、网页"), (.idea, "一句话、一段语音"), (.task, "带时间，到点提醒"), (.note, "留着以后查"),
+    private static let rows: [(Kind, String, String)] = [
+        (.article, "文章、视频、网页", "留着以后读"), (.idea, "一句话、一段语音", "想到就记"),
+        (.task, "带时间的事", "到点提醒"), (.note, "以后要查的", "型号、地址、步骤"),
     ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("收下的内容会按类型排在这里")
-                .font(Palette.sans(12.5).weight(.semibold))
-                .foregroundStyle(Palette.muted)
-                .padding(.bottom, 10)
-            ForEach(Self.rows, id: \.0) { kind, detail in
-                HStack(spacing: 11) {
-                    KindTile(kind: kind, size: 32)
-                    Text(kind.label)
-                        .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                    Text(detail)
-                        .font(Palette.sans(12.5))
-                        .foregroundStyle(Palette.muted)
+                .font(.ui(12, .semibold))
+                .foregroundStyle(Palette.sub)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+            ForEach(Self.rows, id: \.0) { kind, title, detail in
+                HStack(spacing: 12) {
+                    KindTile(kind: kind)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.ui(14, .medium)).foregroundStyle(Palette.ink)
+                        Text(detail).font(.ui(12.5)).foregroundStyle(Palette.sub)
+                    }
                     Spacer(minLength: 0)
                 }
                 .lineLimit(1)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
                 .accessibilityElement(children: .combine)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
+        .padding(.top, 8)
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
@@ -275,49 +235,30 @@ struct StarterStepsCard: View {
     let dismiss: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                SongTitle.text("收下了，还可以试试", size: 15.5)
-                    .font(Palette.title(15.5).weight(.bold))
-                    .foregroundStyle(Palette.green)
+                Text("收下了，还可以试试")
+                    .font(.ui(13.5, .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 4)
-                Button(action: dismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .pointer()
-                .help("不再显示")
-                .accessibilityLabel("关闭，不再显示")
-                .accessibilityIdentifier("starter-dismiss")
+                IconButton(icon: .close, help: "关闭，不再显示", action: dismiss)
+                    .accessibilityIdentifier("starter-dismiss")
             }
-            .padding(.bottom, 3)
             StarterStepRow(title: "收下第一条", done: true, action: {})
             if let combo {
-                StarterStepRow(title: "在其他应用里按 \(combo)记一条", done: steps.panelDone, action: tryPanel)
+                StarterStepRow(title: "在别的应用里按 \(combo) 记一条", done: steps.panelDone, action: tryPanel)
             } else {
-                StarterStepRow(title: "在其他应用里用快捷键记一条", hint: "去设置", done: steps.panelDone, action: setShortcut)
+                StarterStepRow(title: "在别的应用里用快捷键记一条", hint: "去设置", done: steps.panelDone, action: setShortcut)
             }
-            StarterStepRow(title: "连接服务器，多设备同步", done: steps.connectDone, action: connect)
+            StarterStepRow(title: "连接服务器，几台设备一起用", hint: "去连接", done: steps.connectDone, action: connect)
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 8)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
         .padding(.top, 8)
-        .padding(.bottom, 34)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            ZStack {
-                LinearGradient(colors: [Palette.elevated, Palette.cardFade], startPoint: .top, endPoint: .bottom)
-                DistantHills(size: CGSize(width: 170, height: 30))
-            }
-            .clipShape(shape)
-        }
-        .overlay(shape.strokeBorder(Palette.line, lineWidth: 1))
+        .background(Palette.mint, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .foregroundStyle(Palette.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("starter-steps")
     }
@@ -328,7 +269,6 @@ private struct StarterStepRow: View {
     var hint: String?
     let done: Bool
     let action: () -> Void
-    @State private var hovered = false
 
     var body: some View {
         if done {
@@ -336,76 +276,33 @@ private struct StarterStepRow: View {
         } else {
             Button(action: action) { content }
                 .buttonStyle(.plain)
-                .onHover { hovered = $0 }
+                .modifier(FocusRing(shape: RoundedRectangle(cornerRadius: 8)))
                 .pointer()
         }
     }
 
     private var content: some View {
-        HStack(spacing: 8) {
-            Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(done ? Palette.green : Palette.muted)
+        HStack(spacing: 10) {
+            if done {
+                LineIcon(.tick, size: 13, weight: 2.8)
+                    .foregroundStyle(Palette.onFill)
+                    .frame(width: 20, height: 20)
+                    .background(Palette.fill, in: Circle())
+            } else {
+                Circle().strokeBorder(Palette.off, lineWidth: 1.5).frame(width: 20, height: 20)
+            }
             Text(title)
-                .font(Palette.sans(12.5))
-                .foregroundStyle(done ? Palette.muted : hovered ? Palette.green : Palette.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            Spacer(minLength: 2)
-            if !done {
-                if let hint {
-                    Text(hint).font(Palette.sans(11.5)).foregroundStyle(Palette.muted).fixedSize()
-                }
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Palette.muted)
+                .font(.ui(13))
+                .foregroundStyle(done ? Palette.sub : Palette.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if !done, let hint {
+                Text(hint).font(.ui(12.5, .medium)).foregroundStyle(Palette.teal).fixedSize()
                     .padding(.trailing, 6)
             }
         }
-        .frame(height: 27)
+        .frame(minHeight: 34)
         .contentShape(Rectangle())
-    }
-}
-
-// MARK: - 空状态
-
-/// 没有内容可看时，说明现状并给出下一步。
-struct EmptyStateView: View {
-    var kind: Kind?
-    let title: String
-    let detail: String
-    let action: String
-    let perform: () -> Void
-    var secondary: (title: String, perform: () -> Void)?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HeaderDragRegion().frame(height: HeaderMetrics.height)
-            GeometryReader { pane in
-                HillCard(padding: 28, reserve: pane.size.height >= 400 ? 92 : nil, hills: CGSize(width: 220, height: 56)) {
-                    if let kind { KindTile(kind: kind, size: 36).padding(.bottom, 14) }
-                    Text(title)
-                        .font(Palette.title(23).weight(.bold))
-                        .foregroundStyle(Palette.green)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(detail)
-                        .font(Palette.sans(13.5))
-                        .foregroundStyle(Palette.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                    HStack(spacing: 10) {
-                        ActionButton(title: action, face: .solid, action: perform)
-                            .accessibilityIdentifier("empty-action")
-                        if let secondary { ActionButton(title: secondary.title, face: .line, action: secondary.perform) }
-                    }
-                    .padding(.top, 18)
-                }
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 24)
-                .padding(.bottom, HeaderMetrics.height)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
     }
 }
 

@@ -54,10 +54,10 @@ final class AgentSourceTests: XCTestCase {
         XCTAssertEqual(text(false), ["想法"])
         entry.agentName = "Claude Code"
         XCTAssertEqual(text(false), ["想法", "Claude Code 整理"])
-        XCTAssertEqual(text(true), ["想法", "同步失败", "Claude Code 整理"])
+        XCTAssertEqual(text(true), ["想法", "没同步上", "Claude Code 整理"])
         XCTAssertTrue(RowMeta.make(entry, connected: true, syncFailed: true, now: Date()).failed)
         entry.kind = .task
-        XCTAssertEqual(text(true), ["同步失败", "Claude Code 整理"])
+        XCTAssertEqual(text(true), ["没同步上", "Claude Code 整理"])
         XCTAssertEqual(text(false), ["无日期", "Claude Code 整理"])
     }
 

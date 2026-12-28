@@ -103,11 +103,20 @@ internal fun PageToast(app: AppState, modifier: Modifier = Modifier) {
     val last = remember { androidx.compose.runtime.mutableStateOf<Receipt?>(null) }
     if (receipt != null) androidx.compose.runtime.SideEffect { last.value = receipt }
     val active = rememberUpdatedState(receipt)
-    AnimatedVisibility(visible = receipt != null, modifier = modifier,
+    AnimatedVisibility(visible = receipt != null && !(receipt.voice != null && app.landing), modifier = modifier,
         enter = slideInVertically(tween(210, easing = EaseOut)) { travel } + fadeIn(tween(210)),
         exit = slideOutVertically(tween(260, easing = EaseIn)) { travel } + fadeOut(tween(260))) {
         val shown = receipt ?: last.value ?: return@AnimatedVisibility
-        TideToast(shown, act = shown.act?.let { action -> {
+        val voice = shown.voice
+        if (voice != null) VoiceToast(voice, rethink = { if (active.value === shown) app.rethink(voice) },
+            undo = shown.act?.let { action -> {
+                if (active.value === shown) {
+                    voice.undoing = true
+                    app.receipt = null
+                    action()
+                }
+            } })
+        else TideToast(shown, act = shown.act?.let { action -> {
             if (active.value === shown) { app.receipt = null; action() }
         } })
     }

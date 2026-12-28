@@ -1,28 +1,54 @@
 """模型与云端转写的调用记录、每日上限。"""
+from dataclasses import dataclass
+
+from . import quota
 from .config import get_settings
-from .db import tx
+from .db import current_user, lock, multi, tx
 from .jobs import JobError
 
 _LOCK = 7418003
 
 
-def reserve(job_id, purpose: str, provider: str, model: str, version: str) -> int:
-    """占用一次每日额度并返回记录 ID。计数与写入在同一把 advisory lock 内，并发时不会超额。"""
+@dataclass
+class Ticket:
+    """一次调用的两处记录：用户自己的 ai_usage，以及多用户模式的全站账目。"""
+
+    row: int
+    entry: int = 0
+
+
+def reserve(job_id, purpose: str, provider: str, model: str, version: str, *, estimate: float = 0.0,
+            seconds: float | None = None) -> Ticket:
+    """占用一次额度。单人模式按滚动 24 小时计次；多用户模式按等级和全站费用上限（见 quota）。"""
+    entry = 0
+    if multi():
+        entry = quota.charge(purpose, model, estimate, seconds=seconds)
+        if current_user() is None:
+            return Ticket(0, entry)  # 运营者的连通性检查不记在任何用户名下
     with tx() as conn:
-        conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK,))
-        used = conn.execute("SELECT count(*) n FROM ai_usage WHERE at > now() - interval '24 hours'").fetchone()["n"]
-        if used >= get_settings().ai_max_calls_per_day:
-            raise JobError("ai_budget_exceeded", "今天的智能体调用次数已达上限，可以明天重试。")
-        return conn.execute("INSERT INTO ai_usage (job_id, purpose, provider, model, prompt_version) VALUES (%s,%s,%s,%s,%s) "
-                            "RETURNING id", (job_id, purpose, provider, model, version)).fetchone()["id"]
+        if not multi():
+            lock(conn, _LOCK)
+            used = conn.execute("SELECT count(*) n FROM ai_usage WHERE at > now() - interval '24 hours'").fetchone()["n"]
+            if used >= get_settings().ai_max_calls_per_day:
+                raise JobError("ai_budget_exceeded", "今天的智能体调用次数已达上限，可以明天重试。")
+        row = conn.execute("INSERT INTO ai_usage (job_id, purpose, provider, model, prompt_version) VALUES (%s,%s,%s,%s,%s) "
+                           "RETURNING id", (job_id, purpose, provider, model, version)).fetchone()["id"]
+    return Ticket(row, entry)
 
 
-def record(rid: int, *, error_code: str | None, latency_ms: int, model: str, input_tokens: int | None = None,
-           output_tokens: int | None = None, audio_seconds: float | None = None, cost: float | None = None) -> None:
+def record(ticket: Ticket, *, error_code: str | None, latency_ms: int, model: str, input_tokens: int | None = None,
+           output_tokens: int | None = None, audio_seconds: float | None = None, cost: float | None = None,
+           computed: float | None = None) -> None:
+    """cost 是接口返回的费用；computed 是按单价和实际用量算出的费用，只用于全站账目。"""
+    if ticket.entry:
+        quota.settle(ticket.entry, cost=computed if cost is None else cost, model=model)
+    if not ticket.row:
+        return
     with tx() as conn:
         conn.execute("UPDATE ai_usage SET ok = %s, error_code = %s, latency_ms = %s, input_tokens = %s, output_tokens = %s, "
                      "model = %s, audio_seconds = %s, cost = %s WHERE id = %s",
-                     (error_code is None, error_code, latency_ms, input_tokens, output_tokens, model, audio_seconds, cost, rid))
+                     (error_code is None, error_code, latency_ms, input_tokens, output_tokens, model, audio_seconds, cost,
+                      ticket.row))
 
 
 def cost_of(body) -> float | None:

@@ -44,7 +44,7 @@ internal fun landing(route: String): String = when (val head = route.substringBe
     else -> if (head in Pages) route else AppState.Home
 }
 
-private val Pages = setOf("home", "library", "search", "ask", "reask", "settings", "pending", "scan", "invite", "conflict",
+private val Pages = setOf("home", "library", "search", "ask", "reask", "settings", "pending", "login", "scan", "invite", "conflict",
     "detail", "judge", "talk", "time", "edit", "share", "memory", "snapshot", "manual")
 
 @Composable
@@ -52,7 +52,7 @@ internal fun SunsetApp(store: Store, network: Network, voice: Voice, quick: Quic
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    val app = remember { AppState(context, store, network, voice, quick, scope) }
+    val app = remember(store, network) { AppState(context, store, network, voice, quick, scope) }
     ObserveSunsetData(app)
     KeepWhenLeaving(app.recorder)
     val sun = remember { VoiceKeyState() }
@@ -126,9 +126,14 @@ internal fun SunsetApp(store: Store, network: Network, voice: Voice, quick: Quic
     }
 
     LaunchedEffect(app.receipt) {
-        if (app.receipt != null) {
+        if (app.receipt != null && app.receipt?.voice == null) {
             delay(ReceiptMillis)
             app.receipt = null
+        }
+    }
+    LaunchedEffect(app.data.ready) {
+        if (app.data.ready) {
+            SpaceManager.consumeNotice()?.let { app.say(it, act = null) }
         }
     }
     QuickReceipts(app)
@@ -139,8 +144,8 @@ internal fun SunsetApp(store: Store, network: Network, voice: Voice, quick: Quic
             delay(3000)
         }
     }
-    LaunchedEffect(foreground, app.data.paired) {
-        while (foreground && app.data.paired) { SyncWorker.enqueue(context); delay(8000) }
+    LaunchedEffect(foreground, app.data.paired, store.space) {
+        while (foreground && app.data.paired) { SyncWorker.enqueue(context, store.space); delay(8000) }
     }
 
     val barHost = remember { TideBarsHost() }
@@ -173,7 +178,13 @@ internal fun SunsetApp(store: Store, network: Network, voice: Voice, quick: Quic
             }
         }
     }
+    RowMenuHost(app)
     ApplyTideBars(barHost, activeRoute = activeBarRoute, defaultDark = tones.dark, foreground = foreground)
+    val pendingLocalImport by SpaceManager.pendingLocalImportFlow(context).collectAsState()
+    val matchingImport = pendingLocalImport?.takeIf { it.target == store.space }
+    if (matchingImport != null) {
+        LocalImportConfirmSheet(app, matchingImport)
+    }
     if (app.primer.isNotBlank()) NotifyPaper(app, app.primer) { app.primer = "" }
 }
 
@@ -188,20 +199,51 @@ internal fun ObserveSunsetData(app: AppState) {
     }
 }
 
-/** 说到一半来电话或切走了：已经说的先收下，不丢。 */
+/** 说到一半来电话、切走或切账号空间：已经说的先收进原空间，不丢也不写进新空间。 */
 @Composable
 internal fun KeepWhenLeaving(recorder: VoiceCaptureController) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle, recorder) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_PAUSE) recorder.finishOrCancel(cancel = false) }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            recorder.abortIfActive()
+        }
+    }
+}
+
+/** 录音提示的计时，以及离开页面、又开始录时撤下它。撤下即放行上传。 */
+@Composable
+private fun VoiceReceiptLife(app: AppState) {
+    val voice = app.receipt?.voice
+    if (voice != null) LaunchedEffect(voice, app.landing, voice.changes) {
+        if (app.landing) return@LaunchedEffect
+        if (voice.changes == 0) app.holdWhileShown(voice)
+        delay(voice.stayMillis)
+        if (app.receipt?.voice === voice) app.receipt = null
+    }
+    LaunchedEffect(app.recorder.recording) { if (app.recorder.recording) app.dismissVoiceReceipt() }
+    LaunchedEffect(app.route) {
+        val shown = app.receipt?.voice ?: return@LaunchedEffect
+        if (barRouteKey(shown.route) != barRouteKey(app.route)) app.dismissVoiceReceipt()
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, app) {
+        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) app.dismissVoiceReceipt() }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            app.dismissVoiceReceipt()
+        }
     }
 }
 
 /** 收下之后说一句结果，能撤销。首页和桌面上的快速收下共用。 */
 @Composable
 internal fun QuickReceipts(app: AppState) {
+    VoiceReceiptLife(app)
+    val context = LocalContext.current
     LaunchedEffect(app.quick.receipt) {
         val receipt = app.quick.receipt ?: return@LaunchedEffect
         app.quick.acknowledge()
@@ -217,7 +259,7 @@ internal fun QuickReceipts(app: AppState) {
                 val text = if (at != null) {
                     "收下了，已在本机选好${TodoTime.headline(at, Instant.now(), ZoneId.systemDefault())}的时间"
                 } else "收下了，已存本机"
-                app.say(text, act = token?.let {
+                val undo: (() -> Unit)? = token?.let {
                     {
                         app.scope.launch {
                             app.undoCapture(token).onSuccess { restored ->
@@ -235,7 +277,13 @@ internal fun QuickReceipts(app: AppState) {
                             }.onFailure { app.warn(it.message ?: "没能撤销。") }
                         }
                     }
-                })
+                }
+                if ((receipt.sunset as? SunsetCaptureResult.Created)?.held == true) {
+                    val time = at?.let { "${TodoTime.headline(it, Instant.now(), ZoneId.systemDefault())} 提醒" }.orEmpty()
+                    app.receipt = Receipt(VoiceSaved(receipt.id,
+                        app.store.record(receipt.id)?.str("processing_mode") == "think", time,
+                        voiceToastMillis(context), app.route), undo)
+                } else app.say(text, act = undo)
             }
         }
         app.offerPrimer(receipt.remindAt)
@@ -382,10 +430,13 @@ private fun Page(app: AppState, route: String, sun: VoiceKeyState) {
         "search", "ask", "reask" -> { FindPage(app, route); return }
         "settings" -> { SettingsPage(app); return }
         "pending" -> { PendingPage(app); return }
+        "login" -> { LoginPage(app); return }
         "scan" -> { ScanPage(app); return }
         "invite" -> { InvitePage(app); return }
         "memory" -> { MemoryPage(app, app.record(id), id, tail); return }
     }
+    // 别处删掉、还没选的一页，从哪条路进来都先选。
+    if (id in app.data.gone) { HeldPage(app, id); return }
     // 本机删了、服务器又改过的一页，仍要能打开来选版本。
     val undecided = head == "conflict" && id in app.data.conflicts
     val record = app.record(id)?.takeIf { undecided || it.str("deleted_at").isBlank() }

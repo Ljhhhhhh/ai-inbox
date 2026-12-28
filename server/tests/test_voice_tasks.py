@@ -41,6 +41,43 @@ def test_voice_negatives_do_not_create_task(text):
     assert not va.is_task and va.candidate is None
 
 
+@pytest.mark.parametrize("text", [
+    "明天把一起健身的服务器给它同步好。",
+    "明天要交报告",
+    "帮我记一下明天去取快递",
+    "下周一上午十点和客户对一下方案",
+    "让 Austria 帮我审查一下过去一个月的工作记录",
+])
+def test_voice_spoken_phrases_without_reminder_word(text):
+    va = analyze_voice(text, TUE, TZ)
+    assert va.is_task and va.multiple_count == 0
+    assert va.candidate is None  # 没说要提醒，不猜时间
+
+
+@pytest.mark.parametrize("text", [
+    "明天天气要下雨",
+    "把握好这次机会很重要",
+    "把服务器同步好了",
+    "昨天把服务器同步好了",
+    "同步时间需要改为几分钟前",
+    "首页的背景图，海面上加一个会动的浮标",
+    "帮我记一下这个想法，首页可以放一座灯塔",
+    "要是明天把服务器同步好就好了",
+])
+def test_voice_spoken_rules_leave_notes_alone(text):
+    assert not analyze_voice(text, TUE, TZ).is_task
+
+
+def test_voice_text_submitted_with_audio_uses_spoken_rules(phone, capture):
+    """Mac 本机转写后，文字和录音一起提交。"""
+    audio = b"fake-audio"
+    att = {"id": U(), "kind": "audio", "filename": "voice.m4a", "mime_type": "audio/mp4",
+           "byte_size": len(audio), "sha256": hashlib.sha256(audio).hexdigest()}
+    spoken = capture(text="明天把一起健身的服务器给它同步好。", attachments=[att])
+    assert spoken["type"] == "task" and spoken["task"]["status"] == "open"
+    assert capture(text="明天把一起健身的服务器给它同步好。")["type"] == "idea"  # 打字规则不变
+
+
 def test_voice_dont_forget_is_positive():
     va = analyze_voice("别忘了给妈妈打电话", TUE, TZ)
     assert va.is_task
@@ -127,7 +164,8 @@ def _make_voice(phone, capture, drain, monkeypatch, text, *, captured_at=None, t
 
 def test_phase1_dismiss_candidate_persists_across_retry(phone, capture, drain, monkeypatch):
     said = "周五前交报告，周四上午九点提醒我"
-    it = _make_voice(phone, capture, drain, monkeypatch, said, captured_at=TUE.isoformat())
+    # 录音时刻在过去，算出的时间已过，才会停在“建议”上
+    it = _make_voice(phone, capture, drain, monkeypatch, said, captured_at=(TUE - timedelta(weeks=4)).isoformat())
     assert it["type"] == "task" and it["type_source"] == "auto"
     assert it["task"]["candidate"] is not None
     assert it["task"]["deadline_note"] == "周五前"
@@ -401,3 +439,66 @@ def test_phase2_context_does_not_force_bind_when_naming_other_task(phone, captur
     src = _make_voice(phone, capture, drain, monkeypatch, "小陈的报价单已经发完了", context_item_id=a["id"])
     p = src["voice_proposals"][0]
     assert p["target_item_id"] == b["id"]
+
+
+# ---------- 模型解析 ----------
+def _parsed(**kw):
+    from shiye.voice_parse import VoiceOut
+    return VoiceOut(**{"is_task": True, "title": "同步健身项目服务器", "item_count": 1, "time_quote": "",
+                       "remind_at": "", "deadline_quote": ""} | kw)
+
+
+def _build(out, text):
+    from shiye.voice_parse import build
+    return build(out, text, TUE, TZ, fallback_title="原句", dismissed_key=None)
+
+
+def test_parse_time_is_checked_by_code():
+    typ, title, task = _build(_parsed(time_quote="明天下午三点", remind_at="2030-01-01T00:00:00+08:00"), "明天下午三点同步服务器")
+    assert (typ, title) == ("task", "同步健身项目服务器")
+    assert task["candidate"]["remind_at"].startswith("2026-12-30T07:00")  # 以代码换算为准
+    assert task["candidate"]["needs_confirmation"]
+
+
+@pytest.mark.parametrize("quote,text", [("后天九点", "同步服务器"), ("明天下午三点", "不用提醒，明天下午三点同步服务器")])
+def test_parse_drops_invented_or_refused_time(quote, text):
+    assert _build(_parsed(time_quote=quote, remind_at="2026-12-31T09:00:00+08:00"), text)[2]["candidate"] is None
+
+
+def test_parse_ambiguous_hour_multiple_items_and_non_task():
+    assert _build(_parsed(time_quote="周四三点"), "周四三点核对清单")[2]["ambiguous_times"] == ["03:00", "15:00"]
+    assert _build(_parsed(item_count=2), "买菜，打电话")[0] == "idea"
+    assert _build(_parsed(is_task=False), "随便想想")[2] is None
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_transcribed_voice_uses_model_and_falls_back(phone, capture, drain, monkeypatch, broken):
+    from shiye import llm
+
+    def fake(*a, **k):
+        if broken:
+            raise RuntimeError("down")
+        return _parsed(time_quote="明天下午三点"), None
+
+    monkeypatch.setattr(llm, "status", lambda: (True, None))
+    monkeypatch.setattr(llm, "complete", fake)
+    item = _make_voice(phone, capture, drain, monkeypatch, "明天下午三点把一起健身的服务器给它同步好")
+    assert item["type"] == "task" and item["transcription"]["state"] == "succeeded"
+    assert (item["title"] == "同步健身项目服务器") is not broken
+
+
+@pytest.mark.parametrize("text,scheduled", [
+    ("明天下午三点提醒我拿快递", True), ("明天提醒我拿快递", True), ("明天三点提醒我拿快递", False), ("提醒我拿快递", False),
+])
+def test_spoken_time_schedules_reminder_without_confirmation(phone, capture, drain, monkeypatch, text, scheduled):
+    said_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    item = _make_voice(phone, capture, drain, monkeypatch, text, captured_at=said_at)
+    task = item["task"]
+    assert item["type"] == "task" and (task["reminder"] is not None) is scheduled
+    if scheduled:
+        assert task["reminder"]["status"] == "scheduled" and task["candidate"] is None
+        # 取消以后重新转写不能又设回来
+        phone("DELETE", f"/v1/items/{item['id']}/reminder?base_version={task['reminder']['version']}")
+        phone("POST", f"/v1/items/{item['id']}/reprocess", {"stage": "transcribe"}, expect=202)
+        drain(60)
+        assert phone("GET", f"/v1/items/{item['id']}")["task"]["reminder"]["status"] == "cancelled"

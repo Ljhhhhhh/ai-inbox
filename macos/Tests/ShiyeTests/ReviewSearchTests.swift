@@ -108,3 +108,72 @@ final class ReviewSearchTests: XCTestCase {
         XCTAssertEqual(store.entries.first { $0.id == other }?.reminder?.status, .completed)
     }
 }
+
+final class SeekTextTests: XCTestCase {
+    func testHighlightMarksOnlyWhatMatched() {
+        let marked = SeekHighlight.text("下次拍瀑布用慢门", query: "慢门")
+        XCTAssertEqual(marked.runs.filter { $0.foregroundColor != nil }.map { String(marked[$0.range].characters) }, ["慢门"])
+        XCTAssertTrue(SeekHighlight.text("下次拍瀑布", query: "  ").runs.allSatisfy { $0.foregroundColor == nil })
+    }
+
+    func testTimeLabels() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let now = ISO8601DateFormatter().date(from: "2026-12-26T12:00:00+08:00")!
+        func label(_ value: String, withDay: Bool = false) -> String {
+            SeekTime.label(ISO8601DateFormatter().date(from: value)!, now: now, calendar: calendar, withDay: withDay)
+        }
+        XCTAssertEqual(label("2026-12-26T10:42:00+08:00"), "10:42")
+        XCTAssertEqual(label("2026-12-26T10:42:00+08:00", withDay: true), "今天 10:42")
+        XCTAssertEqual(label("2026-12-25T19:30:00+08:00"), "昨天")
+        XCTAssertEqual(label("2026-11-02T08:00:00+08:00"), "11 月 2 日")
+        XCTAssertEqual(label("2025-09-18T08:00:00+08:00"), "2025 年 9 月 18 日")
+    }
+
+    /// 正文里写的 [3] 要对上编号 3 的依据，不能按行号数。
+    func testCitationKeepsTheNumberUsedInTheAnswer() {
+        let answer = WireMapping.question(["id": UUID().uuidString, "status": "succeeded", "answer": "见 [3]", "citations": [
+            ["n": 1, "origin": "knowledge", "external_ref": "a.md", "quote": "甲"],
+            ["n": 3, "item_id": UUID().uuidString, "title": "乙", "quote": "乙"]
+        ]])
+        XCTAssertEqual(answer?.citations.map(\.n), [3])
+        XCTAssertEqual(answer?.knowledge?.map(\.id), [1])
+    }
+
+    /// 没答成和答不上来是两回事。
+    func testFailedQuestionIsNotTreatedAsNoEvidence() {
+        func answer(_ status: String) -> StandingAnswer? {
+            WireMapping.question(["id": UUID().uuidString, "status": status, "gap": "缺档位"])
+        }
+        XCTAssertNil(answer("succeeded")?.failed)
+        XCTAssertEqual(answer("failed")?.failed, true)
+        XCTAssertEqual(answer("invalidated")?.failed, true)
+        XCTAssertNil(answer("running"))
+    }
+}
+
+final class ExcerptProgressTests: XCTestCase {
+    /// 预览里不出现差异格式自带的文件名和行号。
+    func testPreviewShowsOnlyContent() {
+        XCTAssertEqual(ExcerptView.changedLines("--- /dev/null\n+++ 拾页/甲.md\n@@ -0,0 +1,2 @@\n+---\n+甲\n"), ["+---", "+甲"])
+        XCTAssertEqual(ExcerptView.changedLines("--- a\n+++ a\n@@ -1 +1 @@\n 甲\n@@ -9 +9 @@\n+乙"), [" 甲", "…", "+乙"])
+        XCTAssertEqual(ExcerptView.changedLines(" 甲\n+乙"), [" 甲", "+乙"])
+    }
+
+    func testStatusOnlySaysWhatIsKnown() {
+        var excerpt = Excerpt(text: "摘录", citations: [], target: .obsidian)
+        XCTAssertEqual(ExcerptProgress.of(nil, pending: true), .queued)
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: true), .queued)
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: false), .writing)
+        excerpt.writeStatus = "written"
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: false), .written)
+        excerpt.writeStatus = "failed"
+        excerpt.error = "磁盘满了"
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: false), .failed("磁盘满了"))
+        excerpt.writeStatus = "conflict"
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: false), .conflict)
+        excerpt.writeStatus = nil
+        excerpt.status = "needs_preview"
+        XCTAssertEqual(ExcerptProgress.of(excerpt, pending: false), .rejected("磁盘满了"))
+    }
+}

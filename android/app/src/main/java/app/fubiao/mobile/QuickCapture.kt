@@ -46,8 +46,10 @@ internal data class QuickDraft(
     }
 
     /** 新界面收下的记录。四种类型都能主动思考，没连过服务器时不提交。纯语音未手选类型且未定时时保留 auto，交给服务端识别。 */
-    fun sunsetRecord(canThink: Boolean, audioId: String = "", duration: Long = 0, contextItemId: String = ""): JSONObject {
-        val think = !thinkOff && canThink
+    fun sunsetRecord(canThink: Boolean, audioId: String = "", duration: Long = 0, contextItemId: String = "",
+                     voiceThink: Boolean = true): JSONObject {
+        // 录音在结束那一下选，不看草稿里写字用的开关。
+        val think = canThink && if (audioId.isBlank()) !thinkOff else voiceThink
         return if (audioId.isBlank()) Capture.record(text, "", "", think, kind, attachments)
         else {
             val explicitKind = chosen ?: if (remindAt.isNotEmpty() && !remindOff) Kind.task else null
@@ -104,8 +106,9 @@ internal fun QuickDraft.reminder(now: ZonedDateTime): Instant? = when {
 
 // Scoped to the activity, so changing sections or rotating cannot cancel an in-flight creation.
 internal class QuickCapture(application: Application) : AndroidViewModel(application) {
-    private val store = Store.of(application)
-    private val network = Network(application)
+    private var sessionGeneration = 0L
+    private var store = Store.of(application)
+    private var network = Network(application)
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private val writes = Dispatchers.IO.limitedParallelism(1)
     private var pendingEdit: Job? = null
@@ -113,6 +116,29 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     private var draftEdit = 0L
 
     internal fun enableSunset() { sunset = true }
+
+    /** 切换账号空间时重新绑定草稿、存储与网络，不让旧空间的内存草稿与回执残留到新空间。 */
+    internal fun rebind(session: SpaceSession) {
+        if (sessionGeneration == session.generation && store === session.store) return
+        pendingEdit?.cancel()
+        pendingEdit = null
+        sessionGeneration = session.generation
+        store = session.store
+        network = session.network
+        busy = false
+        error = ""
+        receipt = null
+        focusRequested = false
+        draftEdit++
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
+        draft = targetStore.quickDraft()
+        viewModelScope.launch {
+            val saved = withContext(writes) { targetStore.quickDraft() }
+            if (sessionGeneration == capturedGeneration && !busy) draft = saved
+        }
+    }
+
     var draft by mutableStateOf(store.quickDraft())
         private set
     var busy by mutableStateOf(false)
@@ -132,9 +158,11 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     fun reload() {
         if (busy) return
         val edit = draftEdit
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
         viewModelScope.launch {
-            val saved = withContext(writes) { store.quickDraft() }
-            if (!busy && (!sunset || edit == draftEdit)) draft = saved
+            val saved = withContext(writes) { targetStore.quickDraft() }
+            if (sessionGeneration == capturedGeneration && !busy && (!sunset || edit == draftEdit)) draft = saved
         }
     }
 
@@ -153,14 +181,16 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         if (busy || next == draft) return
         draft = next
         error = ""
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
         pendingEdit?.cancel()
         pendingEdit = viewModelScope.launch {
             try {
-                withContext(writes) { store.saveQuickDraft(next) }
+                withContext(writes) { targetStore.saveQuickDraft(next) }
             } catch (ex: CancellationException) {
                 throw ex
             } catch (_: Exception) {
-                if (draft == next && !busy) error = "草稿暂未保存"
+                if (sessionGeneration == capturedGeneration && draft == next && !busy) error = "草稿暂未保存"
             }
         }
     }
@@ -173,17 +203,20 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
         draft = edit
         draftEdit++
         error = ""
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
         pendingEdit?.cancel()
         pendingEdit = viewModelScope.launch {
-            val result = withContext(writes) { sunsetStorageResult { store.saveSunsetDraft(edit, generation) } }
-            if (result.getOrNull() == false && draft == edit) reload()
-            if (result.isFailure && draft == edit && !busy) error = "草稿暂未保存"
+            val result = withContext(writes) { sunsetStorageResult { targetStore.saveSunsetDraft(edit, generation) } }
+            if (sessionGeneration == capturedGeneration && result.getOrNull() == false && draft == edit) reload()
+            if (sessionGeneration == capturedGeneration && result.isFailure && draft == edit && !busy) error = "草稿暂未保存"
         }
         return true
     }
 
     /** 使用 Activity 的生命周期完成写入，等待动画或页面的协程取消不会打断收录。 */
     internal suspend fun submitSunset(generation: Long = draft.generation, audioId: String = "", duration: Long = 0,
+                                      voiceThink: Boolean = true,
                                       persist: (JSONObject, QuickDraft, String, Boolean, () -> Unit) -> SunsetCaptureResult): SunsetCaptureResult {
         if (busy || generation != draft.generation) return SunsetCaptureResult.Failed("草稿已经换过了，或正在保存。")
         val original = draft
@@ -196,6 +229,8 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
             return SunsetCaptureResult.Failed(error)
         }
         val remindAt = at?.toString().orEmpty()
+        val capturedGeneration = sessionGeneration
+        val targetNetwork = network
         val result = CompletableDeferred<SunsetCaptureResult>()
         busy = true
         error = ""
@@ -203,30 +238,32 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
             try {
                 val saved = withContext(writes) {
                     sunsetStorageResult {
-                        val record = original.sunsetRecord(network.everPaired, audioId, duration)
+                        val record = original.sunsetRecord(targetNetwork.everPaired, audioId, duration, voiceThink = voiceThink)
                         persist(record, original, remindAt, audioId.isBlank()) { coroutineContext.ensureActive() }
                     }.getOrElse { SunsetCaptureResult.Failed("保存失败，内容已保留") }
                 }
-                when (saved) {
-                    is SunsetCaptureResult.Failed -> error = saved.reason
-                    is SunsetCaptureResult.Created -> {
-                        if (audioId.isBlank()) {
+                if (sessionGeneration == capturedGeneration) {
+                    when (saved) {
+                        is SunsetCaptureResult.Failed -> error = saved.reason
+                        is SunsetCaptureResult.Created -> {
+                            if (audioId.isBlank()) {
+                                draft = QuickDraft(generation = generation + 1)
+                                draftEdit++
+                            }
+                            receipt = QuickReceipt(saved.id, false, saved.needsRepair, saved.remindAt, saved)
+                        }
+                        is SunsetCaptureResult.Merged -> {
                             draft = QuickDraft(generation = generation + 1)
                             draftEdit++
+                            receipt = QuickReceipt(saved.id, true, saved.needsRepair, sunset = saved)
                         }
-                        receipt = QuickReceipt(saved.id, false, saved.needsRepair, saved.remindAt, saved)
                     }
-                    is SunsetCaptureResult.Merged -> {
-                        draft = QuickDraft(generation = generation + 1)
-                        draftEdit++
-                        receipt = QuickReceipt(saved.id, true, saved.needsRepair, sunset = saved)
-                    }
+                    // 等待方可能就地续跑并接着改草稿，先放开。
+                    busy = false
                 }
-                // 等待方可能就地续跑并接着改草稿，先放开。
-                busy = false
                 result.complete(saved)
             } finally {
-                busy = false
+                if (sessionGeneration == capturedGeneration) busy = false
             }
         }
         job.invokeOnCompletion { cause -> if (cause != null) result.completeExceptionally(cause) }
@@ -236,19 +273,21 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
     internal suspend fun restoreSunset(work: (QuickDraft, () -> Unit) -> CaptureRestored): Result<CaptureRestored> {
         if (busy) return Result.failure(IllegalStateException("正在保存，请稍后再试。"))
         val before = draft
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
         busy = true
         return try {
             val (result, restored) = withContext(writes) {
                 val result = sunsetStorageResult { work(before) { coroutineContext.ensureActive() } }
-                result to (if (result.getOrNull() == CaptureRestored.Draft) store.quickDraft() else null)
+                result to (if (result.getOrNull() == CaptureRestored.Draft) targetStore.quickDraft() else null)
             }
-            if (restored != null) {
+            if (sessionGeneration == capturedGeneration && restored != null) {
                 draft = restored
                 draftEdit++
             }
             result
         } finally {
-            busy = false
+            if (sessionGeneration == capturedGeneration) busy = false
         }
     }
 
@@ -267,33 +306,43 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
             // 首页看得见时间，记下即按它提醒。
             input = input.copy(remindAt = at?.toString().orEmpty())
         }
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
+        val targetNetwork = network
         busy = true
         error = ""
         viewModelScope.launch {
             try {
                 var remindAt = ""
                 val (id, duplicate) = withContext(writes) {
-                    store.submitQuickDraft(input, network.everPaired).also { (id, duplicate) ->
-                        if (!duplicate) remindAt = Reminders.applyDraft(getApplication(), id, input)
+                    targetStore.submitQuickDraft(input, targetNetwork.everPaired).also { (id, duplicate) ->
+                        if (!duplicate && SpaceManager.activeSpace(getApplication()) == targetStore.space) {
+                            remindAt = Reminders.applyDraft(getApplication(), id, input)
+                        }
                     }
                 }
-                draft = QuickDraft()
-                receipt = QuickReceipt(id, duplicate, containsNullCharacter(input.text), remindAt)
+                if (sessionGeneration == capturedGeneration) {
+                    draft = QuickDraft()
+                    receipt = QuickReceipt(id, duplicate, containsNullCharacter(input.text), remindAt)
+                }
             } catch (ex: CancellationException) {
                 throw ex
             } catch (_: Exception) {
-                error = "保存失败，内容已保留"
+                if (sessionGeneration == capturedGeneration) error = "保存失败，内容已保留"
                 return@launch
             } finally {
-                busy = false
+                if (sessionGeneration == capturedGeneration) busy = false
             }
-            SyncWorker.enqueue(getApplication())
+            SyncWorker.enqueue(getApplication(), targetStore.space)
         }
     }
 
     fun submitVoice(audioId: String, duration: Long) {
         if (busy || audioId.isBlank()) return
         val input = draft
+        val capturedGeneration = sessionGeneration
+        val targetStore = store
+        val targetNetwork = network
         busy = true
         error = ""
         viewModelScope.launch {
@@ -301,24 +350,29 @@ internal class QuickCapture(application: Application) : AndroidViewModel(applica
                 var remindAt = ""
                 val explicitKind = input.chosen ?: if (input.remindAt.isNotEmpty() && !input.remindOff) Kind.task else null
                 val (id, duplicate) = withContext(writes) {
-                    store.captureVoice(audioId, duration, explicitKind, input.think && network.everPaired)
+                    targetStore.captureVoice(audioId, duration, explicitKind, input.think && targetNetwork.everPaired)
                         .also { (id, duplicate) ->
-                            if (!duplicate && explicitKind == Kind.task) remindAt = Reminders.applyDraft(getApplication(), id, input)
+                            if (!duplicate && explicitKind == Kind.task &&
+                                SpaceManager.activeSpace(getApplication()) == targetStore.space) {
+                                remindAt = Reminders.applyDraft(getApplication(), id, input)
+                            }
                         }
                 }
                 val nextDraft = input.copy(chosen = null, think = false, remindAt = "", remindOff = false)
-                draft = nextDraft
-                withContext(writes) { store.saveQuickDraft(nextDraft) }
-                receipt = QuickReceipt(id, duplicate, false, remindAt)
+                withContext(writes) { targetStore.saveQuickDraft(nextDraft) }
+                if (sessionGeneration == capturedGeneration) {
+                    draft = nextDraft
+                    receipt = QuickReceipt(id, duplicate, false, remindAt)
+                }
             } catch (ex: CancellationException) {
                 throw ex
             } catch (_: Exception) {
-                error = "语音保存失败，请重试"
+                if (sessionGeneration == capturedGeneration) error = "语音保存失败，请重试"
                 return@launch
             } finally {
-                busy = false
+                if (sessionGeneration == capturedGeneration) busy = false
             }
-            SyncWorker.enqueue(getApplication())
+            SyncWorker.enqueue(getApplication(), targetStore.space)
         }
     }
 
@@ -335,7 +389,9 @@ internal fun sunsetCaptureNote(input: JSONObject): String = listOf(
 ).filter(String::isNotEmpty).joinToString("\n")
 
 internal sealed interface SunsetCaptureResult {
-    data class Created(val id: String, val undo: CaptureUndo?, val remindAt: String, val needsRepair: Boolean) : SunsetCaptureResult
+    /** [held]：这条暂缓上传，收下后的提示还能改要不要思考。 */
+    data class Created(val id: String, val undo: CaptureUndo?, val remindAt: String, val needsRepair: Boolean,
+                       val held: Boolean = false) : SunsetCaptureResult
     data class Merged(val id: String, val addedNote: Boolean, val needsRepair: Boolean) : SunsetCaptureResult
     data class Failed(val reason: String) : SunsetCaptureResult
 }
@@ -355,6 +411,7 @@ internal inline fun <T> sunsetStorageResult(block: () -> T): Result<T> = try {
 internal fun Store.captureSunset(
     input: JSONObject, keepBlankBody: Boolean = false,
     draft: QuickDraft? = null, clearDraft: Boolean = false, checkActive: () -> Unit = {},
+    holdMillis: Long = 0,
     afterCreate: (String) -> String = { "" }
 ): SunsetCaptureResult = sunsetStorageResult {
     sunsetTransaction(checkActive) {
@@ -380,22 +437,36 @@ internal fun Store.captureSunset(
         val (target, merged) = sunsetCaptureRecord(input, keepBlankBody)
         val addedNote = merged && sunsetCaptureNote(input).isNotBlank()
         val time = if (merged) "" else afterCreate(target)
+        // 和记录、待传操作同一个事务，同步插不进来。
+        val held = holdMillis > 0 && !merged && !repair
+        if (held) holdUpload(target, holdMillis)
         val next = if (clearDraft) QuickDraft(generation = checkNotNull(draft).generation + 1) else null
         if (next != null) check(saveSunsetDraft(next, next.generation - 1))
         val undo = if (merged) null else CaptureUndo(id, uuid())
         set(key, json("target" to target, "merged" to merged, "added_note" to addedNote, "repair" to repair,
             "undo" to undo?.operation, "draft" to draft?.encode(), "next_generation" to next?.generation,
-            "audio" to input.str("audio_id"), "duration" to input.optLong("voice_duration")).toString())
+            "audio" to input.str("audio_id"), "duration" to input.optLong("voice_duration"),
+            // 只有录音且连过服务器时要暂缓，这时的要不要思考才是用户选的。
+            "choice" to (holdMillis > 0)).toString())
         if (merged) SunsetCaptureResult.Merged(target, addedNote, repair)
-        else SunsetCaptureResult.Created(target, undo, time, repair)
+        else SunsetCaptureResult.Created(target, undo, time, repair, held)
     }
 }.getOrElse { failure ->
     SunsetCaptureResult.Failed(if (failure is IllegalStateException || failure is IllegalArgumentException)
         failure.message ?: "保存失败，内容已保留" else "保存失败，内容已保留")
 }
 
+/** 删除先在本机扣住 [holdMillis]，期间可用返回的操作编号撤回。 */
+internal fun Store.deleteSunsetItemHeld(id: String, holdMillis: Long): String? {
+    val current = record(id)?.takeIf { it.str("deleted_at").isBlank() } ?: return null
+    holdUpload(id, holdMillis)
+    return action("delete", id, json("method" to "DELETE", "path" to "/items/$id?remove_external_copies=false"),
+        current.copy().put("deleted_at", now()))
+}
+
 internal fun Store.deleteSunsetItem(id: String): Boolean {
     val current = record(id)?.takeIf { it.str("deleted_at").isBlank() } ?: return false
+    releaseUpload(id)
     action("delete", id, json("method" to "DELETE", "path" to "/items/$id?remove_external_copies=false"),
         current.copy().put("deleted_at", now()))
     return true

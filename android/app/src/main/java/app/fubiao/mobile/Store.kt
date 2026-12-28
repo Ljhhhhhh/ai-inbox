@@ -2,9 +2,11 @@ package app.fubiao.mobile
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.SharedPreferences
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.Build
+import app.fubiao.mobile.sunset.TalkDraft
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,8 +31,17 @@ internal fun recordConflictPatches(edits: List<Pending>, baseVersion: Long): Map
 
 internal const val DATABASE = "fubiao.db"
 
-class Store private constructor(private val context: Context) :
-    SQLiteOpenHelper(context, DATABASE, null, 2) {
+/** 暂缓上传最多还能剩这么久。超过的只能是系统时钟被往回拨了，当作已到期。 */
+internal const val MaxUploadHoldMillis = 130_000L
+
+internal fun uploadHoldActive(until: String, now: Long): Boolean =
+    (until.toLongOrNull() ?: 0L) - now in 1..MaxUploadHoldMillis
+
+class Store private constructor(
+    private val context: Context,
+    val space: AccountSpace,
+    private val layout: SpaceLayout,
+) : SQLiteOpenHelper(context, layout.databaseName, null, 2) {
     val changes = MutableStateFlow(0L)
 
     /**
@@ -153,6 +164,42 @@ class Store private constructor(private val context: Context) :
 
     fun <T> atomicRead(block: () -> T): T = synchronized(this) { block() }
 
+    /** 这条先不上传。只记在本机，同步循环和改主意都以它为准。 */
+    internal fun holdUpload(id: String, millis: Long) =
+        set("upload_hold:$id", (System.currentTimeMillis() + millis.coerceAtMost(MaxUploadHoldMillis)).toString())
+
+    /** 到期的标记在这里顺手删掉：之后就算时钟回拨，也不能再改一条可能已经发出的记录。 */
+    @Synchronized
+    internal fun uploadHeld(id: String): Boolean {
+        val until = get("upload_hold:$id")
+        if (until.isEmpty()) return false
+        if (uploadHoldActive(until, System.currentTimeMillis())) return true
+        releaseUpload(id)
+        return false
+    }
+
+    /** 只续还在暂缓的。检查和续期在一把锁里，放行之后不会又扣回去。 */
+    @Synchronized
+    internal fun extendUpload(id: String, millis: Long): Boolean = uploadHeld(id).also { if (it) holdUpload(id, millis) }
+
+    @Synchronized
+    internal fun releaseUpload(id: String) {
+        if (get("upload_hold:$id").isNotEmpty()) update { it.delete("metadata", "key=?", arrayOf("upload_hold:$id")) }
+    }
+
+    /** 撤回还扣着没发出去的删除：拿掉待传项，记录原样放回。过了时限返回 false。 */
+    @Synchronized
+    internal fun undoDelete(id: String, operation: String): Boolean {
+        if (!uploadHeld(id) || pending().none { it.id == operation && it.kind == "delete" }) return false
+        val current = record(id) ?: return false
+        update { db ->
+            db.delete("outbox", "id=?", arrayOf(operation))
+            db.store(current.put("deleted_at", ""))
+        }
+        releaseUpload(id)
+        return true
+    }
+
     @Synchronized
     internal fun sunsetCaptureRecord(input: JSONObject, keepBlankBody: Boolean): Pair<String, Boolean> {
         check(sunsetWrite != null)
@@ -229,6 +276,8 @@ class Store private constructor(private val context: Context) :
         update { db ->
             val id = edited.str("id")
             val previous = record(id)
+            // 别处删掉、还在等用户选的一页：旧的页面快照存下来，也不能让它重新露面。
+            if (previous != null && conflict(id).heldDeletion) edited.put("deleted_at", previous.str("deleted_at"))
             if (previous == null) {
                 db.store(edited)
                 db.enqueue("create", id, edited, uuid())
@@ -334,7 +383,8 @@ class Store private constructor(private val context: Context) :
             }
             if (kind == "task" && payload.str("status") in listOf("done", "dropped")) {
                 db.delete("outbox", "target=? AND kind IN ('reminder','delivery')", arrayOf(target))
-                if (!preserveContentConflict || conflict(target)?.str("conflict_kind") == "reminder") {
+                if (!conflict(target).heldDeletion &&
+                    (!preserveContentConflict || conflict(target)?.str("conflict_kind") == "reminder")) {
                     db.delete("conflicts", "id=?", arrayOf(target))
                 }
             } else if (kind in listOf("reminder", "task") && conflict(target)?.str("conflict_kind") == "reminder") {
@@ -483,6 +533,31 @@ class Store private constructor(private val context: Context) :
         db.clearItem(id)
     }
 
+    /** 别处删掉了这一页。本机还有没传的话就藏起来等用户选，否则照删。重复收到不改变结果。 */
+    @Synchronized
+    internal fun remoteDeleted(id: String, mergedInto: String = "") = update { db ->
+        if (conflict(id).heldDeletion) return@update
+        val local = record(id)
+        if (local == null || !holdsUnsentContent(pending().filter { it.target == id }, hasDrafts(id),
+                merged = mergedInto.isNotEmpty())) {
+            db.clearItem(id)
+            return@update
+        }
+        db.store(local.copy().put("deleted_at", now()))
+        db.insertWithOnConflict("conflicts", null, ContentValues().apply {
+            put("id", id)
+            put("payload", json("conflict_kind" to DeletedConflict, "id" to id, "copy_id" to uuid(),
+                "version" to local.optLong("version")).toString())
+        }, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    internal fun editDrafts(): SharedPreferences =
+        context.getSharedPreferences(layout.readingDraftsPrefsName, Context.MODE_PRIVATE)
+
+    /** 打了还没发的话、附件，或编辑页里没保存的字。 */
+    private fun hasDrafts(id: String): Boolean = TalkDraft.read(this, id).let { it.text.isNotBlank() || it.files.isNotEmpty() } ||
+        unsavedEdits(id, editDrafts().all).isNotEmpty() || unsentKnowledge(id).isNotEmpty()
+
     private fun SQLiteDatabase.clearItem(id: String) {
         val local = record(id)
         val audioId = local?.str("audio_id").orEmpty()
@@ -492,8 +567,9 @@ class Store private constructor(private val context: Context) :
                 delete("metadata", "key=?", arrayOf("snapshot:$it"))
             }
         }
-        delete("metadata", "key LIKE ? OR key LIKE ? OR key LIKE ? OR key IN (?,?)",
-            arrayOf("message:$id:%", "local_message:$id:%", "memory_editor:$id:%", "reply_draft:$id", "review_snooze:$id"))
+        delete("metadata", "key LIKE ? OR key LIKE ? OR key LIKE ? OR key IN (?,?,?)",
+            arrayOf("message:$id:%", "local_message:$id:%", "memory_editor:$id:%", "reply_draft:$id", "review_snooze:$id",
+                "upload_hold:$id"))
         delete("outbox", "target=?", arrayOf(id))
         delete("conflicts", "id=?", arrayOf(id))
         delete("records", "id=?", arrayOf(id))
@@ -567,7 +643,7 @@ class Store private constructor(private val context: Context) :
             val type = change.str("entity_type")
             val data = change.optJSONObject("data")
             if (type == "item" && (change.str("op") == "delete" || data?.str("deleted_at").orEmpty().isNotEmpty())) {
-                db.clearItem(id)
+                remoteDeleted(id, change.str("merged_into"))
                 if (change.str("merged_into").isNotEmpty()) db.meta("redirect:$id", change.str("merged_into"))
                 continue
             }
@@ -578,6 +654,12 @@ class Store private constructor(private val context: Context) :
             }
             when (type) {
                 "item" -> {
+                    val held = conflict(id)?.takeIf { it.heldDeletion }
+                    if (held != null) {
+                        // 别处又恢复了这一页（版本比删掉前新）：撤掉这处冲突，没传的照常接着传。
+                        if (data.optLong("version") <= held.optLong("version")) continue
+                        db.delete("conflicts", "id=?", arrayOf(id))
+                    }
                     val local = record(id)
                     if (id.isNotBlank() && (local == null || local.optLong("version") <= data.optLong("version"))) {
                         val remote = Protocol.item(data)
@@ -599,7 +681,7 @@ class Store private constructor(private val context: Context) :
                 "reminder" -> {
                     val item = data.str("item_id")
                     val local = record(item)
-                    if (local != null && dirty[item].orEmpty().none { it.kind in listOf("reminder", "task") } &&
+                    if (local != null && !conflict(item).heldDeletion && dirty[item].orEmpty().none { it.kind in listOf("reminder", "task") } &&
                         data.optLong("version") >= local.optLong("reminder_version")) {
                         db.store(Protocol.applyReminder(local.copy(), data))
                     }
@@ -616,8 +698,9 @@ class Store private constructor(private val context: Context) :
     }
 
     fun resetCursor() = update { db ->
-        val dirty = pending().map { it.target }.toSet()
-        records().filter { it.str("id") !in dirty && it.optLong("version") != 0L }.forEach {
+        val dirty = pending().map { it.target }.toSet() + conflictIds()
+        // 只有草稿的页也留着：别处要是删了它，重新拉取时不会再带回来。
+        records().filter { it.str("id") !in dirty && it.optLong("version") != 0L && !hasDrafts(it.str("id")) }.forEach {
             db.delete("records", "id=?", arrayOf(it.str("id")))
         }
         db.execSQL("DELETE FROM metadata WHERE key LIKE 'message:%' OR key LIKE 'question:%'")
@@ -660,7 +743,7 @@ class Store private constructor(private val context: Context) :
     private fun SQLiteDatabase.refreshRecordConflict(remote: JSONObject) {
         val id = remote.str("id")
         val previous = conflict(id) ?: return
-        if (previous.str("conflict_kind") == "reminder" ||
+        if (previous.str("conflict_kind") == "reminder" || previous.heldDeletion ||
             previous.optLong("version") > remote.optLong("version")) return
         update("conflicts", ContentValues().apply { put("payload", remote.toString()) }, "id=?", arrayOf(id))
     }
@@ -684,7 +767,11 @@ class Store private constructor(private val context: Context) :
         }
     }
 
-    fun resolveConflict(id: String, keepLocal: Boolean) = update { db ->
+    fun resolveConflict(id: String, keepLocal: Boolean) {
+        if (conflict(id).heldDeletion) resolveDeletion(id, keepLocal) else resolveEdit(id, keepLocal)
+    }
+
+    private fun resolveEdit(id: String, keepLocal: Boolean) = update { db ->
         val remote = conflict(id) ?: return@update
         val local = record(id) ?: return@update
         db.delete("conflicts", "id=?", arrayOf(id))
@@ -793,6 +880,113 @@ class Store private constructor(private val context: Context) :
     @Synchronized
     fun setAll(entries: Map<String, String>) = update { db ->
         entries.forEach { (key, value) -> db.meta(key, value) }
+    }
+
+    @Synchronized
+    internal fun deleteMeta(key: String) = update { db ->
+        db.delete("metadata", "key=?", arrayOf(key))
+    }
+
+    internal fun allMetadata(): Map<String, String> = readableDatabase.rawQuery(
+        "SELECT key, value FROM metadata", null
+    ).use { cursor ->
+        buildMap {
+            while (cursor.moveToNext()) put(cursor.getString(0), cursor.getString(1))
+        }
+    }
+
+    internal fun allDelivered(): List<Pair<String, String>> = readableDatabase.rawQuery(
+        "SELECT id, revision FROM delivered", null
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1))
+        }
+    }
+
+    @Synchronized
+    internal fun importUserData(
+        records: List<JSONObject>,
+        pending: List<Pending>,
+        conflicts: Map<String, JSONObject>,
+        delivered: List<Pair<String, String>>,
+        metadata: Map<String, String>,
+        sourceQuickDraft: QuickDraft?,
+    ): ImportedCounts {
+        var recordsImported = 0
+        var pendingImported = 0
+        var draftMigrated = false
+        update { db ->
+            for (item in records) {
+                val id = item.str("id")
+                if (id.isBlank() || record(id) != null) continue
+                db.store(item)
+                recordsImported++
+            }
+            val existingOutbox = pending().mapTo(hashSetOf()) { it.id }
+            for (op in pending) {
+                if (op.id in existingOutbox) continue
+                val row = db.insertWithOnConflict("outbox", null, ContentValues().apply {
+                    put("id", op.id)
+                    put("target", op.target)
+                    put("kind", op.kind)
+                    put("payload", op.payload.toString())
+                    put("error", op.error)
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+                if (row != -1L) {
+                    existingOutbox.add(op.id)
+                    pendingImported++
+                }
+            }
+            for ((id, payload) in conflicts) {
+                if (conflict(id) != null) continue
+                db.insertWithOnConflict("conflicts", null, ContentValues().apply {
+                    put("id", id)
+                    put("payload", payload.toString())
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            for ((id, rev) in delivered) {
+                db.insertWithOnConflict("delivered", null, ContentValues().apply {
+                    put("id", id)
+                    put("revision", rev)
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            for ((key, value) in metadata) {
+                if (get(key).isBlank() && value.isNotBlank()) db.meta(key, value)
+            }
+            if (sourceQuickDraft != null && sourceQuickDraft != QuickDraft(generation = sourceQuickDraft.generation)) {
+                val currentDraft = quickDraft()
+                val targetEmpty = currentDraft == QuickDraft(generation = currentDraft.generation)
+                if (targetEmpty) {
+                    db.meta("quick_draft", sourceQuickDraft.copy(generation = currentDraft.generation + 1).encode())
+                    draftMigrated = true
+                } else if (get("sunset_recovered:migrated_default").isBlank()) {
+                    db.meta(
+                        "sunset_recovered:migrated_default",
+                        json("id" to "migrated_default", "draft" to sourceQuickDraft.encode()).toString(),
+                    )
+                    draftMigrated = true
+                }
+            }
+            db.meta("migration_from_default", "committed")
+        }
+        return ImportedCounts(recordsImported, pendingImported, draftMigrated)
+    }
+
+    @Synchronized
+    internal fun clearMigratedUserData() = update { db ->
+        db.delete("records", null, null)
+        db.delete("outbox", null, null)
+        db.delete("conflicts", null, null)
+        db.delete("delivered", null, null)
+        db.execSQL(
+            "DELETE FROM metadata WHERE key IN ('quick_draft','capture_draft','capture_text','capture_audio','recent_searches','tide_seen_relations','alarms','sync_error') " +
+                "OR key LIKE 'reply_draft:%' OR key LIKE 'local_message:%' OR key LIKE 'message:%' " +
+                "OR key LIKE 'memory_editor:%' OR key LIKE 'review_snooze:%' OR key LIKE 'upload_hold:%' " +
+                "OR key LIKE 'sunset_capture:%' OR key LIKE 'sunset_recovered:%' OR key LIKE 'sunset_task_undo:%' " +
+                "OR key LIKE 'sunset_recorded:%' OR key LIKE 'sunset_ask_draft:%' OR key LIKE 'sunset_ask_scope:%' " +
+                "OR key LIKE 'sunset_ask_scope_of:%' OR key LIKE 'pending_error:%' OR key LIKE 'alarm:%' " +
+                "OR key LIKE 'snapshot:%' OR key LIKE 'question:%' OR key LIKE 'knowledge_draft:%' OR key LIKE 'redirect:%'"
+        )
     }
 
     @Synchronized
@@ -958,19 +1152,19 @@ class Store private constructor(private val context: Context) :
 
     fun audio(id: String): File {
         require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
-        val dir = File(context.filesDir, "audio").apply { mkdirs() }
+        val dir = layout.audioDir.apply { mkdirs() }
         return File(dir, "$id.m4a")
     }
 
     fun attachment(id: String): File {
         require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
-        val dir = File(context.filesDir, "attachments").apply { mkdirs() }
+        val dir = layout.attachmentsDir.apply { mkdirs() }
         return File(dir, id)
     }
 
     fun thumbnail(id: String): File {
         require(runCatching { java.util.UUID.fromString(id).toString() == id }.getOrDefault(false))
-        val dir = File(context.cacheDir, "thumbnails").apply { mkdirs() }
+        val dir = layout.thumbnailsDir.apply { mkdirs() }
         return File(dir, "$id.jpg")
     }
 
@@ -980,14 +1174,91 @@ class Store private constructor(private val context: Context) :
         return audio(id)
     }
 
-    companion object {
-        @Volatile private var instance: Store? = null
+    internal fun asSpaceData(): SpaceData = object : SpaceData {
+        override val space: AccountSpace get() = this@Store.space
+        override fun records(): List<JSONObject> = this@Store.records()
+        override fun record(id: String): JSONObject? = this@Store.record(id)
+        override fun pending(): List<Pending> = this@Store.pending()
+        override fun activePending(): List<Pending> = this@Store.activePending()
+        override fun conflict(id: String): JSONObject? = this@Store.conflict(id)
+        override fun conflictIds(): Set<String> = this@Store.conflictIds()
+        override fun get(key: String): String = this@Store.get(key)
+        override fun set(key: String, value: String) = this@Store.set(key, value)
+        override fun setAll(entries: Map<String, String>) = this@Store.setAll(entries)
+        override fun deleteMeta(key: String) = this@Store.deleteMeta(key)
+        override fun allMetadata(): Map<String, String> = this@Store.allMetadata()
+        override fun allDelivered(): List<Pair<String, String>> = this@Store.allDelivered()
+        override fun <T> atomicRead(block: () -> T): T = this@Store.atomicRead(block)
+        override fun uploadHeld(id: String): Boolean = this@Store.uploadHeld(id)
+        override fun local(record: JSONObject) = this@Store.local(record)
+        override fun action(kind: String, target: String, payload: JSONObject, local: JSONObject?): String =
+            this@Store.action(kind, target, payload, local)
+        override fun freeze(op: Pending, request: JSONObject) = this@Store.freeze(op, request)
+        override fun failure(op: Pending, message: String, conflict: JSONObject?) =
+            this@Store.failure(op, message, conflict)
+        override fun acknowledge(
+            op: Pending,
+            remote: JSONObject?,
+            mergedFrom: String,
+            sentVersion: Long,
+            patchedFields: Set<String>,
+        ) = this@Store.acknowledge(op, remote, mergedFrom, sentVersion, patchedFields)
+        override fun acknowledgeReminder(op: Pending, remote: JSONObject, sentVersion: Long) =
+            this@Store.acknowledgeReminder(op, remote, sentVersion)
+        override fun remoteDeleted(id: String) = this@Store.remoteDeleted(id)
+        override fun pull(changes: List<JSONObject>, cursor: String) = this@Store.pull(changes, cursor)
+        override fun resetCursor() = this@Store.resetCursor()
+        override fun applyReminderConflict(target: String, remote: JSONObject, draft: JSONObject?) =
+            this@Store.applyReminderConflict(target, remote, draft)
+        override fun applyVoiceProposalResponse(op: Pending, proposal: JSONObject, target: JSONObject?) =
+            this@Store.applyVoiceProposalResponse(op, proposal, target)
+        override fun applyVoiceProposalConflict(
+            op: Pending,
+            proposalId: String,
+            refreshedProposal: JSONObject?,
+            refreshedTarget: JSONObject?,
+            message: String,
+        ) = this@Store.applyVoiceProposalConflict(op, proposalId, refreshedProposal, refreshedTarget, message)
+        override fun delivered(id: String, revision: String): Boolean = this@Store.delivered(id, revision)
+        override fun markDelivered(id: String, revision: String) = this@Store.markDelivered(id, revision)
+        override fun notifyConfirmed(operationId: String) { this@Store.confirmed.tryEmit(operationId) }
+        override fun quickDraft(): QuickDraft = this@Store.quickDraft()
+        override fun saveQuickDraft(draft: QuickDraft) = this@Store.saveQuickDraft(draft)
+        override fun audio(id: String): File = this@Store.audio(id)
+        override fun attachment(id: String): File = this@Store.attachment(id)
+        override fun thumbnail(id: String): File = this@Store.thumbnail(id)
+        override fun attachmentFile(id: String): File = this@Store.attachmentFile(id)
+        override fun importUserData(
+            records: List<JSONObject>,
+            pending: List<Pending>,
+            conflicts: Map<String, JSONObject>,
+            delivered: List<Pair<String, String>>,
+            metadata: Map<String, String>,
+            sourceQuickDraft: QuickDraft?,
+        ): ImportedCounts = this@Store.importUserData(records, pending, conflicts, delivered, metadata, sourceQuickDraft)
+        override fun clearMigratedUserData() = this@Store.clearMigratedUserData()
+    }
 
-        fun of(context: Context): Store = instance ?: synchronized(this) {
-            instance ?: run {
-                OldNames.moveDatabase(context.applicationContext)
-                Store(context.applicationContext).also { instance = it }
+    companion object {
+        private val instances = HashMap<AccountSpace, Store>()
+
+        @Volatile
+        internal var activeSpaceResolver: (Context) -> AccountSpace = { context ->
+            ActiveSpacePointer.of(context).read()
+        }
+
+        fun of(context: Context): Store = of(context, activeSpaceResolver(context))
+
+        fun of(context: Context, space: AccountSpace): Store = synchronized(this) {
+            instances[space] ?: run {
+                val app = context.applicationContext ?: context
+                if (space == AccountSpace.Default) OldNames.moveDatabase(app)
+                Store(app, space, SpaceLayout.of(app, space)).also { instances[space] = it }
             }
+        }
+
+        internal fun closeAndRemove(space: AccountSpace) = synchronized(this) {
+            instances.remove(space)?.runCatching { close() }
         }
     }
 }

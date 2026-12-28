@@ -1,0 +1,314 @@
+{
+  "name": "24_ios_storage_only_attachments",
+  "title": "仅存储附件：收录、续传和读取，不做任何处理",
+  "contract_version": "1.0",
+  "notes": [
+    "需要能力字段 storage_only_attachments。",
+    "用文本字节代替录音，避免样例携带二进制。",
+    "录音的 transcription 为 unavailable，没有转写任务。"
+  ],
+  "steps": [
+    {
+      "device": "ios",
+      "request": {
+        "method": "POST",
+        "path": "/v1/items",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Idempotency-Key": "7d2a4c11-93ab-4d0e-b1f5-2c8e0a6f4b90",
+          "X-Shiye-Processing-Policy": "storage_only_v1"
+        },
+        "body": {
+          "id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+          "text": "",
+          "captured_at": "2026-12-26T06:00:00Z",
+          "timezone": "Asia/Taipei",
+          "capture_mode": "save_only",
+          "processing_policy": "storage_only_v1",
+          "attachments": [
+            {
+              "id": "c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14",
+              "kind": "audio",
+              "filename": "voice.m4a",
+              "mime_type": "audio/mp4",
+              "byte_size": 33,
+              "sha256": "5f25670842933d92ec773408776217ed0092196f33e054fa0fa56e14c5963ee6",
+              "duration_ms": 2000
+            }
+          ]
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {},
+        "body": {
+          "result": "created",
+          "item": {
+            "id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+            "version": 1,
+            "type": "idea",
+            "type_source": "auto",
+            "title": "语音记录",
+            "raw_text": "",
+            "body_text": "",
+            "note": "",
+            "capture_notes": [],
+            "capture_mode": "save_only",
+            "archived": false,
+            "archived_at": null,
+            "bookmarked": false,
+            "read": false,
+            "read_paragraph_id": null,
+            "processing": {
+              "error": null,
+              "stage": null,
+              "state": "idle",
+              "attempts": 0,
+              "next_retry_at": null
+            },
+            "extraction": {
+              "state": "not_applicable",
+              "manual": false,
+              "message": null,
+              "coverage": "none",
+              "error_code": null,
+              "snapshot_id": null
+            },
+            "analysis": null,
+            "transcription": {
+              "text": null,
+              "error": {
+                "code": "processing_blocked",
+                "message": "这条记录只存储，录音未转写。",
+                "retryable": false
+              },
+              "state": "unavailable",
+              "language": null,
+              "provider": null
+            },
+            "captured_at": "2026-12-26T06:00:00Z",
+            "timezone": "Asia/Taipei",
+            "created_by_device_id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+            "created_at": "2026-12-26T06:00:01Z",
+            "updated_at": "2026-12-26T06:00:01Z",
+            "deleted_at": null,
+            "purge_at": null,
+            "processing_policy": "storage_only_v1",
+            "transcript_revision": 0,
+            "supplements": [],
+            "source": {
+              "kind": "voice",
+              "url": null,
+              "canonical_url": null,
+              "site_name": null,
+              "author": null,
+              "published_at": null
+            },
+            "task": null,
+            "voice_proposals": [],
+            "created_by_agent": null,
+            "conversation": {
+              "message_count": 0,
+              "last_message_at": null,
+              "active_skill": null
+            },
+            "attachments": [
+              {
+                "id": "c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14",
+                "item_id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+                "kind": "audio",
+                "filename": "voice.m4a",
+                "mime_type": "audio/mp4",
+                "byte_size": 33,
+                "sha256": "5f25670842933d92ec773408776217ed0092196f33e054fa0fa56e14c5963ee6",
+                "duration_ms": 2000,
+                "uploaded_bytes": 0,
+                "state": "pending",
+                "created_at": "2026-12-26T06:00:01Z",
+                "message_id": null,
+                "extracted_text": null,
+                "extract_state": "not_applicable",
+                "extract_error": null
+              }
+            ],
+            "conflicts": []
+          },
+          "merged_from": null
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/attachments/c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14/content",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Upload-Offset": "0"
+        },
+        "body": null,
+        "body_bytes_utf8": "synthetic "
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14",
+          "item_id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+          "message_id": null,
+          "kind": "audio",
+          "filename": "voice.m4a",
+          "mime_type": "audio/mp4",
+          "byte_size": 33,
+          "sha256": "5f25670842933d92ec773408776217ed0092196f33e054fa0fa56e14c5963ee6",
+          "duration_ms": 2000,
+          "uploaded_bytes": 10,
+          "state": "pending",
+          "extract_state": "not_applicable",
+          "extracted_text": null,
+          "extract_error": null,
+          "created_at": "2026-12-26T06:00:01Z"
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "PATCH",
+        "path": "/v1/attachments/c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14/content",
+        "headers": {
+          "Authorization": "Bearer <device_token>",
+          "Upload-Offset": "10"
+        },
+        "body": null,
+        "body_bytes_utf8": "storage-only attachment"
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "id": "c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14",
+          "item_id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+          "message_id": null,
+          "kind": "audio",
+          "filename": "voice.m4a",
+          "mime_type": "audio/mp4",
+          "byte_size": 33,
+          "sha256": "5f25670842933d92ec773408776217ed0092196f33e054fa0fa56e14c5963ee6",
+          "duration_ms": 2000,
+          "uploaded_bytes": 33,
+          "state": "ready",
+          "extract_state": "not_applicable",
+          "extracted_text": null,
+          "extract_error": null,
+          "created_at": "2026-12-26T06:00:01Z"
+        }
+      }
+    },
+    {
+      "device": "ios",
+      "request": {
+        "method": "GET",
+        "path": "/v1/items/5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+        "headers": {
+          "Authorization": "Bearer <device_token>"
+        },
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {},
+        "body": {
+          "processing_policy": "storage_only_v1",
+          "id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+          "version": 1,
+          "type": "idea",
+          "type_source": "auto",
+          "title": "语音记录",
+          "raw_text": "",
+          "body_text": "",
+          "note": "",
+          "capture_notes": [],
+          "capture_mode": "save_only",
+          "source": {
+            "kind": "voice",
+            "url": null,
+            "canonical_url": null,
+            "site_name": null,
+            "author": null,
+            "published_at": null
+          },
+          "archived": false,
+          "archived_at": null,
+          "bookmarked": false,
+          "read": false,
+          "read_paragraph_id": null,
+          "processing": {
+            "stage": null,
+            "state": "idle",
+            "attempts": 0,
+            "next_retry_at": null,
+            "error": null
+          },
+          "extraction": {
+            "state": "not_applicable",
+            "coverage": "none",
+            "snapshot_id": null,
+            "manual": false,
+            "message": null,
+            "error_code": null
+          },
+          "analysis": null,
+          "transcription": {
+            "state": "unavailable",
+            "text": null,
+            "language": null,
+            "provider": null,
+            "error": {
+              "code": "processing_blocked",
+              "message": "这条记录只存储，录音未转写。",
+              "retryable": false
+            }
+          },
+          "task": null,
+          "conversation": {
+            "message_count": 0,
+            "last_message_at": null,
+            "active_skill": null
+          },
+          "attachments": [
+            {
+              "id": "c3f6a1d8-7b4e-4a0b-8f0c-6a5d9e2b7c14",
+              "item_id": "5b0f8a57-2f0c-4f57-9a56-0c0b7a1d2e31",
+              "message_id": null,
+              "kind": "audio",
+              "filename": "voice.m4a",
+              "mime_type": "audio/mp4",
+              "byte_size": 33,
+              "sha256": "5f25670842933d92ec773408776217ed0092196f33e054fa0fa56e14c5963ee6",
+              "duration_ms": 2000,
+              "uploaded_bytes": 33,
+              "state": "ready",
+              "extract_state": "not_applicable",
+              "extracted_text": null,
+              "extract_error": null,
+              "created_at": "2026-12-26T06:00:01Z"
+            }
+          ],
+          "conflicts": [],
+          "captured_at": "2026-12-26T06:00:00Z",
+          "timezone": "Asia/Taipei",
+          "created_by_device_id": "0d6cbb0a-6c0e-4b7a-a5ea-1f2f4c3a9c10",
+          "created_at": "2026-12-26T06:00:01Z",
+          "updated_at": "2026-12-26T06:00:01Z",
+          "deleted_at": null,
+          "purge_at": null,
+          "transcript_revision": 0,
+          "supplements": [],
+          "voice_proposals": [],
+          "created_by_agent": null
+        }
+      }
+    }
+  ]
+}

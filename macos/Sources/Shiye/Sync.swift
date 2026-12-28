@@ -3,22 +3,35 @@ import Foundation
 
 extension Store {
     var api: API? {
-        guard !authBlocked, let credentials, let url = try? API.endpoint(credentials.server),
+        guard !authBlocked, isActiveSpace, !diskWriteRevoked,
+              let credentials, let url = try? API.endpoint(credentials.server),
               credentials.server == library.settings.server else { return nil }
+        // 空间一旦绑定账号，绝不能用别的账号的令牌同步；默认空间也绝不能使用多用户令牌。
+        if let expected = expectedAccountId {
+            guard library.settings.accountId == expected,
+                  credentials.accountId == expected else { return nil }
+        } else {
+            guard library.settings.accountId == nil,
+                  credentials.accountId == nil else { return nil }
+        }
         return API(base: url, token: credentials.token)
     }
 
     func pair(server: String, code: String, deviceName: String) async {
-        guard !syncing else { return }
+        guard !syncing, isActiveSpace, !diskWriteRevoked else { return }
         syncing = true
         pairingError = nil
         defer { syncing = false }
+        var step = 1
         do {
             let url = try API.endpoint(server)
-            let api = API(base: url)
-            let info = try await api.request("GET", "/health")
-            guard let serverId = info.string("server_id") else { throw ClientFailure(message: "无法识别服务端编号。") }
-            if let previous = library.settings.serverId, previous != serverId {
+            let client = API(base: url)
+            let health = try await client.fetchHealth()
+            guard isActiveSpace, !diskWriteRevoked else { return }
+            if health.loginMethod.isEmail && expectedAccountId == nil {
+                throw ClientFailure(message: "请在「账号与同步」中连接多用户服务器。")
+            }
+            if let previous = library.settings.serverId, previous != health.serverId {
                 throw ClientFailure(message: "这个资料库已绑定另一台服务器。请为新服务器使用独立资料目录。")
             }
             let id = library.settings.deviceId ?? UUID()
@@ -26,30 +39,62 @@ extension Store {
                 $0.settings.server = url.absoluteString
                 $0.settings.deviceId = id
             }) else { return }
-            let response = try await api.request("POST", "/pairing/claim", [
-                "code": code.trimmingCharacters(in: .whitespacesAndNewlines), "device_id": id.wire,
-                "device_name": deviceName, "platform": "macos", "app_version": "1.0.0",
-                "timezone": TimeZone.current.identifier
-            ])
-            guard let token = response.string("token"), response.string("server_id") == serverId else {
+            step = 3
+            // 仅多用户服务带 account_isolation: true；单人服务不发送该字段以兼容旧版服务端。
+            let claim = try await client.claimPairing(
+                code: code,
+                deviceId: id,
+                deviceName: deviceName,
+                includeAccountIsolation: health.loginMethod.isEmail
+            )
+            guard isActiveSpace, !diskWriteRevoked else { return }
+            guard claim.serverId == health.serverId else {
                 throw ClientFailure(message: "配对响应无法验证。")
             }
-            let stored = Credentials(token: token, server: url.absoluteString)
+            guard claim.accountId == expectedAccountId else {
+                throw ClientFailure(message: claim.accountId == nil
+                    ? "该服务器为单人模式，与当前账号空间不匹配。"
+                    : "该服务器为多用户服务，请通过账号空间切换登录。")
+            }
+            let stored = Credentials(token: claim.token, server: url.absoluteString, accountId: claim.accountId)
             try CredentialStorage.save(stored, id: id, directory: isolated ? directory : nil)
             guard transaction({
-                $0.settings.serverId = serverId
-                $0.settings.isPrimary = response.object("device").flag("is_primary_reminder")
+                $0.settings.serverId = health.serverId
+                $0.settings.accountId = claim.accountId
+                $0.settings.isPrimary = claim.isPrimaryReminder
                 $0.settings.lastReportedPermission = nil
             }) else { return }
             credentials = stored
             authBlocked = false
             syncStatus = nil
             Task { await sync() }
-        } catch { pairingError = "没有连上。\(error.localizedDescription)" }
+        } catch {
+            let codeName = (error as? ServerFailure)?.code
+            pairingStep = codeName == "pairing_code_invalid" ? 2 : step
+            let safeMessage = SecretRedaction.sanitize(error.localizedDescription, secrets: [code])
+            pairingError = "没有连上。\(safeMessage)"
+        }
+    }
+
+    @discardableResult
+    func refreshAccount() async throws -> AccountInfo {
+        guard let api else { throw ClientFailure(message: "尚未连接服务器。") }
+        let info = try await api.fetchAccount()
+        guard self.api?.token == api.token, self.api?.base == api.base else { throw SpaceDeactivatedError() }
+        if let bound = library.settings.accountId ?? expectedAccountId, info.accountId != bound {
+            authBlocked = true
+            syncStatus = "服务器返回的账号与当前空间不一致，已暂停同步。"
+            throw AccountSpaceError.accountMismatch
+        }
+        guard transaction({ $0.settings.accountInfo = info }) else {
+            throw ClientFailure(message: storageError ?? "无法保存账号信息。")
+        }
+        accountInfo = info
+        return info
     }
 
     func disconnect() {
-        guard !syncing, let id = library.settings.deviceId else { return }
+        guard !syncing, isActiveSpace, let id = library.settings.deviceId else { return }
         do {
             try CredentialStorage.clear(id: id, directory: isolated ? directory : nil)
             credentials = nil
@@ -57,11 +102,12 @@ extension Store {
             authBlocked = false
             syncStatus = nil
             pairingError = nil
+            connectMode = .selfHosted
         } catch { syncStatus = "断开失败。\(error.localizedDescription)" }
     }
 
     func sync(automatic: Bool = false) async {
-        guard !syncing, storageError == nil, let api else { return }
+        guard !syncing, isActiveSpace, !diskWriteRevoked, storageError == nil, let api else { return }
         if automatic, Date() < nextAutomaticSync { return }
         syncing = true
         defer { syncing = false }
@@ -72,8 +118,11 @@ extension Store {
                     capabilities = ServerCapabilities(["ai": ["available": false, "reason": "服务器尚未提供能力清单。"]])
                 }
             }
-            while let intent = library.intents.first(where: isEligibleForPush) {
+            while isActiveSpace, !diskWriteRevoked, let intent = library.intents.first(where: isEligibleForPush) {
                 do { try await push(intent, through: api) }
+                catch is SpaceDeactivatedError {
+                    return
+                }
                 catch let error as ServerFailure where error.code == "invalid_state" && isReminderRequest(intent)
                     && !isRecordConflict(intent.entryId) { // 记录冲突还在时不能顶掉它的副本
                     // 这类拒绝不带现值，先取服务器上的记录再生成冲突说明
@@ -107,13 +156,17 @@ extension Store {
                 }
                 catch let error as ServerFailure where intent.action != .publish && ["version_conflict", "stale_plan", "item_deleted"].contains(error.code) {
                     guard applyConflict(error, intent: intent) else { throw error }
-                } catch let error as ServerFailure where !error.retryable && error.status != 401 && error.status != 429 {
-                    guard holdFailed(intent, error: error.localizedDescription) else { throw error }
+                } catch let error as ServerFailure where !error.isAutoRetryable && error.status != 401
+                    && !(error.status == 429 && (error.code == "rate_limited" || error.code.isEmpty)) {
+                    // 包含 storage_full、output_truncated 与各类超额：原件和失败记录留在队列外，绝不堵住后续条目。
+                    guard holdFailed(intent, error: error.localizedDescription, code: error.code) else { throw error }
                 } catch let error as ClientFailure {
                     guard holdFailed(intent, error: error.localizedDescription) else { throw error }
                 }
             }
+            guard isActiveSpace, !diskWriteRevoked else { return }
             try await pull(api)
+            guard isActiveSpace, !diskWriteRevoked else { return }
             updateSettings { $0.lastSync = Date() }
             syncStatus = nil
             if Self.isSavedNotice(notice) { notice = nil }
@@ -121,19 +174,31 @@ extension Store {
             nextAutomaticSync = Date().addingTimeInterval(4)
             removeTombstoneAudio()
             await refreshNotifications()
+        } catch is SpaceDeactivatedError {
+            return
         } catch let failure as ServerFailure {
+            guard isActiveSpace, !diskWriteRevoked else { return }
+            let message = SecretRedaction.sanitize(failure.message, secrets: [api.token])
             if failure.status == 401 {
                 authBlocked = true
-                syncStatus = "\(failure.message) 请重新配对，本机资料和队列已保留。"
+                if expectedAccountId == nil {
+                    connectMode = .selfHosted
+                    syncStatus = "\(message) 请重新配对，本机资料和队列已保留。"
+                } else {
+                    connectMode = .email
+                    syncStatus = "\(message) 请重新登录，本机资料和队列已保留。"
+                }
             } else {
-                syncStatus = "\(failure.message) 本机资料和队列已保留。"
-                nextAutomaticSync = failure.retryable || failure.status == 429
+                syncStatus = "\(message) 本机资料和队列已保留。"
+                nextAutomaticSync = (failure.isAutoRetryable || (failure.status == 429 && (failure.code == "rate_limited" || failure.code.isEmpty)))
                     ? Date().addingTimeInterval(failure.retryAfter ?? retryDelay + Double.random(in: 0...0.5))
                     : .distantFuture
                 retryDelay = min(300, retryDelay * 2)
             }
         } catch {
-            syncStatus = "同步中断。\(error.localizedDescription) 本机资料和队列已保留。"
+            guard isActiveSpace, !diskWriteRevoked else { return }
+            let safeError = SecretRedaction.sanitize(error.localizedDescription, secrets: [credentials?.token])
+            syncStatus = "同步中断。\(safeError) 本机资料和队列已保留。"
             nextAutomaticSync = Date().addingTimeInterval(retryDelay + Double.random(in: 0...0.5))
             retryDelay = min(300, retryDelay * 2)
         }
@@ -171,7 +236,7 @@ extension Store {
         var hasMore = true
         var reset = false
         var orphaned: [JSON] = []
-        while hasMore {
+        while hasMore && isActiveSpace && !diskWriteRevoked {
             do {
                 // Older builds dropped `read` flags. Start from the beginning and mark the
                 // backfill only when its first page and cursor are committed.
@@ -406,16 +471,18 @@ extension Store {
         return saved
     }
 
-    func holdFailed(_ intent: Intent, error: String) -> Bool {
+    func holdFailed(_ intent: Intent, error: String, code: String? = nil) -> Bool {
         transaction { db in
             var held = db.intents.first { $0.id == intent.id } ?? intent
             held.error = error
+            held.errorCode = code
             db.intents.removeAll { $0.id == intent.id }
             db.failedIntents.append(held)
             if let message = intent.message, let row = db.entries.firstIndex(where: { $0.id == intent.entryId }),
                let index = db.entries[row].messages.firstIndex(where: { $0.id == message.id }) {
                 db.entries[row].messages[index].status = "failed"
                 db.entries[row].messages[index].error = error
+                db.entries[row].messages[index].errorCode = code
             }
             if let excerptId = intent.excerpt?.id, let row = db.excerpts.firstIndex(where: { $0.id == excerptId }) {
                 db.excerpts[row].error = error
@@ -427,7 +494,9 @@ extension Store {
     func retryHeld(_ id: UUID) {
         transaction { db in
             guard let index = db.failedIntents.firstIndex(where: { $0.id == id }) else { return }
-            let intent = db.failedIntents.remove(at: index)
+            var intent = db.failedIntents.remove(at: index)
+            intent.error = nil
+            intent.errorCode = nil
             if intent.action == .upsert && intent.previous == nil { db.intents.insert(intent, at: 0) }
             else { db.intents.append(intent) }
         }
@@ -815,14 +884,17 @@ extension Store {
         }
         if wire.path == "/items", response.uuid("merged_from") == nil {
             if let id = intent.entry?.audioId {
+                guard isActiveSpace, !diskWriteRevoked else { throw SpaceDeactivatedError() }
                 try await upload(id, url: audioURL(id), through: api)
             }
             for att in intent.entry?.attachments ?? [] where att.id != intent.entry?.audioId {
+                guard isActiveSpace, !diskWriteRevoked else { throw SpaceDeactivatedError() }
                 try await upload(att.id, url: attachmentURL(att.id), through: api)
             }
         }
         if intent.action == .reply, let atts = intent.message?.attachments {
             for att in atts {
+                guard isActiveSpace, !diskWriteRevoked else { throw SpaceDeactivatedError() }
                 try await upload(att.id, url: attachmentURL(att.id), through: api)
             }
         }
@@ -908,6 +980,7 @@ extension Store {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         while state.string("state") != "ready" {
+            guard isActiveSpace, !diskWriteRevoked else { throw SpaceDeactivatedError() }
             let offset = state.number("uploaded_bytes") ?? 0
             guard offset >= 0 else { throw ClientFailure(message: "服务器返回无效续传位置。") }
             try file.seek(toOffset: UInt64(offset))

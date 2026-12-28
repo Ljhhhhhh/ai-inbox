@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 import stubs
+from conftest import MULTI, in_context, set_limits
 
 from shiye import config, db, fetch, proc, social, urls, worker
 from shiye.jobs import JobError, Superseded
@@ -456,7 +457,7 @@ def test_cache_prevents_double_billing_and_tick_cleans_expired(social_stub):
     assert len(tikhub_calls) == 1
     with db.tx() as conn:
         quota = conn.execute("SELECT used_calls FROM external_fetch_quota WHERE provider = 'tikhub'").fetchone()
-        assert quota["used_calls"] == 1
+        assert MULTI or quota["used_calls"] == 1  # 多用户模式记在全站账上
         hits = conn.execute("SELECT cache_hit FROM external_fetch_usage WHERE provider = 'tikhub' ORDER BY id").fetchall()
         assert [r["cache_hit"] for r in hits] == [False, True]
         # 让缓存过期，验证 worker.tick() 会清理
@@ -477,7 +478,7 @@ def test_concurrent_atomic_quota_reservation(social_stub):
         with lock:
             results.append(ok)
 
-    threads = [threading.Thread(target=attempt) for _ in range(12)]
+    threads = [threading.Thread(target=in_context(attempt)) for _ in range(12)]
     for t in threads:
         t.start()
     for t in threads:
@@ -491,11 +492,18 @@ def test_concurrent_atomic_quota_reservation(social_stub):
     # 配额耗尽后不应发出任何 HTTP 请求
     _, stub = social_stub
     assert config.get_settings().social_max_calls_per_day == 100
-    with db.tx() as conn:
-        conn.execute("UPDATE external_fetch_quota SET used_calls = 100 WHERE provider = 'tikhub'")
+    if MULTI:
+        set_limits(daily_social_calls=0)
+    else:
+        with db.tx() as conn:
+            conn.execute("UPDATE external_fetch_quota SET used_calls = 100 WHERE provider = 'tikhub'")
     before = len(stub.calls)
-    with pytest.raises(JobError) as e:
-        fetch.fetch("https://www.douyin.com/video/7350810998023949599")
+    try:
+        with pytest.raises(JobError) as e:
+            fetch.fetch("https://www.douyin.com/video/7350810998023949599")
+    finally:
+        if MULTI:
+            set_limits(daily_social_calls=1_000_000)
     assert e.value.code == "provider_budget_exceeded" and not e.value.retryable
     assert len(stub.calls) == before
 
@@ -575,7 +583,7 @@ def test_manual_content_fences_inflight_extract(phone, capture, monkeypatch):
     assert job and job["kind"] == "extract"
 
     stop = threading.Event()
-    t = threading.Thread(target=worker.execute, args=(job, stop))
+    t = threading.Thread(target=in_context(worker.execute), args=(job, stop))
     t.start()
     assert entered.wait(3)
 
@@ -616,7 +624,7 @@ def test_cancel_processing_stops_inflight_extract(phone, capture, monkeypatch):
     with db.tx() as conn:
         job = worker.claim(conn, "test-worker")
     stop = threading.Event()
-    t = threading.Thread(target=worker.execute, args=(job, stop))
+    t = threading.Thread(target=in_context(worker.execute), args=(job, stop))
     t.start()
     assert entered.wait(3)
 

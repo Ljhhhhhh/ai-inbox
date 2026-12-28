@@ -1,11 +1,11 @@
 import AppKit
 import SwiftUI
 
-/// 「拾页」自定义纤墨悬浮滚动条（基于 AppKit `NSScroller`）：
+/// 自定义细悬浮滚动条（基于 AppKit `NSScroller`）：
 /// - 强制使用 `.overlay` 悬浮样式，彻底消除外接鼠标或“始终显示滚动条”系统设置下的 15pt 灰底槽道；
-/// - 滚动时呈 4.5pt 松墨半透细囊，静止 0.85s 后轻柔淡出回归纯宣纸面；
+/// - 滚动时呈 4.5pt 青色半透细囊，静止 0.85s 后轻柔淡出回到纸面；
 /// - 鼠标贴近右缘 14pt 热区或拖拽时顺滑展宽至 6.5pt 并浮现极淡纸槽，随手可拖、零布局抖动；
-/// - 自动跟随日间宣纸 / 暗夜松墨外观切换，并监听系统滚动条偏好变更防止回退 `.legacy`。
+/// - 自动跟随日间 / 夜间外观切换，并监听系统滚动条偏好变更防止回退 `.legacy`。
 final class PaperScroller: NSScroller {
     override class var isCompatibleWithOverlayScrollers: Bool { true }
 
@@ -13,7 +13,7 @@ final class PaperScroller: NSScroller {
         14
     }
 
-    private var visualAlpha: CGFloat = 0
+    private(set) var visualAlpha: CGFloat = 0
     private var targetAlpha: CGFloat = 0
     private var expandProgress: CGFloat = 0
     private var targetExpand: CGFloat = 0
@@ -23,6 +23,12 @@ final class PaperScroller: NSScroller {
     private var fadeTimer: Timer?
     private var animationTimer: Timer?
     private var lastScrollY: CGFloat?
+
+    var reduceMotion = false {
+        didSet {
+            if reduceMotion && !oldValue { animate(toAlpha: targetAlpha, expand: targetExpand) }
+        }
+    }
 
     var isScrollable: Bool {
         isEnabled && knobProportion > 0 && knobProportion < 0.998
@@ -117,6 +123,7 @@ final class PaperScroller: NSScroller {
     func revealForInspection(expanded: Bool = false) {
         fadeTimer?.invalidate()
         animationTimer?.invalidate()
+        animationTimer = nil
         visualAlpha = isScrollable ? 1 : 0
         targetAlpha = visualAlpha
         expandProgress = expanded ? 1 : 0
@@ -138,6 +145,14 @@ final class PaperScroller: NSScroller {
     private func animate(toAlpha: CGFloat, expand: CGFloat) {
         targetAlpha = toAlpha
         targetExpand = expand
+        if reduceMotion {
+            animationTimer?.invalidate()
+            animationTimer = nil
+            visualAlpha = toAlpha
+            expandProgress = expand
+            needsDisplay = true
+            return
+        }
         guard animationTimer == nil else { return }
         let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] t in
             guard let self else { t.invalidate(); return }
@@ -174,15 +189,13 @@ final class PaperScroller: NSScroller {
                 height: max(0, bounds.height - 12)
             )
             if trackRect.height > 12 {
-                let trackColor = isDark
-                    ? NSColor(srgbRed: 140 / 255, green: 197 / 255, blue: 179 / 255, alpha: 0.09 * expandProgress * visualAlpha)
-                    : NSColor(srgbRed: 20 / 255, green: 62 / 255, blue: 53 / 255, alpha: 0.06 * expandProgress * visualAlpha)
+                let trackColor = Palette.nsTeal.withAlphaComponent((isDark ? 0.09 : 0.06) * expandProgress * visualAlpha)
                 trackColor.setFill()
                 NSBezierPath(roundedRect: trackRect, xRadius: trackWidth / 2, yRadius: trackWidth / 2).fill()
             }
         }
 
-        // 2. 纤墨胶囊滑块（滚动态 4.5pt -> 悬停/拖拽态 6.5pt）
+        // 2. 胶囊滑块（滚动态 4.5pt -> 悬停/拖拽态 6.5pt）
         let rawKnob = rect(for: .knob)
         guard rawKnob.height > 0 else { return }
 
@@ -215,13 +228,8 @@ final class PaperScroller: NSScroller {
             baseAlpha = restAlpha + (hoverAlpha - restAlpha) * expandProgress
         }
 
-        let fillColor = isDark
-            ? NSColor(srgbRed: 140 / 255, green: 197 / 255, blue: 179 / 255, alpha: baseAlpha * visualAlpha)
-            : NSColor(srgbRed: 20 / 255, green: 62 / 255, blue: 53 / 255, alpha: baseAlpha * visualAlpha)
-
-        let haloColor = isDark
-            ? NSColor(srgbRed: 17 / 255, green: 24 / 255, blue: 22 / 255, alpha: 0.42 * visualAlpha)
-            : NSColor(srgbRed: 252 / 255, green: 251 / 255, blue: 246 / 255, alpha: 0.48 * visualAlpha)
+        let fillColor = Palette.nsTeal.withAlphaComponent(baseAlpha * visualAlpha)
+        let haloColor = Palette.nsPaper.withAlphaComponent((isDark ? 0.42 : 0.48) * visualAlpha)
 
         let pill = NSBezierPath(roundedRect: knobRect, xRadius: knobW / 2, yRadius: knobW / 2)
         fillColor.setFill()
@@ -233,9 +241,103 @@ final class PaperScroller: NSScroller {
     }
 }
 
+final class PaperScrollStyle {
+    private weak var scrollView: NSScrollView?
+    private var boundsObserver: NSObjectProtocol?
+    private var sizeObserver: NSObjectProtocol?
+    private var styleObserver: NSObjectProtocol?
+    private var checkPending = false
+    var reduceMotion = false {
+        didSet { (scrollView?.verticalScroller as? PaperScroller)?.reduceMotion = reduceMotion }
+    }
+
+    func attach(to scrollView: NSScrollView) {
+        if self.scrollView !== scrollView {
+            detach()
+            self.scrollView = scrollView
+            scrollView.contentView.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: scrollView.contentView,
+                queue: .main
+            ) { [weak self, weak scrollView] _ in
+                guard let scrollView else { return }
+                if let scroller = scrollView.verticalScroller as? PaperScroller {
+                    scroller.handleScrollOffsetChanged(scrollView.contentView.bounds.origin.y)
+                }
+                self?.checkStyleLater()
+            }
+            scrollView.contentView.postsFrameChangedNotifications = true
+            sizeObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: .main
+            ) { [weak self] _ in self?.checkStyleLater() }
+            styleObserver = NotificationCenter.default.addObserver(
+                forName: NSScroller.preferredScrollerStyleDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in self?.checkStyleLater() }
+        }
+        ensureStyled(scrollView)
+    }
+
+    private func checkStyleLater() {
+        guard !checkPending, let scroll = scrollView, needsStyle(scroll) else { return }
+        checkPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.checkPending = false
+            if let scroll = self.scrollView, self.needsStyle(scroll) { self.ensureStyled(scroll) }
+        }
+    }
+
+    private func needsStyle(_ scroll: NSScrollView) -> Bool {
+        scroll.scrollerStyle != .overlay || (scroll.hasVerticalScroller && !(scroll.verticalScroller is PaperScroller))
+    }
+
+    private func ensureStyled(_ scrollView: NSScrollView) {
+        guard self.scrollView === scrollView else { return }
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+        }
+        if scrollView.drawsBackground { scrollView.drawsBackground = false }
+        if scrollView.hasVerticalScroller {
+            if !(scrollView.verticalScroller is PaperScroller) {
+                scrollView.verticalScroller = PaperScroller()
+                scrollView.tile()
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+            }
+            (scrollView.verticalScroller as? PaperScroller)?.reduceMotion = reduceMotion
+            if scrollView.autohidesScrollers { scrollView.autohidesScrollers = false }
+        }
+        if scrollView.hasHorizontalScroller {
+            scrollView.hasHorizontalScroller = false
+        }
+    }
+
+    func detach() {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+            self.boundsObserver = nil
+        }
+        if let styleObserver {
+            NotificationCenter.default.removeObserver(styleObserver)
+            self.styleObserver = nil
+        }
+        if let sizeObserver {
+            NotificationCenter.default.removeObserver(sizeObserver)
+            self.sizeObserver = nil
+        }
+        scrollView = nil
+    }
+
+    deinit { detach() }
+}
+
 /// 将 `PaperScroller` 绑定到宿主 SwiftUI `ScrollView` 背后的 `NSScrollView`。
 private struct PaperScrollInstaller: NSViewRepresentable {
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeCoordinator() -> PaperScrollStyle { PaperScrollStyle() }
 
     func makeNSView(context: Context) -> BridgeView {
         let view = BridgeView()
@@ -245,77 +347,13 @@ private struct PaperScrollInstaller: NSViewRepresentable {
 
     func updateNSView(_ nsView: BridgeView, context: Context) {
         nsView.coordinator = context.coordinator
+        context.coordinator.reduceMotion = reduceMotion
         nsView.attachIfNeeded()
     }
 
-    final class Coordinator {
-        private weak var scrollView: NSScrollView?
-        private var boundsObserver: NSObjectProtocol?
-        private var styleObserver: NSObjectProtocol?
-
-        func attach(to scrollView: NSScrollView) {
-            if self.scrollView !== scrollView {
-                detach()
-                self.scrollView = scrollView
-                scrollView.contentView.postsBoundsChangedNotifications = true
-                boundsObserver = NotificationCenter.default.addObserver(
-                    forName: NSView.boundsDidChangeNotification,
-                    object: scrollView.contentView,
-                    queue: .main
-                ) { [weak self, weak scrollView] _ in
-                    guard let scrollView else { return }
-                    self?.ensureStyled(scrollView)
-                    if let scroller = scrollView.verticalScroller as? PaperScroller {
-                        scroller.handleScrollOffsetChanged(scrollView.contentView.bounds.origin.y)
-                    }
-                }
-                styleObserver = NotificationCenter.default.addObserver(
-                    forName: NSScroller.preferredScrollerStyleDidChangeNotification,
-                    object: nil,
-                    queue: .main
-                ) { [weak self, weak scrollView] _ in
-                    guard let scrollView else { return }
-                    self?.ensureStyled(scrollView)
-                }
-            }
-            ensureStyled(scrollView)
-        }
-
-        func ensureStyled(_ scrollView: NSScrollView) {
-            if scrollView.scrollerStyle != .overlay {
-                scrollView.scrollerStyle = .overlay
-            }
-            scrollView.drawsBackground = false
-            if scrollView.hasVerticalScroller {
-                if !(scrollView.verticalScroller is PaperScroller) {
-                    scrollView.verticalScroller = PaperScroller()
-                    scrollView.tile()
-                    scrollView.reflectScrolledClipView(scrollView.contentView)
-                }
-                scrollView.autohidesScrollers = false
-            }
-            if scrollView.hasHorizontalScroller {
-                scrollView.hasHorizontalScroller = false
-            }
-        }
-
-        func detach() {
-            if let boundsObserver {
-                NotificationCenter.default.removeObserver(boundsObserver)
-                self.boundsObserver = nil
-            }
-            if let styleObserver {
-                NotificationCenter.default.removeObserver(styleObserver)
-                self.styleObserver = nil
-            }
-            scrollView = nil
-        }
-
-        deinit { detach() }
-    }
-
     final class BridgeView: NSView {
-        weak var coordinator: Coordinator?
+        weak var coordinator: PaperScrollStyle?
+        private var attachmentPending = false
 
         override var isOpaque: Bool { false }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -331,12 +369,12 @@ private struct PaperScrollInstaller: NSViewRepresentable {
         }
 
         func attachIfNeeded() {
-            if let scroll = enclosingScrollView {
-                coordinator?.attach(to: scroll)
-                return
-            }
+            guard !attachmentPending else { return }
+            attachmentPending = true
             DispatchQueue.main.async { [weak self] in
-                guard let self, let scroll = self.enclosingScrollView else { return }
+                guard let self else { return }
+                self.attachmentPending = false
+                guard let scroll = self.enclosingScrollView else { return }
                 self.coordinator?.attach(to: scroll)
             }
         }
@@ -344,7 +382,7 @@ private struct PaperScrollInstaller: NSViewRepresentable {
 }
 
 extension View {
-    /// 放置于 SwiftUI `ScrollView` 内容视图上，将其底层 `NSScrollView` 升级为「拾页」纤墨悬浮滚动条。
+    /// 放置于 SwiftUI `ScrollView` 内容视图上，将其底层 `NSScrollView` 换成细悬浮滚动条。
     func paperScrollbars() -> some View {
         background(PaperScrollInstaller().allowsHitTesting(false))
     }

@@ -2,6 +2,9 @@ import threading
 import uuid
 
 import stubs
+from conftest import in_context
+
+from shiye.conversation import _load
 
 U = lambda: str(uuid.uuid4())  # noqa: E731
 
@@ -109,22 +112,74 @@ def test_injection_is_data_only(phone, capture, drain, web):
 
 
 def test_retry_then_fail_is_bounded(phone, capture, drain, web):
+    from conftest import MULTI
     stubs.Llm.mode = "garbage"
     i = link(capture, web, "/article")
     drain()
     it = phone("GET", f"/v1/items/{i}")
     assert len(stubs.Llm.calls) == 3 and it["processing"]["state"] == "failed" and it["processing"]["error"]["code"] == "invalid_output"
     assert it["extraction"]["state"] == "succeeded" and it["analysis"] is None
-    assert phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"] == []  # 彻底失败也不留原文，重新提炼会重新获取
+    # 单人模式彻底失败不留原文；多用户模式保留原文供手动重试，直到提炼成功或彻底删除
+    assert bool(phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"]) is MULTI
     stubs.Llm.mode = "ok"
     phone("POST", f"/v1/items/{i}/reprocess", {"stage": "analyze"}, expect=202)
     drain()
     assert phone("GET", f"/v1/items/{i}")["analysis"]
+    assert phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"] == []
     stubs.Llm.mode, n = "unauthorized", len(stubs.Llm.calls)
     phone("POST", f"/v1/items/{i}/reprocess", {"stage": "analyze"}, expect=202)
     drain()
     it = phone("GET", f"/v1/items/{i}")
     assert len(stubs.Llm.calls) == n + 1 and it["processing"]["error"]["code"] == "ai_unauthorized" and it["analysis"]  # 不重试，旧提炼保留
+
+
+def test_retry_exhaustion_single_vs_multi_original_retention(phone, capture, drain, web, monkeypatch):
+    """单人模式重试耗尽后照旧丢弃原文；重试耗尽文案不再承诺稍后会重试。"""
+    from conftest import MULTI
+
+    from shiye import config, db
+    cases = [("timeout", "ai_timeout"), ("error", "ai_failed"), ("rate_limited", "ai_rate_limited"), ("garbage", "invalid_output")]
+    for mode, code in cases:
+        gate = None
+        if mode == "timeout":
+            monkeypatch.setattr(config.get_settings(), "ai_timeout_seconds", 0.05)
+            gate = threading.Event()
+            monkeypatch.setattr(stubs.Llm, "gate", gate)
+            monkeypatch.setattr(stubs.Llm, "mode", "ok")
+        else:
+            monkeypatch.setattr(config.get_settings(), "ai_timeout_seconds", 180)
+            monkeypatch.setattr(stubs.Llm, "gate", None)
+            monkeypatch.setattr(stubs.Llm, "mode", mode)
+        i = link(capture, web, "/article", allow_duplicate=True)
+        for _ in range(4):
+            drain()
+            with db.write() as c:
+                c.execute("UPDATE jobs SET run_at = now() WHERE state = 'queued' AND item_id = %s", (i,))
+        if gate:
+            gate.set()
+        it = phone("GET", f"/v1/items/{i}")
+        err = it["processing"]["error"]
+        assert it["processing"]["state"] == "failed" and it["processing"]["attempts"] == 3 and err["code"] == code
+        assert "稍后会重试" not in err["message"]
+        if mode == "rate_limited" or MULTI:
+            assert "手动重试" in err["message"]
+        assert bool(phone("GET", f"/v1/items/{i}/snapshot")["paragraphs"]) is MULTI
+    monkeypatch.setattr(config.get_settings(), "ai_timeout_seconds", 180)
+    monkeypatch.setattr(stubs.Llm, "gate", None)
+    monkeypatch.setattr(stubs.Llm, "mode", "ok")
+
+
+def test_length_finish_reason_only_matters_in_multi_user_mode(phone, capture, drain, web):
+    """单人模式不设输出上限，也不看 finish_reason，行为不变。"""
+    from conftest import MULTI
+    stubs.Llm.mode = "length"
+    i = link(capture, web, "/article")
+    drain()
+    it = phone("GET", f"/v1/items/{i}")
+    if MULTI:
+        assert it["processing"]["error"]["code"] == "output_truncated" and len(stubs.Llm.calls) == 1
+    else:
+        assert it["analysis"] and "max_tokens" not in stubs.Llm.calls[0]
 
 
 def test_delete_during_processing_discards_late_result(phone, capture, web):
@@ -137,7 +192,7 @@ def test_delete_during_processing_discards_late_result(phone, capture, web):
     worker.execute(job, stop)  # 提取
     with db.tx() as c:
         job = worker.claim(c, "a")
-    t = threading.Thread(target=worker.execute, args=(job, stop))
+    t = threading.Thread(target=in_context(worker.execute), args=(job, stop))
     t.start()
     while not stubs.Llm.calls:
         pass
@@ -238,6 +293,13 @@ def test_grill_me_rounds_isolated(phone, mac, capture, drain):
     drain()
     c = phone("GET", f"/v1/items/{i}/messages?after_seq=3")["messages"][0]
     assert c["kind"] == "conclusion" and c["structured"]["decision"] is None  # 用户没说过的决定被去掉
+
+
+def test_skills_ignore_macos_metadata_files(tmp_path):
+    (tmp_path / "think.md").write_text("---\nid: think\nname: 想\ndescription: d\nmode: one_shot\n"
+                                       "applies_to: [idea]\nversion: 1\noutput: think\n---\n提示词", "utf-8")
+    (tmp_path / "._think.md").write_bytes(b"\x00\x05\x16\x07\x00\x02\xa3")
+    assert list(_load(tmp_path)) == ["think"]
 
 
 def test_cancel_reply_and_skills(phone, capture, drain):

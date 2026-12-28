@@ -83,7 +83,8 @@ internal fun MemoryPage(app: AppState, record: JSONObject?, id: String, referenc
 
     fun editor(next: String = draftId, previewText: String = submittedText, previewTargets: List<String> = submittedTargets) =
         json("text" to (edited ?: sourceText), "targets" to JSONArray(targets), "id" to next,
-            "submitted_text" to previewText, "submitted_targets" to JSONArray(previewTargets)).toString()
+            "submitted_text" to previewText, "submitted_targets" to JSONArray(previewTargets),
+            "edited" to (edited != null && edited != sourceText)).toString()
 
     fun saveEditor() { writer.edit(editor()) }
 

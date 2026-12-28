@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.fubiao.mobile.R
+import app.fubiao.mobile.VoiceCancelDp
 import app.fubiao.mobile.VoiceCaptureController
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -110,7 +111,7 @@ internal open class VoiceKeyState {
 internal const val VoicePanelHeightDp = 300f
 internal const val TideVoiceBars = 40
 internal const val VoiceHoldMillis = 220L
-internal const val CancelDistance = 84f
+internal const val CancelDistance = VoiceCancelDp
 
 internal fun cancelPullDp(dragUpPx: Float, density: Float): Float {
     if (dragUpPx <= 0f || density <= 0f) return 0f
@@ -125,12 +126,13 @@ private val Confirm = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.C
 internal fun VoiceKey(role: VoiceRole, state: VoiceKeyState, recorder: VoiceCaptureController,
                       modifier: Modifier = Modifier, recordingScope: CoroutineScope = rememberCoroutineScope(),
                       width: Dp = 60.dp, height: Dp = 46.dp, onStart: (Boolean) -> Unit = {},
-                      onTyping: () -> Unit = {}, onCancelled: () -> Unit = {}) {
+                      onTyping: () -> Unit = {}, onCancelled: () -> Unit = {}, choice: Boolean = false) {
     val c = tones
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val current by rememberUpdatedState(role)
     val cancelAction by rememberUpdatedState(onCancelled)
+    val offerChoice by rememberUpdatedState(choice)
     val beforeStart by rememberUpdatedState(onStart)
     val speak = role as? VoiceRole.Speak
     val tapRole = role as? VoiceRole.Tap
@@ -179,33 +181,33 @@ internal fun VoiceKey(role: VoiceRole, state: VoiceKeyState, recorder: VoiceCapt
     val description = when {
         !listening -> role.label
         recorder.cancelling -> "松手取消"
+        choice && state.toggled -> "收下并思考"
         state.toggled -> speak?.tapFinishLabel ?: "点一下收下"
         else -> speak?.releaseLabel ?: "松手收下"
     }
 
     suspend fun AwaitPointerEventScope.hold(down: PointerInputChange) {
-        var cancelling = false
+        // 能选要不要思考的录音，手势被打断时照当时的选择收下，不丢。
+        fun interrupted() = finish(cancel = !offerChoice && recorder.cancelling)
         try {
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                 if (change == null) {
-                    finish(cancel = cancelling)
+                    interrupted()
                     return
                 }
                 change.consume()
-                val away = down.position.y - change.position.y >= CancelDistance * density
-                if (away != cancelling) {
-                    cancelling = away
-                    recorder.updateCancelling(away)
+                if (recorder.drag((down.position.x - change.position.x) / density,
+                        (down.position.y - change.position.y) / density, offerChoice)) {
                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
                 if (!change.pressed) {
-                    finish(cancel = cancelling)
+                    finish(cancel = recorder.cancelling)
                     return
                 }
             }
         } catch (ex: CancellationException) {
-            finish(cancel = cancelling)
+            interrupted()
             throw ex
         }
     }
@@ -223,7 +225,9 @@ internal fun VoiceKey(role: VoiceRole, state: VoiceKeyState, recorder: VoiceCapt
             contentDescription = description
             if (listening) {
                 stateDescription = "正在听"
-                customActions = listOf(CustomAccessibilityAction("取消录音") { finish(cancel = true); true })
+                customActions = listOfNotNull(
+                    if (choice) CustomAccessibilityAction("只存着") { recorder.choose(true); finish(cancel = false); true } else null,
+                    CustomAccessibilityAction("取消录音") { finish(cancel = true); true })
             }
             if (!enabled) disabled()
             else onClick { tap(); true }

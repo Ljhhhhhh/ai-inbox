@@ -16,6 +16,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -57,7 +60,7 @@ internal fun replyAction(hasContent: Boolean, canTranscribe: Boolean, working: B
 internal fun replyHint(kind: Kind, inTalk: Boolean, hasPendingQuestion: Boolean): String = when {
     inTalk && hasPendingQuestion -> "回答这个问题"
     inTalk -> "写一句"
-    kind == Kind.idea || kind == Kind.note -> "接着想"
+    kind == Kind.idea || kind == Kind.note -> "接着聊"
     else -> "问问这一页"
 }
 
@@ -257,6 +260,7 @@ internal fun DetailReplyPage(
     val hasMicrophone = app.recorder.hasPermission()
     BlurWithKeyboard()
 
+    val moreAnchorRef = remember { arrayOfNulls<Rect>(1) }
     ReadFrame(app, edgeToEdgeTop = edgeToEdgeTop, dock = {
         Column {
             val errorText = localError.ifBlank { draftEntry.error }
@@ -269,7 +273,9 @@ internal fun DetailReplyPage(
             Row(Modifier.fillMaxWidth().then(if (focused) Modifier else Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 7.dp)),
                 verticalAlignment = Alignment.Bottom) {
                 AnimatedVisibility(!focused, enter = SideIn, exit = androidx.compose.animation.ExitTransition.None) {
-                    Box(Modifier.padding(end = 7.dp, bottom = 5.dp).size(48.dp).clip(CircleShape)
+                    Box(Modifier.padding(end = 7.dp, bottom = 5.dp).size(48.dp)
+                        .onGloballyPositioned { moreAnchorRef[0] = it.boundsInRoot() }
+                        .clip(CircleShape)
                         .tideClick(base = c.field) { focusManager.clearFocus(); moreOpen = true }
                         .semantics { contentDescription = "更多" }, contentAlignment = Alignment.Center) {
                         Icon(painterResource(R.drawable.sunset_more), null, Modifier.size(20.dp), tint = c.teal)
@@ -390,27 +396,28 @@ internal fun DetailReplyPage(
                 }
             },
         )
+        if (moreOpen) {
+            RecordMoreSheet(
+                app = app,
+                record = record,
+                close = { moreOpen = false },
+                onDelete = { deleting = true },
+                anchor = moreAnchorRef[0],
+                inTalk = inTalk,
+                hasConversation = hasConversation,
+                talkBusy = effectiveBusy,
+                hasConclusion = hasConclusion,
+                talkMessageCount = talkMessageCount,
+                showHistory = showHistory,
+                memoryRoute = memoryRoute,
+                onToggleHistory = onToggleHistory,
+                onMakeConclusion = onMakeConclusion,
+                onExitSkill = onExitSkill,
+                onCancelTask = onCancelTask,
+            )
+        }
     }, content = content)
 
-    if (moreOpen) {
-        RecordMoreSheet(
-            app = app,
-            record = record,
-            close = { moreOpen = false },
-            onDelete = { deleting = true },
-            inTalk = inTalk,
-            hasConversation = hasConversation,
-            talkBusy = effectiveBusy,
-            hasConclusion = hasConclusion,
-            talkMessageCount = talkMessageCount,
-            showHistory = showHistory,
-            memoryRoute = memoryRoute,
-            onToggleHistory = onToggleHistory,
-            onMakeConclusion = onMakeConclusion,
-            onExitSkill = onExitSkill,
-            onCancelTask = onCancelTask,
-        )
-    }
     if (deleting) DeletePaper(app, record) { deleting = false }
 }
 

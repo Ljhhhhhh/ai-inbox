@@ -285,6 +285,8 @@ internal fun VoicePanel(
     controller: VoiceCaptureController, banner: String, modifier: Modifier = Modifier,
     tapped: Boolean = false, releaseLabel: String = "松手收下", tapFinishLabel: String = "再点一下收下",
     onFinish: ((Boolean) -> Unit)? = null,
+    /** 首页和快速收下：结束时选要不要思考。 */
+    choice: Boolean = false, kindNote: String = "", launchFrom: (Offset) -> Unit = {},
 ) {
     val c = tones
     val recording = controller.recording
@@ -312,11 +314,15 @@ internal fun VoicePanel(
         AnimatedVisibility(recording, Modifier.align(Alignment.BottomCenter),
             enter = slideInVertically(tween(320, easing = EaseOut)) { travel } + fadeIn(tween(180)),
             exit = slideOutVertically(tween(280, easing = EaseIn)) { travel } + fadeOut(tween(200))) {
+            val sheet = Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                .background(c.raised).navigationBarsPadding().verticalScroll(rememberScrollState())
+            if (choice) {
+                Column(sheet) { VoiceChoiceBody(controller, samples, tapped, kindNote, finish, launchFrom) }
+                return@AnimatedVisibility
+            }
             val cancelling = controller.cancelling
             val accent = if (cancelling) c.rust else c.teal
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(c.raised).navigationBarsPadding().verticalScroll(rememberScrollState())
-                .heightIn(min = VoicePanelHeightDp.dp).padding(horizontal = 20.dp, vertical = 18.dp),
+            Column(sheet.heightIn(min = VoicePanelHeightDp.dp).padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
                 Box(Modifier.align(Alignment.CenterHorizontally).size(40.dp, 4.dp).background(c.grab, CircleShape))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,

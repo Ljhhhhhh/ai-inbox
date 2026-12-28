@@ -3,7 +3,7 @@ set -euo pipefail
 umask 077
 root="$(cd "$(dirname "$0")/.." && pwd)"
 backend="$root/../server"
-app="$root/dist/拾页.app"
+app="$root/dist/浮标.app"
 run="$(mktemp -d "${TMPDIR:-/tmp}/shiye-mac-verify.XXXXXX")"
 printf '隔离运行目录 %s\n' "$run"
 mkdir -p "$root/dist/boards" "$run/obsidian" "$run/native" "$run/keyboard"
@@ -55,10 +55,15 @@ run_bundle() {
 }
 SHIYE_DATA_DIR="$run/native" SHIYE_FIXTURES=1 SHIYE_NATIVE_PAIR_SERVER="$SHIYE_LIVE_URL" \
     SHIYE_NATIVE_PAIR_CODE_FILE="$run/native-code" run_bundle > "$root/dist/native-pair.log" 2>&1
-rg 'paired=true serverReceipt=true recordUploaded=true' "$root/dist/native-pair.log"
-SHIYE_DATA_DIR="$run/keyboard" SHIYE_FIXTURES=1 SHIYE_KEYBOARD_SMOKE=1 \
-    run_bundle > "$root/dist/native-keyboard.log" 2>&1
-rg 'panelKey=true saved=true closed=true' "$root/dist/native-keyboard.log"
+grep -E 'paired=true serverReceipt=true recordUploaded=true' "$root/dist/native-pair.log"
+# 只有这一步要抢键盘焦点（验证浮窗真的能直接打字），约两秒。默认跳过，得到允许后再设 SHIYE_VERIFY_FOREGROUND=1。
+if [[ "${SHIYE_VERIFY_FOREGROUND:-0}" == 1 ]]; then
+    SHIYE_DATA_DIR="$run/keyboard" SHIYE_FIXTURES=1 SHIYE_KEYBOARD_SMOKE=1 SHIYE_BACKGROUND=0 \
+        run_bundle > "$root/dist/native-keyboard.log" 2>&1
+    grep -E 'panelKey=true saved=true closed=true' "$root/dist/native-keyboard.log"
+else
+    echo '跳过：全局浮窗的键盘焦点（需要占用前台）。'
+fi
 for board in 11 12 13 14 15; do
     mkdir "$run/board-$board"
     SHIYE_DATA_DIR="$run/board-$board" SHIYE_FIXTURES=1 SHIYE_BOARD="$board" \
@@ -68,7 +73,7 @@ for board in 11 12 13 14 15; do
 done
 printf '画板 11–15 的原生渲染截图在 %s\n' "$root/dist/boards"
 architecture="$(uname -m)"
-archive="$root/dist/拾页-macOS-$architecture.zip"
-ditto -c -k --sequesterRsrc --keepParent "$app" "$run/拾页.zip"
-mv "$run/拾页.zip" "$archive"
+archive="$root/dist/浮标-macOS-$architecture.zip"
+ditto -c -k --sequesterRsrc --keepParent "$app" "$run/浮标.zip"
+mv "$run/浮标.zip" "$archive"
 printf '验收构建压缩包 %s\n' "$archive"

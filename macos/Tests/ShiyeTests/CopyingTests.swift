@@ -4,7 +4,8 @@ import XCTest
 @MainActor
 final class CopyingTests: XCTestCase {
     private var folder: URL!
-    private let board = NSPasteboard(name: NSPasteboard.Name("shiye-copy-tests"))
+    /// 每次都用新名字：几个测试进程同时跑时，同名剪贴板会互相清掉。
+    private let board = NSPasteboard.withUniqueName()
 
     override func setUpWithError() throws {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -13,7 +14,7 @@ final class CopyingTests: XCTestCase {
     }
 
     override func tearDownWithError() throws {
-        board.clearContents()
+        board.releaseGlobally()
         try? FileManager.default.removeItem(at: folder)
     }
 

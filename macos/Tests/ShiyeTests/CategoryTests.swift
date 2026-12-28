@@ -44,6 +44,22 @@ final class CategoryTests: XCTestCase {
         XCTAssertEqual(store.categoryScope?.name, "技术")
     }
 
+    /// 正在看、正在写或开着浮层时，每日回顾不能把右边换走。
+    func testIdleOnlyWhenNothingIsOpen() throws {
+        let entry = article("甲", "技术")
+        let store = try store([entry])
+        XCTAssertTrue(store.idleOnInbox)
+        store.select(entry.id)
+        XCTAssertFalse(store.idleOnInbox)
+        store.paneClosed = true
+        XCTAssertTrue(store.idleOnInbox)
+        store.compose()
+        XCTAssertFalse(store.idleOnInbox)
+        store.endComposing()
+        store.showSeekOverlay = true
+        XCTAssertFalse(store.idleOnInbox)
+    }
+
     func testReturningRestoresListFilterArticleAndContext() throws {
         let origin = article("甲", "技术")
         let other = article("乙", "技术", age: 60)

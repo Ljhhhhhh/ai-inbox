@@ -11,26 +11,29 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, field_validator
 
-from . import fetch, llm, media, search, social, transcribe
+from . import consent, fetch, llm, media, quota, search, social, transcribe, voice_parse
 from .config import get_settings
 from .conversation import skills, start_think
-from .db import J, tx, write
+from .db import J, multi, tx, write
 from .items import (
     blob_path,
     classify_voice,
     make_snapshot,
     set_processing,
+    set_reminder,
     start_stage,
 )
 from .jobs import JobError, Superseded, fence, finish
+from .models import ReminderIn
 from .store import agent_refs, messages_json, reindex, reminders_json, settings_row, touch, touch_item
+from .timeparse import parse_time
 from .urls import canonicalize
 from .util import clean, clip, iso, now
 
 
 def _item(conn, job) -> dict:
     it = conn.execute("SELECT * FROM items WHERE id = %s AND deleted_at IS NULL", (job["item_id"],)).fetchone()
-    if not it:
+    if not it or it["storage_only"]:
         raise Superseded
     return it
 
@@ -41,7 +44,7 @@ def think_when_ready(conn, item_id) -> None:
         "SELECT 1 FROM items WHERE id = %s AND deleted_at IS NULL AND capture_mode = 'think' "
         "AND (url IS NULL OR analysis IS NOT NULL) AND NOT EXISTS ("
         "SELECT 1 FROM attachments WHERE item_id = items.id AND message_id IS NULL AND kind IN ('image','file') "
-        "AND (state <> 'ready' OR extract_state = 'pending'))", (item_id,)).fetchone():
+        "AND (state <> 'ready' OR extract_state = 'pending'))", (item_id,)).fetchone() and not consent.held(conn, "reply", item_id):
         start_think(conn, item_id)
 
 
@@ -191,6 +194,11 @@ def run_transcribe(job: dict, cancelled) -> None:
         raise JobError("audio_missing", "录音尚未上传完成。")
     r = transcribe.transcribe(blob_path(a["id"]), cancelled, job_id=job["id"])
     text = clean(r["text"])
+    with tx() as conn:
+        it = _item(conn, job)
+    # Mac 带着本机转写提交：按正文解析；用户改过正文就不再动
+    heard = text if not it["raw_text"].strip() else it["body_text"]
+    parsed = None if it["body_edited"] or not heard.strip() else voice_parse.parse(it, heard, job["id"], cancelled)
     with write() as conn:
         fence(conn, job)
         it = _item(conn, job)
@@ -207,13 +215,15 @@ def run_transcribe(job: dict, cancelled) -> None:
         fill = not it["body_edited"] and not it["raw_text"].strip()
         if fill:
             conn.execute("UPDATE items SET body_text = %s WHERE id = %s", (text, it["id"]))
+        said = text if fill else it["body_text"]
+        if fill or parsed and not it["body_edited"] and said == heard:
             settled = (it["task"] or {}).get("status", "open") != "open" or conn.execute(
                 "SELECT 1 FROM reminders WHERE item_id = %s", (it["id"],)).fetchone()
             dismissed_key = (it["task"] or {}).get("dismissed_candidate_key")
 
             # 第二期：先检测是否为指向已有待办的后续维护指令（仅在未手选类型且未处理时）
             proposal = None
-            if not settled and it["type_source"] == "auto":
+            if fill and not settled and it["type_source"] == "auto":
                 from .voice_followup import maybe_create_proposal
                 proposal = maybe_create_proposal(conn, it, text)
 
@@ -222,7 +232,10 @@ def run_transcribe(job: dict, cancelled) -> None:
                 if it["title_source"] == "auto":
                     conn.execute("UPDATE items SET title = %s WHERE id = %s", (clip(text, 60) or "语音记录", it["id"]))
             else:
-                typ, title, task, _ = classify_voice(text, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                typ, title, task, _ = classify_voice(said, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                if parsed and said == heard:
+                    typ, title, task = voice_parse.build(parsed, said, it["captured_at"], it["timezone"],
+                                                         fallback_title=title, dismissed_key=dismissed_key)
                 if it["title_source"] == "auto" and not settled:
                     conn.execute("UPDATE items SET title = %s WHERE id = %s", (title, it["id"]))
                 if settled:
@@ -230,18 +243,34 @@ def run_transcribe(job: dict, cancelled) -> None:
                 elif it["type_source"] == "auto":
                     conn.execute("UPDATE items SET type = %s, task = %s WHERE id = %s", (typ, J(task) if task else None, it["id"]))
                 elif it["type"] == "task" and not (it["task"] or {}).get("candidate"):
-                    _, _, vtask, _ = classify_voice("提醒我" + text, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                    _, _, vtask, _ = classify_voice("提醒我" + said, it["captured_at"], it["timezone"], dismissed_key=dismissed_key)
+                    if parsed and task:
+                        vtask = task
                     if vtask and vtask.get("candidate"):
                         new_task_val = {**it["task"], "candidate": vtask["candidate"]}
                         if not new_task_val.get("deadline_note") and vtask.get("deadline_note"):
                             new_task_val["deadline_note"] = vtask["deadline_note"]
                         conn.execute("UPDATE items SET task = %s WHERE id = %s", (J(new_task_val), it["id"]))
+                if not settled:
+                    _schedule_spoken(conn, it)
         set_processing(conn, it["id"], None, "idle")
         if fill:
             think_when_ready(conn, it["id"])
         reindex(conn, it["id"])
         finish(conn, job)
         touch_item(conn, it["id"])
+
+
+def _schedule_spoken(conn, it: dict) -> None:
+    """话里说了时间就直接设提醒，不再让用户点一次确认。
+    只认代码能从原话算出来、且还没过去的时间；模型换算的、分不清上下午的仍留给用户选。"""
+    task = conn.execute("SELECT task FROM items WHERE id = %s AND type = 'task'", (it["id"],)).fetchone()
+    cand = task and task["task"] and task["task"].get("candidate")
+    if not cand:
+        return
+    c = parse_time(cand["source_text"], it["captured_at"], cand["timezone"])
+    if c and iso(c.at) == cand["remind_at"] and c.at > now():
+        set_reminder(conn, it["id"], ReminderIn(base_version=0, remind_at=c.at, timezone=cand["timezone"]), None)
 
 
 # ---------- 提取 ----------
@@ -500,7 +529,7 @@ def run_analyze(job: dict, cancelled) -> None:
     with tx() as conn:
         # 标题与小标题合成的查询较长，放宽覆盖率，由模型判断是否真有联系
         near = [] if not prefs["relations_enabled"] else search.search(conn, q, limit=12, exclude=[it["id"]], qvec=qvec, user_only=True, min_cover=0.08,
-                             min_similarity=get_settings().embed_relation_min_similarity,
+                             min_similarity=get_settings().embed_relation_min_similarity, for_model=True,
                              fields=["title", "body", "note", "snapshot", "transcript", "analysis", "attachment"])
     rel: dict[str, dict] = {}
     for h in near:
@@ -891,9 +920,10 @@ def _with_bodies(conn, hits: list[dict]) -> list[dict]:
             continue
         covered.add(h["item_id"])
         more = conn.execute("SELECT c.*, i.type item_type, i.title, i.archived, i.captured_at FROM chunks c JOIN items i ON i.id = c.item_id "
-                            "WHERE c.item_id = %s AND c.field IN ('body','note','snapshot','transcript','analysis','attachment') "
+                            "WHERE c.item_id = %s AND NOT i.storage_only AND (i.processing_scope IS NULL OR i.processing_scope = %s) "
+                            "AND c.field IN ('body','note','snapshot','transcript','analysis','attachment') "
                             "ORDER BY c.id LIMIT %s",
-                            (h["item_id"], min(5, budget))).fetchall()
+                            (h["item_id"], consent.scope(), min(5, budget))).fetchall()
         budget -= len(more)
         out += more
     return out
@@ -908,7 +938,7 @@ def run_question(job: dict, cancelled) -> None:
     qvec = search.query_vector(q["question"])
     with tx() as conn:
         hits = search.search(conn, q["question"], item_ids=q["item_ids"], limit=8, qvec=qvec, user_only=True,
-                             min_similarity=get_settings().embed_ask_min_similarity,
+                             min_similarity=get_settings().embed_ask_min_similarity, for_model=True,
                              fields=["title", "body", "note", "snapshot", "transcript", "message", "analysis", "attachment"])
         hits = _with_bodies(conn, hits)
     frags = [{"origin": "item", "item_id": str(h["item_id"]), "title": h["title"], "field": h["field"],
@@ -928,8 +958,9 @@ def run_question(job: dict, cancelled) -> None:
         # 检索之后、登记之前被删的记录不再使用
         ids = [UUID(f["item_id"]) for f in frags if f["item_id"]]
         items = {str(r["id"]): r for r in conn.execute(
-            "SELECT id, title, body_text, task, created_by_device_id FROM items WHERE id = ANY(%s) AND deleted_at IS NULL",
-            (ids,))}
+            "SELECT id, title, body_text, task, created_by_device_id FROM items "
+            "WHERE id = ANY(%s) AND deleted_at IS NULL AND NOT storage_only "
+            "AND (processing_scope IS NULL OR processing_scope = %s)", (ids, consent.scope()))}
         agents = agent_refs(conn, [it["created_by_device_id"] for it in items.values()])
         frags = [f for f in frags if not f["item_id"] or f["item_id"] in items]
         plans = {r["item_id"]: r for r in reminders_json(conn, "r.item_id = ANY(%s)", (ids,))}
@@ -1052,6 +1083,9 @@ def run_insight(job: dict, cancelled) -> None:
     nonce = uuid4().hex[:12]
     with tx() as conn:
         card = conn.execute("SELECT * FROM review_cards WHERE id = %s", (job["entity_id"],)).fetchone()
+        if card and conn.execute("SELECT 1 FROM items WHERE id = ANY(%s) AND (storage_only OR processing_scope <> %s)",
+                                 (card["item_ids"], consent.scope())).fetchone():
+            raise Superseded
     if not card:
         raise Superseded
     r, _ = llm.complete(InsightOut, "判断两条记录之间是否有对用户有用的具体联系。有则用一到两句话写出互相补充或矛盾之处，"
@@ -1069,6 +1103,8 @@ def run_insight(job: dict, cancelled) -> None:
 
 # ---------- 向量 ----------
 def run_embed(job: dict, cancelled) -> None:
+    with tx() as conn:
+        _item(conn, job)
     name = search.embed_model()
     while True:
         with tx() as conn:
@@ -1103,7 +1139,10 @@ def record_failure(conn, job: dict, err: dict, retry_at: str | None) -> None:
                 "state": "failed", "coverage": "none", "snapshot_id": None, "manual": False, "message": err["message"],
                 "error_code": err["code"]}), iid))
         if not retry_at and k == "analyze":
-            purge_original(conn, iid)
+            # 等待重新确认时保留原文，确认后才能继续提炼。
+            # 多用户模式下超额、服务故障、输出截断及常见提炼重试耗尽也都留着原文，手动重试就能接着提炼
+            if err["code"] != consent.CHANGED and not (multi() and err["code"] in quota.KEEP_ORIGINAL):
+                purge_original(conn, iid)
             reindex(conn, iid)
         if not retry_at and k == "transcribe":
             base = it["transcription"] or {"text": None, "language": None, "provider": None}

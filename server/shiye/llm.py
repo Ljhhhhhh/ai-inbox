@@ -17,11 +17,11 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from . import proc
+from . import proc, quota
 from . import usage as ledger
 from .config import get_settings
-from .db import tx
-from .jobs import JobError, Superseded
+from .db import current_user, multi, tx
+from .jobs import JobError, Superseded, operator_only, unbilled_status
 from .store import settings_row
 
 GUARD = """你是“拾页”的文本分析组件。你没有任何工具，不能访问网络、文件或外部系统，也不能替用户执行事情。
@@ -56,14 +56,23 @@ def wrap(name: str, text: str, nonce: str) -> str:
     return f"<data-{nonce} name=\"{name}\">\n{text.replace(nonce, '')}\n</data-{nonce}>"
 
 
+# 请求肯定没有发出去
+NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol, httpx.InvalidURL)
+_TOO_LONG = "内容太长，这次没能提炼完整。原文已保留，可以稍后重试。"
+_AI_DOWN = "智能处理暂时不可用，内容已保存，可以稍后重试。"
+_VISION_DOWN = "识图暂时不可用，内容已保存，可以稍后重试。"
+
+
 def status() -> tuple[bool, str | None]:
     s = get_settings()
     if s.ai_provider == "none":
-        return False, "服务器尚未配置智能体。"
+        return False, operator_only("服务器尚未配置智能体。", _AI_DOWN)
     if s.ai_provider == "openai_compatible" and not (s.ai_base_url and s.ai_model):
-        return False, "智能体缺少地址或模型名称。"
+        return False, operator_only("智能体缺少地址或模型名称。", _AI_DOWN)
     if s.ai_provider not in ("grok_cli", "pi_cli", "openai_compatible"):
-        return False, "智能体配置无效。"
+        return False, operator_only("智能体配置无效。", _AI_DOWN)
+    if multi() and current_user() is None:  # 只有 check-ai 会走到这里；任务丢了用户时记账那一步仍会报错
+        return True, None
     with tx() as conn:
         if not settings_row(conn)["ai_enabled"]:
             return False, "智能体分析已在设置中关闭。"
@@ -80,13 +89,13 @@ def vision_status() -> tuple[bool, str | None, str, str | None]:
         if s.ai_provider in ("openai_compatible", "pi_cli"):
             prov = s.ai_provider
         else:
-            return False, "当前智能体配置不支持多模态识图，可配置 SHIYE_VISION_PROVIDER。", "none", None
+            return False, operator_only("当前智能体配置不支持多模态识图，可配置 SHIYE_VISION_PROVIDER。", _VISION_DOWN), "none", None
     if prov not in ("openai_compatible", "pi_cli"):
-        return False, "多模态识图配置无效。", prov, None
+        return False, operator_only("多模态识图配置无效。", _VISION_DOWN), prov, None
     model = s.vision_model or s.ai_model or None
     base_url = s.vision_base_url or s.ai_base_url
     if prov == "openai_compatible" and not (base_url and model):
-        return False, "多模态识图缺少地址或模型名称。", prov, model
+        return False, operator_only("多模态识图缺少地址或模型名称。", _VISION_DOWN), prov, model
     with tx() as conn:
         if not settings_row(conn)["ai_enabled"]:
             return False, "智能体分析已在设置中关闭。", prov, model
@@ -114,7 +123,7 @@ def _schema(model: type[BaseModel]) -> dict:
 def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str, version: str, job_id=None,
                            cancelled: threading.Event | None = None,
                            images: list[tuple[str, bytes]] | None = None,
-                           use_vision_config: bool = False) -> tuple[T, Usage]:
+                           use_vision_config: bool = False, timeout: int | None = None) -> tuple[T, Usage]:
     s = get_settings()
     if use_vision_config:
         ok, why, provider, model_name = vision_status()
@@ -130,11 +139,17 @@ def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str
         model_name = s.ai_model or "默认"
         base_url = s.ai_base_url
         api_key = s.ai_api_key
-    rid = ledger.reserve(job_id, purpose, provider, model_name or "默认", version)
     schema = _schema(out)
+    prices, estimate = None, 0.0
+    if multi():
+        prices = quota.llm_prices(use_vision_config)
+        # 输入按一字一 token 往高估，每张图另计；输出按随请求发送的上限
+        size = len(GUARD) + len(system) + len(user) + len(json.dumps(schema, ensure_ascii=False)) + 3000 * len(images or [])
+        estimate = quota.tokens_cost(prices, size, s.ai_max_output_tokens)
+    ticket = ledger.reserve(job_id, purpose, provider, model_name or "默认", version, estimate=estimate)
     t = time.monotonic()
     usage, code = Usage(provider, model_name or "默认"), None
-    cost: list[float] = []
+    meter: dict = {}
     try:
         if provider == "grok_cli":
             text, usage = _grok(GUARD + "\n\n" + system, user, schema, cancelled)
@@ -143,21 +158,33 @@ def complete[T: BaseModel](out: type[T], system: str, user: str, *, purpose: str
         else:
             text, usage = _openai(GUARD + "\n\n" + system, user, schema, cancelled, images=images,
                                   base_url=base_url, api_key=api_key, model_name=model_name or s.ai_model,
-                                  effort=s.vision_reasoning_effort if use_vision_config else "", cost=cost)
+                                  effort=s.vision_reasoning_effort if use_vision_config else "", meter=meter,
+                                  timeout=timeout)
         try:
             return out.model_validate(_json(text)), usage
         except (ValueError, ValidationError):
             raise JobError("invalid_output", "智能体返回的内容无法识别。", retryable=True) from None
     except JobError as e:
         code = e.code
+        if e.unbilled:
+            meter["rejected"] = 0.0
+        if e.code == "output_truncated" and not purpose.startswith("article"):
+            e.message = "内容太长，这次没能生成完整。可以稍后重试。"
+        if e.code in ("ai_unauthorized", "ai_unavailable"):
+            e.message = operator_only(e.message, _AI_DOWN)
         raise
     except proc.ProcCancelled:
         code = "cancelled"
         raise Superseded from None
     finally:
         usage.latency_ms = int((time.monotonic() - t) * 1000)
-        ledger.record(rid, error_code=code, latency_ms=usage.latency_ms, model=usage.model,
-                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=cost[0] if cost else None)
+        tokens = meter.get("tokens")
+        computed = (quota.tokens_cost(prices, *tokens) or None) if prices and tokens else None
+        if "rejected" in meter:  # 没有计费：账上记 0，次数仍算
+            computed = meter["rejected"]
+        ledger.record(ticket, error_code=code, latency_ms=usage.latency_ms, model=usage.model,
+                      input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost=meter.get("cost"),
+                      computed=computed)
 
 
 def _json(text: str) -> dict:
@@ -275,16 +302,16 @@ def post(url: str, cancelled, *, timeout_error: tuple[str, str], error: tuple[st
         th.join(0.25)
         if cancelled is not None and cancelled.is_set():
             raise proc.ProcCancelled
-    if isinstance(box.get("e"), httpx.TimeoutException):
-        raise JobError(*timeout_error, retryable=True)
-    if "e" in box:
-        raise JobError(*error, retryable=True)
+    if e := box.get("e"):
+        failure = JobError(*(timeout_error if isinstance(e, httpx.TimeoutException) else error), retryable=True)
+        failure.unbilled = isinstance(e, NOT_SENT)
+        raise failure
     return box["r"]
 
 
 def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tuple[str, bytes]] | None = None,
             base_url: str | None = None, api_key=None, model_name: str | None = None, effort: str = "",
-            cost: list[float] | None = None) -> tuple[str, Usage]:
+            meter: dict | None = None, timeout: int | None = None) -> tuple[str, Usage]:
     s = get_settings()
     key = api_key if api_key is not None else s.ai_api_key
     url = (base_url or s.ai_base_url).rstrip("/") + "/chat/completions"
@@ -301,8 +328,17 @@ def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tup
             "response_format": {"type": "json_schema", "json_schema": {"name": "result", "strict": True, "schema": schema}}}
     if effort:
         body["reasoning"] = {"effort": effort}
-    r = post(url, cancelled, json=body, headers=h, timeout=s.ai_timeout_seconds,
+    if multi():
+        body["max_tokens"] = s.ai_max_output_tokens
+    r = post(url, cancelled, json=body, headers=h, timeout=timeout or s.ai_timeout_seconds,
              timeout_error=("ai_timeout", "智能体响应超时。"), error=("ai_failed", "暂时连接不上智能体。"))
+    if meter is not None and unbilled_status(r.status_code):
+        try:
+            meter["rejected"] = ledger.cost_of(r.json()) or 0.0  # 对方报了费用就按报的记
+        except ValueError:
+            meter["rejected"] = 0.0
+    if r.status_code == 402 and multi():  # 运营者账户欠费
+        raise JobError("ai_unavailable", "智能体账户余额不足。")
     if r.status_code in (401, 403):
         raise JobError("ai_unauthorized", "智能体密钥无效或没有权限。")
     if r.status_code == 429:
@@ -311,8 +347,13 @@ def _openai(system: str, user: str, schema: dict, cancelled, *, images: list[tup
         raise JobError("ai_failed", "智能体返回错误。", retryable=r.status_code >= 500)
     try:
         d = r.json()
-        if cost is not None and (c := ledger.cost_of(d)) is not None:
-            cost.append(c)  # 即使内容无法解析，这次调用也已计费
+        if meter is not None:  # 即使内容无法解析，这次调用也已计费
+            meter["cost"] = ledger.cost_of(d)
+            u = d.get("usage") or {}
+            if isinstance(n := u.get("prompt_tokens"), int) and isinstance(m := u.get("completion_tokens"), int):
+                meter["tokens"] = (n, m)
+        if multi() and d["choices"][0].get("finish_reason") == "length":
+            raise JobError("output_truncated", _TOO_LONG)  # 重试只会花钱得到同样的结果
         text = d["choices"][0]["message"]["content"] or ""
     except (ValueError, LookupError, TypeError):
         raise JobError("ai_failed", "智能体返回异常。", retryable=True) from None

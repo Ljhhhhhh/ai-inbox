@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
+  <title>$subject</title>
+  <style>
+    :root { color-scheme: light dark; supported-color-schemes: light dark; }
+    @media screen and (max-width: 420px) {
+      .frame { padding: 12px 8px !important; }
+      .login { padding: 20px 12px 22px !important; }
+      .ops { padding: 22px 20px !important; }
+      .digits { font-size: 44px !important; line-height: 58px !important; letter-spacing: .07em !important; }
+    }
+    @media (prefers-color-scheme: dark) {
+      .canvas { background-color: #08191f !important; }
+      .paper { background-color: #0f252c !important; border-color: #26424c !important; color: #f2f4ea !important; }
+      .mast { background-color: #132f49 !important; color: #f2f4ea !important; }
+      .ink { color: #f2f4ea !important; }
+      .accent { color: #9ee0cd !important; }
+      .copy { color: #d5dfda !important; }
+      .muted { color: #a6c4c2 !important; }
+      .rule { border-color: #2a4c53 !important; }
+      .day-scene { display: none !important; }
+      .night-scene { display: block !important; max-height: none !important; overflow: visible !important; }
+    }
+    .digits::selection { background-color: #c7eae3; color: #132f37; }
+  </style>
+</head>
+<body class="canvas" style="margin:0;padding:0;background-color:#edf3f1;color:#132f37;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',Arial,sans-serif;">
+  <div aria-hidden="true" style="display:none!important;visibility:hidden;mso-hide:all;max-height:0;max-width:0;opacity:0;overflow:hidden;font-size:1px;line-height:1px;">$preheader$preview_padding</div>
+  <table class="canvas" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#edf3f1" style="background-color:#edf3f1;">
+    <tr><td class="frame" align="center" style="padding:24px 12px;">
+      <!--[if mso]><table role="presentation" width="520" align="center" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+      <table class="paper" role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#fffefb"
+             style="max-width:520px;table-layout:fixed;background-color:#fffefb;color:#132f37;border:1px solid #dae5e3;border-radius:18px;border-spacing:0;overflow:hidden;">
+        $content
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td></tr>
+  </table>
+</body>
+</html>

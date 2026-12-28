@@ -22,9 +22,11 @@ class ThinkDefaultTest {
         assertEquals("think", QuickDraft("https://example.org/a").mode())
     }
 
-    @Test fun voiceFollowsTheSameSwitch() {
-        assertEquals("think", QuickDraft().mode(audio = "voice"))
-        assertEquals("save", QuickDraft(thinkOff = true).mode(audio = "voice"))
+    @Test fun voiceIgnoresTheDraftSwitchAndFollowsTheChoiceMadeAtTheEnd() {
+        assertEquals("think", QuickDraft(thinkOff = true).mode(audio = "voice"))
+        assertEquals("think", QuickDraft("写到一半", thinkOff = true).mode(audio = "voice"))
+        assertEquals("save", QuickDraft().sunsetRecord(true, "voice", 900, voiceThink = false).str("processing_mode"))
+        assertEquals("save", QuickDraft().sunsetRecord(false, "voice", 900).str("processing_mode"))
     }
 
     @Test fun neverConnectedPhoneOnlySaves() = assertEquals("save", QuickDraft("一句话").mode(canThink = false))

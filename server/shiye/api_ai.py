@@ -1,24 +1,22 @@
 """能力、对话、检索、问答、回顾、设置、精选与导出接口。"""
-import json
 import tempfile
-import zipfile
 from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, Query
 from fastapi.responses import StreamingResponse
 
-from . import conversation, knowledge, llm, review, search, social, transcribe
+from . import consent, conversation, knowledge, llm, portability, review, search, social, transcribe
 from . import models as m
 from .api import limits
 from .auth import current_device
 from .config import get_settings
 from .db import J, tx
 from .errors import ApiError, not_found, validation
-from .items import blob_path, get_item
+from .items import get_item
 from .jobs import cancel, enqueue
-from .store import drafts_json, items_json, messages_json, questions_json, reminders_json, settings_json, touch
-from .util import clean, iso, now, plain
+from .store import drafts_json, messages_json, questions_json, settings_json, touch
+from .util import clean, now
 from .web import Op, app, operation
 
 LOCATION = {"grok_cli": "xAI 云端", "pi_cli": "由 Pi 配置的模型提供方", "openai_compatible": "由服务器配置的模型地址"}
@@ -51,6 +49,10 @@ def capabilities(_: dict = Depends(current_device)):
                else f"通过 {social_prov} 提取作品文案（未开启语音转写，仅保留文案）" if social_ok
                else (social_why or "未配置社媒解析服务，抖音需补录正文"))
     return {
+        "processing_policy": "storage_only_v1",
+        "storage_only_attachments": True,
+        "processing_scope": consent.scope(),
+        "processing_providers": consent.providers(),
         "ai": {"available": ai, "provider": s.ai_provider, "model": s.ai_model or None,
                "inference_location": (s.ai_inference_location or LOCATION.get(s.ai_provider)) if s.ai_provider != "none" else None,
                "data_sent": "当前条目的正文与对话，个人背景设置，以及按任务选取的少量相关片段" if s.ai_provider != "none" else None,
@@ -90,12 +92,18 @@ def message_list(item_id: UUID, after_seq: int = Query(0, ge=0), limit: int = Qu
 
 @app.post("/v1/items/{item_id}/messages", response_model=m.MessageOut, status_code=202, tags=["对话"])
 def message_create(item_id: UUID, b: m.MessageIn, op: Op = Depends(operation)):
-    return op.run(lambda c: conversation.post(c, item_id, b), item_id=item_id)
+    def go(c):
+        consent.require_current(b.processing_scope, op.device["platform"] == "ios")
+        return conversation.post(c, item_id, b)
+    return op.run(go, item_id=item_id)
 
 
 @app.post("/v1/items/{item_id}/skill", response_model=m.SkillStart, status_code=202, tags=["对话"])
 def skill_start(item_id: UUID, b: m.SkillIn, op: Op = Depends(operation)):
-    return op.run(lambda c: conversation.start_skill(c, item_id, b), item_id=item_id)
+    def go(c):
+        consent.require_current(b.processing_scope, op.device["platform"] == "ios")
+        return conversation.start_skill(c, item_id, b)
+    return op.run(go, item_id=item_id)
 
 
 @app.delete("/v1/items/{item_id}/skill", response_model=m.Item, tags=["对话"])
@@ -137,8 +145,10 @@ def search_api(q: str = Query(min_length=1, max_length=500), mode: Literal["hybr
 def question_create(b: m.QuestionIn, op: Op = Depends(operation)):
     def go(c):
         if not c.execute("SELECT 1 FROM questions WHERE id = %s", (b.id,)).fetchone():
-            c.execute("INSERT INTO questions (id, question, item_ids, include_knowledge, timezone, status) VALUES (%s,%s,%s,%s,%s,'queued')",
-                      (b.id, clean(b.question), b.item_ids, b.include_knowledge, b.timezone))
+            consent.require_current(b.processing_scope, op.device["platform"] == "ios")
+            c.execute("INSERT INTO questions (id, question, item_ids, include_knowledge, timezone, status, processing_scope) "
+                      "VALUES (%s,%s,%s,%s,%s,'queued',%s)",
+                      (b.id, clean(b.question), b.item_ids, b.include_knowledge, b.timezone, b.processing_scope))
             enqueue(c, "question", entity_id=b.id)
             touch(c, "question", b.id)
         rows = questions_json(c, "id = %s AND deleted_at IS NULL", (b.id,))
@@ -297,20 +307,20 @@ def knowledge_lookup(q: str = Query(min_length=1, max_length=500), limit: int = 
          responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}})
 def export(_: dict = Depends(current_device)):
     f = tempfile.SpooledTemporaryFile(max_size=32 * 1024 * 1024)
-    with tx() as conn, zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED) as z:
-        ids = [r["id"] for r in conn.execute("SELECT id FROM items WHERE deleted_at IS NULL ORDER BY captured_at")]
-        data = {"items": list(items_json(conn, ids).values()),
-                "snapshots": [plain(r) for r in conn.execute("SELECT * FROM snapshots WHERE item_id = ANY(%s)", (ids,))],
-                "messages": messages_json(conn, "item_id = ANY(%s)", (ids,)),
-                "reminders": reminders_json(conn, "r.item_id = ANY(%s)", (ids,)),
-                "questions": questions_json(conn, "deleted_at IS NULL", ()), "knowledge_drafts": drafts_json(
-                    conn, "source_item_ids <@ (SELECT coalesce(array_agg(id), '{}') FROM items WHERE deleted_at IS NULL)", ()),
-                "settings": settings_json(conn), "exported_at": iso(now())}
-        for k, v in data.items():
-            z.writestr(f"{k}.json", json.dumps(v, ensure_ascii=False, indent=1))
-        for a in conn.execute("SELECT id, filename FROM attachments WHERE item_id = ANY(%s) AND state = 'ready'", (ids,)):
-            if (p := blob_path(a["id"])).is_file():
-                z.write(p, f"attachments/{a['id']}/{a['filename'].replace('/', '_').replace(chr(92), '_').lstrip('.') or 'file'}")
+    try:
+        with tx(repeatable=True) as conn:
+            portability.write_export_zip(conn, f)
+    except BaseException:
+        f.close()
+        raise
     f.seek(0)
-    return StreamingResponse(iter(lambda: f.read(1 << 16), b""), media_type="application/zip",
+
+    def stream():
+        try:
+            while chunk := f.read(1 << 16):
+                yield chunk
+        finally:
+            f.close()
+
+    return StreamingResponse(stream(), media_type="application/zip",
                              headers={"Content-Disposition": f'attachment; filename="shiye-{now():%Y%m%d}.zip"'})

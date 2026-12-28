@@ -9,6 +9,7 @@ from pathlib import Path
 import psycopg
 import pytest
 import stubs
+from conftest import MULTI
 from test_grounding import STEPS, U, analyse, ask
 
 from shiye import config, db, llm, processing, store
@@ -319,6 +320,7 @@ def test_category_prompt_and_matching(phone, capture, drain, web, answers, defau
     assert processing.match_category("大模型", cats) == "其他"
 
 
+@pytest.mark.skipif(MULTI, reason="验证单人模式 public 的升级路径，多用户迁移见 test_multi_user")
 @pytest.mark.parametrize("custom", [False, True])
 def test_migration_from_empty_and_from_0007(tmp_path, monkeypatch, custom):
     base = config.get_settings().database_url.get_secret_value()
@@ -341,9 +343,9 @@ def test_migration_from_empty_and_from_0007(tmp_path, monkeypatch, custom):
                 c.execute("""UPDATE settings SET categories = '["健康", "我的项目", "其他"]'::jsonb""")
             assert db.migrate() == ["0008_category_notes_usage_cache.sql", "0009_item_read.sql",
                                     "0010_cleared_body_index.sql", "0011_voice_tasks.sql",
-                                    "0012_agents.sql"]
+                                    "0012_agents.sql", "0013_storage_only.sql", "0014_processing_scope.sql"]
         else:
-            assert len(db.migrate()) == 12
+            assert len(db.migrate()) == 14
         assert db.migrate() == []
         with psycopg.connect(url) as c:
             cats, notes = c.execute("SELECT categories, category_notes FROM settings").fetchone()
@@ -351,7 +353,7 @@ def test_migration_from_empty_and_from_0007(tmp_path, monkeypatch, custom):
             cols = {r[0] for r in c.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_name = 'items'"
             ).fetchall()}
-            assert {"transcript_revision", "supplements", "capture_context_item_id"} <= cols
+            assert {"transcript_revision", "supplements", "capture_context_item_id", "storage_only"} <= cols
         assert (cats == ["健康", "我的项目", "其他"] and set(notes) == {"健康", "其他"}) if custom else (
             len(cats) == 12 and set(notes) == set(cats))
     finally:

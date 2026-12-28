@@ -90,38 +90,45 @@ abstract class OverlayActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SpaceManager.ensureInitialized(this)
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
-        val store = Store.of(this)
-        val network = Network(this)
         voice = Voice(this)
         enableEdgeToEdge()
         setContent {
-            val revision by store.changes.collectAsState()
-            val theme by produceState(ThemeMode.system, revision) {
-                value = withContext(Dispatchers.IO) { ThemeMode.from(store.get("theme_mode")) }
-            }
+            val session by SpaceManager.sessionFlow(this).collectAsState()
+            val themeFlow by DevicePrefs.themeMode.collectAsState()
+            val theme = themeFlow ?: remember { DevicePrefs.readThemeMode(this) }
             val dark = when (theme) {
                 ThemeMode.dark -> true
                 ThemeMode.light -> false
                 ThemeMode.system -> isSystemInDarkTheme()
             }
-            val scope = rememberCoroutineScope()
-            val app = remember { AppState(this, store, network, voice, quick, scope) }
-            ObserveSunsetData(app)
-            KeepWhenLeaving(app.recorder)
-            val life = LocalLifecycleOwner.current.lifecycle
-            DisposableEffect(life) {
-                val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) app.returned++ }
-                life.addObserver(observer)
-                onDispose { life.removeObserver(observer) }
+            DisposableEffect(session.generation) {
+                quick.rebind(session)
+                voice.closePlayback()
+                onDispose {}
             }
             LaunchedEffect(dark) {
                 val bars = if (dark) SystemBarStyle.dark(TRANSPARENT) else SystemBarStyle.light(TRANSPARENT, TRANSPARENT)
                 enableEdgeToEdge(bars, bars)
             }
-            // 「看看」这类跳转交给主界面。
-            LaunchedEffect(app.route) { if (app.route != AppState.Home) { open(app.route); finish() } }
-            SunsetTheme(dark) { Content(app) }
+            key(session.generation) {
+                val scope = rememberCoroutineScope()
+                val app = remember(session.store, session.network) {
+                    AppState(this, session.store, session.network, voice, quick, scope)
+                }
+                ObserveSunsetData(app)
+                KeepWhenLeaving(app.recorder)
+                val life = LocalLifecycleOwner.current.lifecycle
+                DisposableEffect(life) {
+                    val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) app.returned++ }
+                    life.addObserver(observer)
+                    onDispose { life.removeObserver(observer) }
+                }
+                // 「看看」这类跳转交给主界面。
+                LaunchedEffect(app.route) { if (app.route != AppState.Home) { open(app.route); finish() } }
+                SunsetTheme(dark) { Content(app) }
+            }
         }
     }
 
@@ -375,9 +382,19 @@ class QuickCaptureActivity : OverlayActivity() {
                 if (!saved) app.receipt = null
             }
         }
+        // 录音提示停完再收起；撤销和改主意失败换上的提示，照下面的时间走。
+        var voiceReceipt by remember { mutableStateOf<VoiceSaved?>(null) }
         LaunchedEffect(app.receipt, app.primer, saved) {
-            val receipt = app.receipt ?: return@LaunchedEffect
+            val receipt = app.receipt
+            if (receipt?.voice != null) {
+                voiceReceipt = receipt.voice
+                return@LaunchedEffect
+            }
             if (app.primer.isNotBlank() || !saved) return@LaunchedEffect
+            if (receipt == null) {
+                if (voiceReceipt?.undoing == false && !motionOff()) closing = true
+                return@LaunchedEffect
+            }
             if (!motionOff()) {
                 delay(2640)
                 if (app.receipt == receipt) closing = true
@@ -464,20 +481,19 @@ class QuickCaptureActivity : OverlayActivity() {
                             Say("写一句，或贴个链接", 16.5f, color = c.hint)
                         }
                         VoiceKey(VoiceRole.Speak("按住说话", ::keep), voiceKey, app.recorder, recordingScope = app.scope,
-                            onTyping = { writing = true }, onCancelled = { app.say("没有留下录音", act = null) })
+                            onTyping = { writing = true }, onCancelled = { app.say("没有留下录音", act = null) },
+                            choice = app.data.everPaired)
                     }
-                    if (app.data.everPaired) ThinkChip(!draft.thinkOff, Modifier.padding(horizontal = 20.dp),
-                        enabled = !app.recorder.recording && !app.quick.busy) { on -> session.edit(app.quick) { it.copy(thinkOff = !on) } }
                 }
             }
         }
         VoicePanel(app.recorder, modifier = Modifier.windowInsetsPadding(WindowInsets.tappableElement.only(WindowInsetsSides.Bottom)),
             banner = voiceCaptureBannerText(
                 kind = kind,
-                thinkActive = !draft.thinkOff && app.data.everPaired,
                 cancelling = app.recorder.cancelling,
                 tapped = voiceKey.toggled,
             ),
+            choice = app.data.everPaired, kindNote = voiceKindNote(draft),
             tapped = voiceKey.toggled, onFinish = { cancel ->
                 app.recorder.finishOrCancel(cancel)
                 voiceKey.toggled = false

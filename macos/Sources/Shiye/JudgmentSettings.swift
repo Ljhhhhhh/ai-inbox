@@ -112,14 +112,19 @@ private extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 }
 
-// MARK: - Upgraded Dual-State Judgment & Categories Settings (Page 25B)
+// MARK: - 设置页
+
+/// 页面上方的提示：别处改过、没保存上。
+struct JudgmentNotice: Equatable {
+    var title: String
+    var detail: String
+
+    static let changedElsewhere = JudgmentNotice(title: "别的设备刚改过这些设置", detail: "已经换成最新的，请重新改一次")
+}
 
 struct JudgmentSettingsSection: View {
-    enum SubTab { case dimensions, categories }
-
     @ObservedObject var store: Store
     @Binding var hasUnsavedChanges: Bool
-    @State private var subTab: SubTab = .dimensions
     @State private var loaded: JudgmentConfig?
     @State private var draft: JudgmentConfig?
     @State private var expandedDimensionId: String?
@@ -127,7 +132,7 @@ struct JudgmentSettingsSection: View {
     @State private var addingCategory = false
     @State private var newCategoryName = ""
     @State private var newCategoryNote = ""
-    @State private var message: String?
+    @State private var notice: JudgmentNotice?
     @State private var saving = false
     @State private var loading = false
 
@@ -136,57 +141,44 @@ struct JudgmentSettingsSection: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        Group {
             if store.api == nil {
                 unpairedNotice
-            } else if draft == nil {
-                loadingNotice
-            } else {
+            } else if let draft {
                 VStack(spacing: 0) {
-                    subTabHeader
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 11) {
-                            if let message {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "exclamationmark.triangle.fill")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(Palette.rust)
-                                    Text(message)
-                                        .font(Palette.sans(12))
-                                        .foregroundStyle(Palette.rust)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Palette.warm, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.warmBorder, lineWidth: 1))
-                            }
-
-                            if subTab == .dimensions {
-                                dimensionsList
-                            } else {
-                                categoriesGrid
-                            }
+                        VStack(alignment: .leading, spacing: 0) {
+                            if let notice { noticeRow(notice).padding(.top, 8) }
+                            dimensions(draft)
+                            categories(draft)
                         }
                         .padding(.horizontal, 28)
-                        .padding(.top, 8)
-                        .padding(.bottom, isDirty ? 86 : 28)
+                        .padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .paperScrollbars()
                     }
+                    .defaultScrollAnchor(SetBoard.current.bottom ? .bottom : .top)
+                    .disabled(saving)
+                    if isDirty { unsavedBar.padding(.horizontal, 24).padding(.vertical, 12) }
                 }
-
-                if isDirty {
-                    stickyUnsavedBar
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 14)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            } else {
+                loadingNotice
             }
         }
-        .animation(.snappy(duration: 0.18), value: isDirty)
-        .animation(.easeInOut(duration: 0.16), value: expandedDimensionId)
         .onChange(of: isDirty) { _, dirty in
             hasUnsavedChanges = dirty
+        }
+        .onAppear {
+            #if DEBUG
+            let board = SetBoard.current
+            if let judgment = board.judgment {
+                loaded = judgment.loaded
+                draft = judgment.draft
+                expandedDimensionId = board.judgmentExpanded
+                notice = board.judgmentNotice
+                hasUnsavedChanges = isDirty
+            }
+            #endif
         }
         .onDisappear {
             hasUnsavedChanges = false
@@ -194,340 +186,125 @@ struct JudgmentSettingsSection: View {
         .task(id: store.api != nil) { await load() }
     }
 
-    // MARK: - Sub-Tab Header
-
-    private var subTabHeader: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 2) {
-                subTabButton(.dimensions, title: "判断维度 · \(draft?.dimensions.count ?? 0)")
-                subTabButton(.categories, title: "内容分类 · \(draft?.rows.count ?? 0)")
-            }
-            .padding(3)
-            .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-            Spacer()
-
-            Text(subTab == .dimensions ? "点击卡片展开编辑 · 最多 10 项" : "双列藏书签 · 最多 30 项")
-                .font(Palette.sans(11.5))
-                .foregroundStyle(Palette.muted)
+    private func noticeRow(_ notice: JudgmentNotice) -> some View {
+        HStack(spacing: 10) {
+            LineIcon(.warn, size: 18, weight: 2).foregroundStyle(Palette.rust)
+            SettingsLabel(notice.title, notice.detail).textSelection(.enabled)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        .card(.warn)
+        .accessibilityElement(children: .combine)
     }
 
-    private func subTabButton(_ tab: SubTab, title: String) -> some View {
-        let active = subTab == tab
-        return Button {
-            subTab = tab
-        } label: {
-            Text(title)
-                .font(Palette.sans(12.5).weight(active ? .semibold : .medium))
-                .foregroundStyle(active ? Palette.green : Palette.muted)
-                .padding(.horizontal, 12)
-                .frame(height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(active ? Palette.elevated : .clear)
-                        .shadow(color: active ? Color.black.opacity(0.06) : .clear, radius: 2, y: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    // MARK: 判断维度
+
+    @ViewBuilder
+    private func dimensions(_ config: JudgmentConfig) -> some View {
+        SettingsHeading("判断什么", "最多 10 个，按顺序显示在提炼里")
+        VStack(spacing: 0) {
+            ForEach(Array(config.dimensions.enumerated()), id: \.element.id) { index, dimension in
+                dimensionRow(dimension, index: index, total: config.dimensions.count)
+                    .groupedRow(first: index == 0)
+            }
         }
-        .buttonStyle(.plain)
-        .pointer()
+        .rowGroup()
+        ActionButton(title: "加一个判断", icon: .plus, face: .plain, height: .small) {
+            let fresh = JudgmentDimension.blank()
+            draft?.dimensions.append(fresh)
+            expandedDimensionId = fresh.id
+        }
+        .disabled(config.dimensions.count >= 10)
+        .padding(.top, 8)
+        .padding(.leading, -4)
     }
 
-    // MARK: - Dimensions (Dual-State Paper Cards: Browse vs Single-Card Accordion Edit)
-
-    private var dimensionsList: some View {
-        let count = draft?.dimensions.count ?? 0
-        return VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array((draft?.dimensions ?? []).enumerated()), id: \.element.id) { index, dim in
-                if expandedDimensionId == dim.id {
-                    expandedDimensionCard(index: index, total: count)
-                } else {
-                    collapsedDimensionCard(dim: dim, index: index)
-                }
-            }
-
+    private func dimensionRow(_ dimension: JudgmentDimension, index: Int, total: Int) -> some View {
+        let open = expandedDimensionId == dimension.id
+        let name = dimension.name.isEmpty ? "未命名维度" : dimension.name
+        return VStack(alignment: .leading, spacing: 0) {
             Button {
-                let fresh = JudgmentDimension.blank()
-                draft?.dimensions.append(fresh)
-                expandedDimensionId = fresh.id
+                expandedDimensionId = open ? nil : dimension.id
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 12, weight: .semibold))
-                    Text("添加判断维度（当前 \(count) / 10）")
-                        .font(Palette.sans(12.5).weight(.medium))
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 10) {
+                            Text(name).font(.ui(13.5, .semibold)).foregroundStyle(Palette.ink)
+                            Text(dimension.levels.joined(separator: "、")).font(.ui(12)).foregroundStyle(Palette.sub)
+                        }
+                        if !open {
+                            Text(dimension.description.isEmpty ? "还没写判断标准" : dimension.description)
+                                .font(.ui(12)).foregroundStyle(Palette.sub)
+                        }
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 6)
+                    LineIcon(open ? .up : .down, size: 16, weight: 2).foregroundStyle(Palette.teal)
                 }
-                .foregroundStyle(count >= 10 ? Palette.muted : Palette.green)
-                .frame(maxWidth: .infinity)
-                .frame(height: 38)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .frame(minHeight: 30)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .pointer(disabled: count >= 10)
+            .modifier(FocusRing(shape: RoundedRectangle(cornerRadius: 8)))
+            .pointer()
+            .accessibilityLabel("\(name)，\(open ? "收起" : "展开编辑")")
+
+            if open { dimensionEditor(index: index, total: total) }
         }
     }
 
-    private func collapsedDimensionCard(dim: JudgmentDimension, index: Int) -> some View {
-        Button {
-            expandedDimensionId = dim.id
-        } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 8) {
-                    Text(String(format: "%02d", index + 1))
-                        .font(Palette.title(12.5))
-                        .foregroundStyle(Palette.muted)
-                        .frame(width: 20, alignment: .leading)
-
-                    Text(dim.name.isEmpty ? "未命名维度" : dim.name)
-                        .font(Palette.sans(13.5).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-
-                    directionBadge(higherIsBetter: dim.higherIsBetter)
-
-                    levelScalePreview(levels: dim.levels, higherIsBetter: dim.higherIsBetter)
-
-                    Spacer(minLength: 6)
-
-                    Text("编辑")
-                        .font(Palette.sans(11.5).weight(.medium))
-                        .foregroundStyle(Palette.green)
-                }
-
-                Text(dim.description.isEmpty ? "未填写判断标准，点击展开补充…" : dim.description)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
-                    .padding(.leading, 28)
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Palette.index, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.line.opacity(0.9), lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .pointer()
-    }
-
-    private func expandedDimensionCard(index: Int, total: Int) -> some View {
+    private func dimensionEditor(index: Int, total: Int) -> some View {
         let binding = Binding<JudgmentDimension>(
             get: { draft?.dimensions[safe: index] ?? .blank() },
             set: { value in if draft?.dimensions.indices.contains(index) == true { draft?.dimensions[index] = value } }
         )
-        let descCount = binding.wrappedValue.description.trimmed.count
+        let value = binding.wrappedValue
+        let descCount = value.description.trimmed.count
+        let name = value.name.trimmed
 
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text(String(format: "%02d", index + 1))
-                    .font(Palette.title(13))
-                    .foregroundStyle(Palette.green)
-                    .frame(width: 20, alignment: .leading)
-
-                TextField("维度名称，如「标题党」", text: binding.name)
-                    .textFieldStyle(.plain)
-                    .font(Palette.sans(13).weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .frame(width: 146, height: 30)
-                    .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-
-                // Semantic Direction Segmented Control
-                HStack(spacing: 2) {
-                    directionToggleButton(label: "越高越差", icon: "arrow.down", active: !binding.wrappedValue.higherIsBetter, warm: true) {
-                        binding.higherIsBetter.wrappedValue = false
-                    }
-                    directionToggleButton(label: "越高越好", icon: "arrow.up", active: binding.wrappedValue.higherIsBetter, warm: false) {
-                        binding.higherIsBetter.wrappedValue = true
-                    }
-                }
-                .padding(2)
-                .background(Palette.sidebar, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                Spacer(minLength: 6)
-
-                HStack(spacing: 5) {
-                    iconChip("chevron.up", disabled: index == 0, destructive: false, help: "上移") { move(index, by: -1) }
-                    iconChip("chevron.down", disabled: index >= total - 1, destructive: false, help: "下移") { move(index, by: 1) }
-                    iconChip("trash", disabled: total <= 1, destructive: true, help: "删除维度") {
-                        let removedId = draft?.dimensions[safe: index]?.id
-                        draft?.dimensions.remove(at: index)
-                        if expandedDimensionId == removedId { expandedDimensionId = nil }
-                    }
-                    Button("收起") { expandedDimensionId = nil }
-                        .buttonStyle(.plain)
-                        .font(Palette.sans(11.5).weight(.semibold))
-                        .foregroundStyle(Palette.green)
-                        .padding(.horizontal, 9)
-                        .frame(height: 24)
-                        .background(Palette.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        .pointer()
-                }
+                SettingsField(prompt: "维度名称，如「标题党」", text: binding.name, raised: true,
+                              invalid: name.isEmpty || name.count > 12)
+                    .frame(width: 170)
+                Segmented(options: [(true, "越高越好"), (false, "越高越差")], selection: binding.higherIsBetter)
+                Spacer(minLength: 0)
             }
-
-            // Full readable multi-line 300-char standard editor (NEVER single-line truncated!)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text("判断标准（原样交给模型，写清低 / 中 / 高边界）")
-                        .font(Palette.sans(11.5).weight(.medium))
-                        .foregroundStyle(Palette.muted)
-                    Spacer()
-                    Text("\(descCount) / 300")
-                        .font(Palette.sans(11))
-                        .monospacedDigit()
-                        .foregroundStyle(descCount > 280 ? Palette.badgeOrange : Palette.muted)
-                }
-
-                TextEditor(text: binding.description)
-                    .font(Palette.sans(12.5))
-                    .foregroundStyle(Palette.ink)
-                    .scrollContentBackground(.hidden)
-                    .padding(8)
-                    .frame(minHeight: 74, maxHeight: 112)
-                    .background(Palette.paper, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.green.opacity(0.65), lineWidth: 1))
-            }
-
-            // 3-Column Level Labels with semantic dots
-            HStack(spacing: 10) {
+            SettingsField(prompt: "判断标准，原样交给模型，写清低、中、高的边界", text: binding.description,
+                          raised: true, invalid: descCount > 300, lines: 2...5)
+            Text("\(descCount) / 300 字")
+                .font(.ui(12)).monospacedDigit()
+                .foregroundStyle(descCount > 300 ? Palette.rust : Palette.sub)
+            HStack(spacing: 8) {
                 ForEach(0..<3, id: \.self) { level in
-                    let dotColor: Color = {
-                        if binding.wrappedValue.higherIsBetter {
-                            return level == 0 ? Palette.muted : Palette.green
-                        } else {
-                            return level == 0 ? Palette.green : level == 1 ? Palette.muted : Palette.rust
-                        }
-                    }()
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 5) {
-                            Circle().fill(dotColor).frame(width: 6, height: 6)
-                            Text(["低档文案", "中档文案", "高档文案"][level])
-                                .font(Palette.sans(11))
-                                .foregroundStyle(Palette.muted)
-                        }
-                        TextField("≤ 8 字", text: Binding(
-                            get: { binding.wrappedValue.levels[safe: level] ?? "" },
-                            set: { value in
-                                var d = binding.wrappedValue
-                                if d.levels.indices.contains(level) { d.levels[level] = value }
-                                binding.wrappedValue = d
-                            }
-                        ))
-                        .textFieldStyle(.plain)
-                        .font(Palette.sans(12.5))
-                        .padding(.horizontal, 9)
-                        .frame(height: 30)
-                        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
+                    let title = ["低档", "中档", "高档"][level]
+                    let text = Binding(
+                        get: { binding.wrappedValue.levels[safe: level] ?? "" },
+                        set: { newValue in
+                            if binding.wrappedValue.levels.indices.contains(level) { binding.wrappedValue.levels[level] = newValue }
+                        })
+                    let count = text.wrappedValue.trimmed.count
+                    HStack(spacing: 6) {
+                        Text(title).font(.ui(12)).foregroundStyle(Palette.sub).fixedSize()
+                        SettingsField(prompt: "8 字以内", text: text, raised: true, invalid: count == 0 || count > 8)
+                            .accessibilityLabel("\(title)文案")
                     }
                 }
             }
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Palette.elevated)
-                .shadow(color: Color.black.opacity(0.08), radius: 14, y: 6)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .strokeBorder(Palette.green, lineWidth: 1.5)
-        )
-    }
-
-    private func directionBadge(higherIsBetter: Bool) -> some View {
-        HStack(spacing: 3) {
-            Image(systemName: higherIsBetter ? "arrow.up" : "arrow.down")
-                .font(.system(size: 9.5, weight: .bold))
-            Text(higherIsBetter ? "越高越好" : "越高越差")
-                .font(Palette.sans(10.5).weight(.medium))
-        }
-        .foregroundStyle(higherIsBetter ? Palette.green : Palette.rust)
-        .padding(.horizontal, 7)
-        .frame(height: 20)
-        .background(higherIsBetter ? Palette.selected : Palette.warm, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(higherIsBetter ? Palette.green.opacity(0.22) : Palette.warmBorder, lineWidth: 1)
-        )
-    }
-
-    private func levelScalePreview(levels: [String], higherIsBetter: Bool) -> some View {
-        HStack(spacing: 4) {
-            ForEach(0..<min(3, levels.count), id: \.self) { idx in
-                if idx > 0 {
-                    Text("→")
-                        .font(Palette.sans(10))
-                        .foregroundStyle(Palette.muted.opacity(0.55))
-                }
-                let style: (bg: Color, fg: Color) = {
-                    if higherIsBetter {
-                        if idx == 0 { return (Palette.sidebar, Palette.muted) }
-                        if idx == 1 { return (Palette.selected, Palette.green) }
-                        return (Palette.green.opacity(0.14), Palette.green)
-                    } else {
-                        if idx == 0 { return (Palette.selected, Palette.green) }
-                        if idx == 1 { return (Palette.sidebar, Palette.muted) }
-                        return (Palette.warm, Palette.rust)
-                    }
-                }()
-                Text(levels[idx].isEmpty ? ["低", "中", "高"][idx] : levels[idx])
-                    .font(Palette.sans(10.5).weight(idx == 2 ? .semibold : .medium))
-                    .foregroundStyle(style.fg)
-                    .padding(.horizontal, 6)
-                    .frame(height: 19)
-                    .background(style.bg, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    .lineLimit(1)
-            }
-        }
-    }
-
-    private func directionToggleButton(label: String, icon: String, active: Bool, warm: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                Text(label)
-                    .font(Palette.sans(11.5).weight(active ? .semibold : .regular))
+                ActionButton(title: "上移", icon: .up, face: .plain, height: .small) { move(index, by: -1) }
+                    .disabled(index == 0)
+                ActionButton(title: "下移", icon: .down, face: .plain, height: .small) { move(index, by: 1) }
+                    .disabled(index >= total - 1)
+                Spacer()
+                ActionButton(title: "删除", icon: .trash, face: .danger, height: .small) {
+                    draft?.dimensions.remove(at: index)
+                    expandedDimensionId = nil
+                }
+                .disabled(total <= 1)
+                .help("删除维度")
             }
-            .foregroundStyle(active ? (warm ? Palette.rust : Palette.green) : Palette.muted)
-            .padding(.horizontal, 8)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(active ? (warm ? Palette.warm : Palette.selected) : .clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .strokeBorder(active ? (warm ? Palette.warmBorder : Palette.green.opacity(0.28)) : .clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .padding(.leading, -8)
         }
-        .buttonStyle(.plain)
-        .pointer()
-    }
-
-    private func iconChip(_ systemName: String, disabled: Bool, destructive: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(disabled ? Palette.muted.opacity(0.4) : destructive ? Palette.rust : Palette.muted)
-                .frame(width: 24, height: 24)
-                .background(destructive && !disabled ? Palette.warm : Palette.paper, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .pointer(disabled: disabled)
-        .help(help)
+        .padding(.vertical, 8)
     }
 
     private func move(_ index: Int, by offset: Int) {
@@ -536,141 +313,51 @@ struct JudgmentSettingsSection: View {
         draft?.dimensions = dims
     }
 
-    // MARK: - Categories (2-Column Bookplate Grid + Anchored Popover + Protected Fallback)
+    // MARK: 分类
 
-    private var categoriesGrid: some View {
-        let rows = draft?.rows ?? []
-        let regularRows = rows.count > 1 ? Array(rows.dropLast()) : []
-        let fallbackRow = rows.last
-
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("每条内容归入其中一类。点击任意藏书签可编辑名称与说明；最后一个分类锁定为「兜底」，新分类会自动插在兜底之前。")
-                .font(Palette.sans(12))
-                .foregroundStyle(Palette.muted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 11), GridItem(.flexible(), spacing: 11)], spacing: 10) {
-                ForEach(regularRows) { row in
-                    categoryBookplateCard(row: row, isFallback: false)
-                }
-
-                // Dashed `+ 添加分类` explicitly placed BEFORE the locked fallback card!
-                Button {
-                    newCategoryName = ""
-                    newCategoryNote = ""
-                    addingCategory = true
-                } label: {
-                    VStack(spacing: 4) {
-                        HStack(spacing: 5) {
-                            Image(systemName: "plus")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("添加分类")
-                                .font(Palette.sans(12.5).weight(.semibold))
-                        }
-                        .foregroundStyle((draft?.rows.count ?? 0) >= 30 ? Palette.muted : Palette.green)
-                        Text("自动插在「兜底」之前")
-                            .font(Palette.sans(11))
-                            .foregroundStyle(Palette.muted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 66)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(Palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .pointer(disabled: (draft?.rows.count ?? 0) >= 30)
-                .popover(isPresented: $addingCategory, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-                    addCategoryPopover
-                }
-
-                if let fallbackRow {
-                    categoryBookplateCard(row: fallbackRow, isFallback: true)
-                }
+    @ViewBuilder
+    private func categories(_ config: JudgmentConfig) -> some View {
+        SettingsHeading("分到哪一类", "最多 30 类，都不合适时归到最后一类")
+        ChipFlow(spacing: 8) {
+            ForEach(config.rows) { row in
+                categoryChip(row, isFallback: row.id == config.rows.last?.id)
+            }
+            ActionButton(title: "加一类", icon: .plus, face: .plain, height: .small) {
+                newCategoryName = ""
+                newCategoryNote = ""
+                addingCategory = true
+            }
+            .disabled(config.rows.count >= 30)
+            .popover(isPresented: $addingCategory, arrowEdge: .bottom) {
+                NewCategoryEditor(name: $newCategoryName, note: $newCategoryNote, supportsNotes: config.supportsNotes,
+                                  duplicate: config.categories.contains { $0.trimmed == newCategoryName.trimmed },
+                                  cancel: { addingCategory = false }, add: commitNewCategory)
             }
         }
     }
 
-    private func categoryBookplateCard(row: JudgmentCategory, isFallback: Bool) -> some View {
-        let isEditing = editingCategoryId == row.id
+    private func categoryChip(_ row: JudgmentCategory, isFallback: Bool) -> some View {
+        let name = row.name.isEmpty ? "未命名分类" : row.name
         return Button {
             editingCategoryId = row.id
         } label: {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    if !isFallback {
-                        Circle()
-                            .fill(isEditing ? Palette.green : Palette.green.opacity(0.45))
-                            .frame(width: 6, height: 6)
-                    }
-                    Text(row.name.isEmpty ? "未命名分类" : row.name)
-                        .font(Palette.sans(13).weight(.semibold))
-                        .foregroundStyle(isEditing ? Palette.green : Palette.ink)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    if isFallback {
-                        HStack(spacing: 3) {
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 9))
-                            Text("兜底")
-                                .font(Palette.sans(10.5).weight(.medium))
-                        }
-                        .foregroundStyle(Palette.muted)
-                        .padding(.horizontal, 6)
-                        .frame(height: 19)
-                        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                    } else if isEditing {
-                        Text("编辑中")
-                            .font(Palette.sans(10.5).weight(.semibold))
-                            .foregroundStyle(Palette.green)
-                    }
-                }
-
-                if draft?.supportsNotes == true {
-                    Text(row.note.trimmed.isEmpty
-                         ? (isFallback ? "其他分类不合适时自动归入" : "未设说明（点击补充）")
-                         : row.note)
-                        .font(Palette.sans(11.5))
-                        .foregroundStyle(row.note.trimmed.isEmpty ? Palette.muted.opacity(0.75) : Palette.muted)
-                        .lineLimit(1)
-                } else if isFallback {
-                    Text("其他分类不合适时自动归入")
-                        .font(Palette.sans(11.5))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                }
+            HStack(spacing: 6) {
+                if isFallback { LineIcon(.lock, size: 13, weight: 2) }
+                Text(name).lineLimit(1)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isFallback ? Palette.sidebar.opacity(0.6) : isEditing ? Palette.elevated : Palette.index)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .strokeBorder(isEditing ? Palette.green : Palette.line, lineWidth: isEditing ? 1.5 : 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
-        .buttonStyle(.plain)
-        .pointer()
-        .popover(
-            isPresented: Binding(
-                get: { editingCategoryId == row.id },
-                set: { if !$0 && editingCategoryId == row.id { editingCategoryId = nil } }
-            ),
-            attachmentAnchor: .rect(.bounds),
-            arrowEdge: .bottom
-        ) {
-            categoryEditPopover(id: row.id, isFallback: isFallback)
+        .buttonStyle(ChipStyle(selected: editingCategoryId == row.id))
+        .help(row.note.trimmed.isEmpty ? (isFallback ? "其他分类不合适时自动归入" : "点击编辑") : row.note)
+        .accessibilityLabel(isFallback ? "\(name)，兜底分类" : name)
+        .popover(isPresented: Binding(
+            get: { editingCategoryId == row.id },
+            set: { if !$0 && editingCategoryId == row.id { editingCategoryId = nil } }
+        ), arrowEdge: .bottom) {
+            categoryEditor(id: row.id, isFallback: isFallback)
         }
     }
 
-    private func categoryEditPopover(id: UUID, isFallback: Bool) -> some View {
+    private func categoryEditor(id: UUID, isFallback: Bool) -> some View {
         func binding(_ key: WritableKeyPath<JudgmentCategory, String>) -> Binding<String> {
             Binding(
                 get: { draft?.rows.first { $0.id == id }?[keyPath: key] ?? "" },
@@ -679,229 +366,79 @@ struct JudgmentSettingsSection: View {
                 }
             )
         }
-        let noteCount = binding(\.note).wrappedValue.trimmed.unicodeScalars.count
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(isFallback ? "编辑兜底分类" : "编辑分类")
-                    .font(Palette.sans(12.5).weight(.semibold))
-                    .foregroundStyle(Palette.green)
-                Spacer()
-                if draft?.supportsNotes == true {
-                    Text("说明 \(noteCount) / 100 字")
-                        .font(Palette.sans(11))
-                        .foregroundStyle(noteCount > 100 ? Palette.rust : Palette.muted)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("分类名称（1–16 字）").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                TextField("分类名称", text: binding(\.name))
-                    .textFieldStyle(.roundedBorder)
-            }
-
-            if draft?.supportsNotes == true {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("归类说明（选填，告诉模型此分类收什么）").font(Palette.sans(11)).foregroundStyle(Palette.muted)
-                    TextEditor(text: binding(\.note))
-                        .font(Palette.sans(12.5))
-                        .scrollContentBackground(.hidden)
-                        .padding(7)
-                        .frame(height: 68)
-                        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                }
-            }
-
-            HStack {
-                if !isFallback && (draft?.rows.count ?? 0) > 1 {
-                    Button("删除此分类") {
-                        editingCategoryId = nil
-                        draft?.rows.removeAll { $0.id == id }
-                    }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12).weight(.medium))
-                    .foregroundStyle(Palette.rust)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .pointer()
-                }
-                Spacer()
-                Button("完成") { editingCategoryId = nil }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12).weight(.semibold))
-                    .foregroundStyle(Palette.onGreen)
-                    .padding(.horizontal, 12)
-                    .frame(height: 27)
-                    .background(Palette.green, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .pointer()
-            }
-        }
-        .padding(14)
-        .frame(width: 320)
-        .background(Palette.elevated)
-    }
-
-    private var addCategoryPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("添加分类（插在兜底之前）")
-                .font(Palette.sans(12.5).weight(.semibold))
-                .foregroundStyle(Palette.green)
-
-            TextField("新分类名称（1–16 字）", text: $newCategoryName)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(commitNewCategory)
-
-            if draft?.supportsNotes == true {
-                TextField("归类说明（选填，最多 100 字）", text: $newCategoryNote)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit(commitNewCategory)
-            }
-
-            HStack {
-                Spacer()
-                Button("取消") { addingCategory = false }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12))
-                    .foregroundStyle(Palette.muted)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
-                    .pointer()
-                Button("添加") { commitNewCategory() }
-                    .buttonStyle(.plain)
-                    .font(Palette.sans(12).weight(.semibold))
-                    .foregroundStyle(Palette.onGreen)
-                    .padding(.horizontal, 12)
-                    .frame(height: 27)
-                    .background(Palette.green, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .pointer(disabled: newCategoryName.trimmed.isEmpty)
-            }
-        }
-        .padding(14)
-        .frame(width: 300)
-        .background(Palette.elevated)
+        let name = binding(\.name).wrappedValue.trimmed
+        return CategoryEditor(
+            name: binding(\.name), note: binding(\.note), supportsNotes: draft?.supportsNotes == true,
+            duplicate: draft?.rows.contains { $0.id != id && $0.name.trimmed == name } == true,
+            delete: isFallback || (draft?.rows.count ?? 0) <= 1 ? nil : {
+                editingCategoryId = nil
+                draft?.rows.removeAll { $0.id == id }
+            },
+            done: { editingCategoryId = nil })
     }
 
     private func commitNewCategory() {
         let name = newCategoryName.trimmed
-        guard !name.isEmpty, var rows = draft?.rows else { return }
-        guard !rows.contains(where: { $0.name.trimmed == name }) else {
-            message = "已经有「\(name)」这个分类。"
-            addingCategory = false
-            return
-        }
-        let item = JudgmentCategory(name: name, note: newCategoryNote.trimmed)
-        rows.insert(item, at: max(rows.count - 1, 0))
+        guard !name.isEmpty, var rows = draft?.rows, !rows.contains(where: { $0.name.trimmed == name }) else { return }
+        rows.insert(JudgmentCategory(name: name, note: newCategoryNote.trimmed), at: max(rows.count - 1, 0))
         draft?.rows = rows
         newCategoryName = ""
         newCategoryNote = ""
-        message = nil
         addingCategory = false
     }
 
-    // MARK: - Floating Sticky Unsaved Action Bar
+    // MARK: 未保存
 
-    private var stickyUnsavedBar: some View {
+    private var unsavedBar: some View {
         let problem = draft?.problem
-        return HStack(spacing: 0) {
-            HStack(spacing: 10) {
-                if let problem {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.rust)
-                    Text(problem)
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(Palette.rust)
-                        .lineLimit(1)
-                } else {
-                    Circle().fill(Palette.orange).frame(width: 7, height: 7)
-                    Text("有未保存的修改")
-                        .font(Palette.sans(12.5).weight(.semibold))
-                        .foregroundStyle(Palette.ink)
-                    Text("· 仅影响之后的提炼")
-                        .font(Palette.sans(11.5))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    draft = loaded
-                    message = nil
-                    expandedDimensionId = nil
-                } label: {
-                    Text("撤销修改")
-                        .font(Palette.sans(12).weight(.medium))
-                        .foregroundStyle(Palette.ink)
-                        .padding(.horizontal, 11)
-                        .frame(height: 30)
-                        .background(Palette.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.line, lineWidth: 1))
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .pointer(disabled: saving)
-
-                Button {
-                    Task { await save() }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(saving ? "保存中…" : "保存配置")
-                            .font(Palette.sans(12).weight(.semibold))
-                        if !saving {
-                            Text("⌘S")
-                                .font(.system(size: 10.5, weight: .medium))
-                                .opacity(0.75)
-                        }
-                    }
-                    .foregroundStyle(Palette.onGreen)
-                    .padding(.horizontal, 13)
-                    .frame(height: 30)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(problem != nil || saving ? Palette.muted.opacity(0.45) : Palette.green)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut("s", modifiers: .command)
-                .pointer(disabled: problem != nil || saving)
+        return HStack(spacing: 8) {
+            if let problem {
+                FailureLabel(problem, size: 13)
+            } else {
+                Text("改了还没保存，只影响以后的提炼").font(.ui(13.5))
             }
-            .padding(.horizontal, 14)
+            Spacer(minLength: 8)
+            ActionButton(title: "撤销修改", face: .quiet) {
+                draft = loaded
+                notice = nil
+                expandedDimensionId = nil
+            }
+            .disabled(saving)
+            Button {
+                Task { await save() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(saving ? "保存中…" : "保存")
+                    if !saving { KeyCap("⌘S") }
+                }
+                .fixedSize()
+            }
+            .buttonStyle(PaperStyle(face: .solid))
+            .keyboardShortcut("s", modifiers: .command)
+            .disabled(problem != nil || saving)
         }
-        .frame(height: 52)
-        .background(
-            LinearGradient(colors: [Palette.elevated, Palette.unsavedFade], startPoint: .top, endPoint: .bottom),
-            in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Palette.orange.opacity(0.42), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .shadow(color: Color.black.opacity(0.14), radius: 18, y: 8)
+        .padding(.leading, 18)
+        .padding(.trailing, 8)
+        .padding(.vertical, 8)
+        .background(Palette.mint, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .environment(\.onTintedSurface, true)
     }
 
-    // MARK: - Empty / Loading Notices
+    // MARK: 没连服务器、读不到
 
     private var unpairedNotice: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 24, weight: .light))
-                .foregroundStyle(Palette.green.opacity(0.75))
-            Text("配对个人服务器后可自定义判断维度与分类")
-                .font(Palette.title(18))
-                .foregroundStyle(Palette.green)
-            Text("判断规则保存在个人服务器上，Mac 与 Android 共用同一套提炼标准。")
-                .font(Palette.sans(12.5))
-                .foregroundStyle(Palette.muted)
-            ActionButton(title: "前往同步与设备配对", face: .solid) {
-                store.settingsTab = .sync
-            }
-            .padding(.top, 4)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("连上服务器后才能改").font(.ui(13.5, .semibold))
+            Text("这些规则存在服务器上，手机和 Mac 用同一套。")
+                .font(.ui(13)).foregroundStyle(Palette.body)
+            ActionButton(title: "去连接", height: .small) { store.settingsTab = .sync }
+                .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(.field)
+        .padding(.horizontal, 28)
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var loadingNotice: some View {
@@ -909,11 +446,12 @@ struct JudgmentSettingsSection: View {
             if loading {
                 ProgressView().controlSize(.small)
                 Text("正在读取服务器配置…")
-                    .font(Palette.sans(13))
-                    .foregroundStyle(Palette.muted)
+                    .font(.ui(13))
+                    .foregroundStyle(Palette.sub)
             } else {
-                FailureLabel(message ?? "暂时读不到服务器设置。", size: 13)
-                ActionButton(title: "重新读取", face: .line) {
+                FailureLabel(notice?.detail ?? "暂时读不到服务器设置。", size: 13)
+                Text("读到之前不能修改。").font(.ui(12)).foregroundStyle(Palette.sub)
+                ActionButton(title: "重新读取", face: .outlined) {
                     Task { await load() }
                 }
             }
@@ -925,36 +463,160 @@ struct JudgmentSettingsSection: View {
     // MARK: - Networking
 
     private func load() async {
-        guard let api = store.api else { loaded = nil; draft = nil; return }
+        #if DEBUG
+        if SetBoard.current.judgment != nil { return }
+        #endif
+        guard !loading, let api = store.api else { return }
         loading = true
         defer { loading = false }
         do {
-            let config = JudgmentConfig(try await api.request("GET", "/settings"))
+            let response = try await api.request("GET", "/settings")
+            guard !Task.isCancelled, store.api?.token == api.token, store.api?.base == api.base else { return }
+            let config = JudgmentConfig(response)
+            let keepDraft = isDirty
             loaded = config
-            draft = config
-            message = nil
+            if !keepDraft { draft = config; notice = nil }
         } catch {
-            message = "读取设置失败。\(error.localizedDescription)"
+            guard !Task.isCancelled, store.api?.token == api.token, store.api?.base == api.base else { return }
+            notice = JudgmentNotice(title: "读取设置失败", detail: "读取设置失败。\(error.localizedDescription)")
         }
     }
 
     private func save() async {
-        guard let api = store.api, let draft, draft.problem == nil else { return }
+        guard !saving, !loading, let api = store.api, let draft, draft.problem == nil else { return }
         saving = true
         defer { saving = false }
         do {
             let result = try await api.request("PATCH", "/settings", draft.patch, id: UUID())
+            guard store.api?.token == api.token, store.api?.base == api.base else { return }
             let config = JudgmentConfig(result)
             loaded = config
             self.draft = config
-            message = nil
+            notice = nil
             store.notice = "判断与分类配置已保存。"
         } catch {
-            message = "保存失败。\(error.localizedDescription)"
-            if "\(error.localizedDescription)".contains("另一台设备") {
-                await load()
-                message = "设置已在另一台设备上修改，已载入最新版本，请重新编辑。"
+            guard store.api?.token == api.token, store.api?.base == api.base else { return }
+            if let failure = error as? ServerFailure, failure.code == "version_conflict",
+               let current = JudgmentConfig(failure.details.object("current")) {
+                loaded = current
+                self.draft = current
+                notice = .changedElsewhere
+            } else {
+                notice = JudgmentNotice(title: "没有保存", detail: error.localizedDescription)
             }
+        }
+    }
+}
+
+// MARK: - 分类编辑浮层
+
+struct CategoryEditor: View {
+    @Binding var name: String
+    @Binding var note: String
+    let supportsNotes: Bool
+    let duplicate: Bool
+    /// 兜底分类不能删。
+    let delete: (() -> Void)?
+    let done: () -> Void
+
+    var body: some View {
+        CategoryForm(title: delete == nil ? "兜底分类" : "分类", name: $name, note: $note,
+                     supportsNotes: supportsNotes, duplicate: duplicate, submit: done) {
+            if let delete {
+                ActionButton(title: "删除", icon: .trash, face: .danger, height: .small, action: delete)
+            }
+            Spacer()
+            ActionButton(title: "好了", face: .solid, height: .small, action: done)
+        }
+    }
+}
+
+struct NewCategoryEditor: View {
+    @Binding var name: String
+    @Binding var note: String
+    let supportsNotes: Bool
+    let duplicate: Bool
+    let cancel: () -> Void
+    let add: () -> Void
+
+    var body: some View {
+        CategoryForm(title: "加一类，排在最后一类前面", name: $name, note: $note,
+                     supportsNotes: supportsNotes, duplicate: duplicate, submit: add) {
+            Spacer()
+            ActionButton(title: "取消", face: .quiet, height: .small, action: cancel)
+            ActionButton(title: "添加", face: .solid, height: .small, action: add)
+                .disabled(name.trimmed.isEmpty || duplicate)
+        }
+    }
+}
+
+private struct CategoryForm<Actions: View>: View {
+    let title: String
+    @Binding var name: String
+    @Binding var note: String
+    let supportsNotes: Bool
+    let duplicate: Bool
+    let submit: () -> Void
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        let noteCount = note.trimmed.unicodeScalars.count
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.ui(13.5, .semibold))
+            SettingsField(prompt: "分类名称，1 到 16 个字", text: $name,
+                          invalid: duplicate || name.trimmed.count > 16)
+                .onSubmit(submit)
+                .accessibilityLabel("分类名称")
+            if duplicate {
+                FailureLabel("已经有「\(name.trimmed)」这一类了", size: 12)
+            }
+            if supportsNotes {
+                SettingsField(prompt: "归类说明，选填，告诉模型这一类收什么", text: $note,
+                              invalid: noteCount > 100, lines: 2...4)
+                    .accessibilityLabel("归类说明")
+                Text("\(noteCount) / 100 字")
+                    .font(.ui(12))
+                    .foregroundStyle(noteCount > 100 ? Palette.rust : Palette.sub)
+            }
+            HStack(spacing: 6, content: actions)
+                .padding(.top, 4)
+        }
+        .padding(16)
+        .frame(width: 300)
+        .background(Palette.raised)
+        .foregroundStyle(Palette.ink)
+    }
+}
+
+/// 标签按内容宽度排，放不下换行。
+private struct ChipFlow: Layout {
+    let spacing: CGFloat
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
+        var points: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, used: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += line + spacing
+                line = 0
+            }
+            points.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            used = max(used, x - spacing)
+            line = max(line, size.height)
+        }
+        return (points, CGSize(width: used, height: y + line))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(subviews, width: proposal.width ?? .infinity).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, point) in zip(subviews, arrange(subviews, width: bounds.width).points) {
+            view.place(at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y), proposal: .unspecified)
         }
     }
 }

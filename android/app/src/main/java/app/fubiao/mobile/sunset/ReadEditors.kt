@@ -76,7 +76,8 @@ private class ReadingDraft(private val prefs: SharedPreferences, private val pre
 
 @Composable
 private fun readingDraft(app: AppState, key: String): ReadingDraft = remember(app, key) {
-    ReadingDraft(app.context.getSharedPreferences("reading_drafts", Context.MODE_PRIVATE), "$key:")
+    val prefsName = SpaceLayout.of(app.context, app.store.space).readingDraftsPrefsName
+    ReadingDraft(app.context.getSharedPreferences(prefsName, Context.MODE_PRIVATE), "$key:")
 }
 
 /** 跟着光标滚：键盘升起、山脚让位后，正在写的那一行仍看得见。 */

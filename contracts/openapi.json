@@ -517,6 +517,560 @@
     }
    }
   },
+  "/v1/auth/email/code": {
+   "post": {
+    "tags": [
+     "账号"
+    ],
+    "summary": "Email Code",
+    "operationId": "email_code_v1_auth_email_code_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EmailCodeIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "202": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EmailCodeOut"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Unauthorized",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not Found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "410": {
+      "description": "Gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Request Entity Too Large",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Unprocessable Entity",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Too Many Requests",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Service Unavailable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/auth/email/verify": {
+   "post": {
+    "tags": [
+     "账号"
+    ],
+    "summary": "Email Verify",
+    "operationId": "email_verify_v1_auth_email_verify_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EmailVerifyIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EmailVerifyOut"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Bad Request",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Unauthorized",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Forbidden",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Not Found",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Conflict",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "410": {
+      "description": "Gone",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "413": {
+      "description": "Request Entity Too Large",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Unprocessable Entity",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Too Many Requests",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Service Unavailable",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/account": {
+   "get": {
+    "tags": [
+     "账号"
+    ],
+    "summary": "Account",
+    "operationId": "account_v1_account_get",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Account"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/account/delete": {
+   "post": {
+    "tags": [
+     "账号"
+    ],
+    "summary": "Account Delete",
+    "operationId": "account_delete_v1_account_delete_post",
+    "parameters": [
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/AccountDeleteIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/AccountDeleteOut"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
   "/v1/devices": {
    "get": {
     "tags": [
@@ -2633,6 +3187,179 @@
       "application/json": {
        "schema": {
         "$ref": "#/components/schemas/ResolveIn"
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Successful Response",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Item"
+        }
+       }
+      }
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Bad Request"
+     },
+     "401": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unauthorized"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Forbidden"
+     },
+     "404": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Not Found"
+     },
+     "409": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Conflict"
+     },
+     "410": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Gone"
+     },
+     "413": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Request Entity Too Large"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Unprocessable Entity"
+     },
+     "429": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Too Many Requests"
+     },
+     "503": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ErrorOut"
+        }
+       }
+      },
+      "description": "Service Unavailable"
+     }
+    }
+   }
+  },
+  "/v1/items/{item_id}/processing-consent": {
+   "post": {
+    "tags": [
+     "条目"
+    ],
+    "summary": "Item Processing Consent",
+    "operationId": "item_processing_consent_v1_items__item_id__processing_consent_post",
+    "parameters": [
+     {
+      "name": "item_id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "title": "Item Id"
+      }
+     },
+     {
+      "name": "idempotency-key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "format": "uuid",
+       "description": "操作 ID，重试时保持不变",
+       "title": "Idempotency-Key"
+      },
+      "description": "操作 ID，重试时保持不变"
+     },
+     {
+      "name": "authorization",
+      "in": "header",
+      "required": false,
+      "schema": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "description": "Bearer 设备令牌",
+       "title": "Authorization"
+      },
+      "description": "Bearer 设备令牌"
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ProcessingConsentIn"
        }
       }
      }
@@ -9973,6 +10700,144 @@
  },
  "components": {
   "schemas": {
+   "Account": {
+    "properties": {
+     "account_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Account Id"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     },
+     "plan": {
+      "type": "string",
+      "title": "Plan"
+     },
+     "limits": {
+      "$ref": "#/components/schemas/AccountAmounts"
+     },
+     "used": {
+      "$ref": "#/components/schemas/AccountAmounts"
+     },
+     "daily_resets_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Daily Resets At"
+     },
+     "monthly_resets_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Monthly Resets At"
+     },
+     "monthly_allowance_used_up": {
+      "type": "boolean",
+      "title": "Monthly Allowance Used Up"
+     },
+     "service_paused": {
+      "type": "boolean",
+      "title": "Service Paused"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "account_id",
+     "email",
+     "plan",
+     "limits",
+     "used",
+     "daily_resets_at",
+     "monthly_resets_at",
+     "monthly_allowance_used_up",
+     "service_paused"
+    ],
+    "title": "Account"
+   },
+   "AccountAmounts": {
+    "properties": {
+     "daily_model_calls": {
+      "type": "integer",
+      "title": "Daily Model Calls"
+     },
+     "daily_social_calls": {
+      "type": "integer",
+      "title": "Daily Social Calls"
+     },
+     "monthly_transcribe_minutes": {
+      "type": "integer",
+      "title": "Monthly Transcribe Minutes"
+     },
+     "storage_bytes": {
+      "type": "integer",
+      "title": "Storage Bytes"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "daily_model_calls",
+     "daily_social_calls",
+     "monthly_transcribe_minutes",
+     "storage_bytes"
+    ],
+    "title": "AccountAmounts"
+   },
+   "AccountDeleteIn": {
+    "properties": {
+     "confirm": {
+      "type": "string",
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Confirm"
+     },
+     "email": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 254
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Email"
+     }
+    },
+    "type": "object",
+    "required": [
+     "confirm"
+    ],
+    "title": "AccountDeleteIn"
+   },
+   "AccountDeleteOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "const": "deleted",
+      "title": "Status"
+     },
+     "account_id": {
+      "type": "string",
+      "title": "Account Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "status",
+     "account_id"
+    ],
+    "title": "AccountDeleteOut"
+   },
    "AgentRef": {
     "properties": {
      "id": {
@@ -10476,6 +11341,41 @@
      },
      "limits": {
       "$ref": "#/components/schemas/Limits"
+     },
+     "processing_policy": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "storage_only_v1"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Policy"
+     },
+     "storage_only_attachments": {
+      "type": "boolean",
+      "title": "Storage Only Attachments",
+      "default": false
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
+     },
+     "processing_providers": {
+      "items": {
+       "$ref": "#/components/schemas/ProcessingProvider"
+      },
+      "type": "array",
+      "title": "Processing Providers"
      }
     },
     "additionalProperties": false,
@@ -11059,9 +11959,22 @@
       "enum": [
        "android",
        "macos",
+       "ios",
        "other"
       ],
       "title": "Platform"
+     },
+     "expected_server_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Expected Server Id"
      },
      "app_version": {
       "anyOf": [
@@ -11078,6 +11991,17 @@
      "timezone": {
       "type": "string",
       "title": "Timezone"
+     },
+     "account_isolation": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Account Isolation"
      }
     },
     "type": "object",
@@ -11102,6 +12026,18 @@
      "server_id": {
       "type": "string",
       "title": "Server Id"
+     },
+     "account_id": {
+      "anyOf": [
+       {
+        "type": "string",
+        "format": "uuid"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Account Id"
      }
     },
     "additionalProperties": false,
@@ -12003,6 +12939,117 @@
     "type": "object",
     "title": "DraftSourceIn"
    },
+   "EmailCodeIn": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 254,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "invite_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Invite Code"
+     }
+    },
+    "type": "object",
+    "required": [
+     "email"
+    ],
+    "title": "EmailCodeIn"
+   },
+   "EmailCodeOut": {
+    "properties": {
+     "status": {
+      "type": "string",
+      "title": "Status"
+     },
+     "expires_in": {
+      "type": "integer",
+      "title": "Expires In"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "status",
+     "expires_in"
+    ],
+    "title": "EmailCodeOut"
+   },
+   "EmailVerifyIn": {
+    "properties": {
+     "email": {
+      "type": "string",
+      "maxLength": 254,
+      "minLength": 3,
+      "title": "Email"
+     },
+     "code": {
+      "type": "string",
+      "maxLength": 16,
+      "minLength": 1,
+      "title": "Code"
+     },
+     "invite_code": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Invite Code"
+     }
+    },
+    "type": "object",
+    "required": [
+     "email",
+     "code"
+    ],
+    "title": "EmailVerifyIn"
+   },
+   "EmailVerifyOut": {
+    "properties": {
+     "code": {
+      "type": "string",
+      "title": "Code"
+     },
+     "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "title": "Expires At"
+     },
+     "pairing_uri": {
+      "type": "string",
+      "title": "Pairing Uri"
+     },
+     "account_id": {
+      "type": "string",
+      "format": "uuid",
+      "title": "Account Id"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "code",
+     "expires_at",
+     "pairing_uri",
+     "account_id"
+    ],
+    "title": "EmailVerifyOut"
+   },
    "ErrorBody": {
     "properties": {
      "code": {
@@ -12238,6 +13285,37 @@
       "type": "string",
       "format": "date-time",
       "title": "Time"
+     },
+     "supported_platforms": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "string",
+         "enum": [
+          "android",
+          "macos",
+          "ios",
+          "other"
+         ]
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Supported Platforms"
+     },
+     "login_method": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Login Method"
      }
     },
     "additionalProperties": false,
@@ -12373,6 +13451,29 @@
    },
    "Item": {
     "properties": {
+     "processing_policy": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "storage_only_v1"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Policy"
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
+     },
      "id": {
       "type": "string",
       "format": "uuid",
@@ -12667,6 +13768,30 @@
        }
       ],
       "title": "Type"
+     },
+     "processing_policy": {
+      "anyOf": [
+       {
+        "type": "string",
+        "const": "storage_only_v1"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Policy"
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
      },
      "text": {
       "type": "string",
@@ -13349,6 +14474,18 @@
       "type": "array",
       "maxItems": 20,
       "title": "Attachments"
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
      }
     },
     "type": "object",
@@ -13660,6 +14797,76 @@
     ],
     "title": "Processing"
    },
+   "ProcessingConsentIn": {
+    "properties": {
+     "processing_scope": {
+      "type": "string",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Processing Scope"
+     }
+    },
+    "type": "object",
+    "required": [
+     "processing_scope"
+    ],
+    "title": "ProcessingConsentIn"
+   },
+   "ProcessingProvider": {
+    "properties": {
+     "purpose": {
+      "type": "string",
+      "title": "Purpose"
+     },
+     "provider": {
+      "type": "string",
+      "title": "Provider"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "location": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Location"
+     },
+     "data_sent": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Data Sent"
+     }
+    },
+    "additionalProperties": false,
+    "type": "object",
+    "required": [
+     "purpose",
+     "provider",
+     "model",
+     "location",
+     "data_sent"
+    ],
+    "title": "ProcessingProvider"
+   },
    "Question": {
     "properties": {
      "id": {
@@ -13822,6 +15029,18 @@
       "type": "string",
       "title": "Timezone",
       "default": "Asia/Taipei"
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
      }
     },
     "type": "object",
@@ -14630,6 +15849,18 @@
        }
       ],
       "title": "Reply Id"
+     },
+     "processing_scope": {
+      "anyOf": [
+       {
+        "type": "string",
+        "maxLength": 64
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Processing Scope"
      }
     },
     "type": "object",

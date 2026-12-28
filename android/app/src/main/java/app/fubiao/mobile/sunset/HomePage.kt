@@ -52,6 +52,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
@@ -137,6 +139,8 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
     }
 
     var writingOpen by rememberSaveable { mutableStateOf(false) }
+    // 写字面板或键盘盖住提示，就当它没了，照常上传。
+    LaunchedEffect(writingOpen, imeVisible) { if (writingOpen || imeVisible) app.dismissVoiceReceipt() }
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     var rescheduleTarget by remember { mutableStateOf<JSONObject?>(null) }
     var relationSheet by remember { mutableStateOf<HomeRelationCard?>(null) }
@@ -154,6 +158,7 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
     // 离开首页时收起「今天的提醒都完成了」
     DisposableEffect(Unit) {
         onDispose {
+            app.landing = false
             justDone = null
             justDoneUndo = null
         }
@@ -176,6 +181,9 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
     var deferredLandId by remember { mutableStateOf("") }
     var landedId by remember { mutableStateOf("") }
     val voiceButtonCenter = remember { arrayOf(Offset.Zero) }
+    // 松手时滑块或按钮的位置；没有时从声波键起飞。
+    val releaseSpot = remember { arrayOf(Offset.Zero) }
+    var flyThink by remember { mutableStateOf(false) }
     val listTopLeftInRoot = remember { arrayOf(Offset.Zero) }
     var flyingActive by remember { mutableStateOf(false) }
     var flyStart by remember { mutableStateOf(Offset.Zero) }
@@ -578,6 +586,8 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
             )
             val dest = landingPoint(targetTab, slotKey, skipSeaRow = !becomesSea)
             val canFly = !motionOff() && hasSlot && launchFrom != Offset.Zero
+            // 会思考的圆里是星，只存着的是声波。
+            flyThink = record != null && record.str("audio_id").isNotBlank() && record.str("processing_mode") == "think"
             if (canFly) {
                 flyStart = launchFrom
                 flyTarget = dest
@@ -594,6 +604,7 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                             // 圆点落定那一刻浮标沉一下。
                             if (!landed && value >= TideMotion.FlyGlideEndMs) {
                                 landed = true
+                                app.landing = false
                                 buoy.saved()
                             }
                         }
@@ -608,16 +619,26 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                 deferredLandId = ""
                 buoy.saved()
             }
+            app.landing = false
             delay(900)
             if (landedId == newId) landedId = ""
         }
     }
 
     suspend fun keepVoice(audioId: String, duration: Long): Boolean {
-        val saved = pending.keep(audioId, duration)
+        // 录音提示等圆点落定再升起。
+        app.landing = true
+        var saved = false
+        try {
+            saved = pending.keep(audioId, duration)
+        } finally {
+            if (!saved) app.landing = false
+        }
         if (saved) {
             val createdKind = Kind.from(app.store.record(audioId)?.str("type").orEmpty().ifBlank { Kind.idea.name })
-            landNewRecord(audioId, createdKind, launchFrom = voiceButtonCenter[0])
+            val from = releaseSpot[0].takeIf { it != Offset.Zero } ?: voiceButtonCenter[0]
+            releaseSpot[0] = Offset.Zero
+            landNewRecord(audioId, createdKind, launchFrom = from)
         }
         return saved
     }
@@ -650,8 +671,12 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
     val tabsScroll = rememberScrollState()
 
     val isQuietHeight = !isBlankHome && seaHeadline.compact
-    val basePaperTopDp = (if (isQuietHeight) SeaPaperTopQuietDp else SeaPaperTopTallDp) +
-        (statusTop - 36.dp).coerceAtLeast(0.dp)
+    val configScreenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+    val basePaperTopDp = if (isQuietHeight) {
+        quietPaperTopDp(configScreenWidthDp, statusTop)
+    } else {
+        SeaPaperTopTallDp + (statusTop - 36.dp).coerceAtLeast(0.dp)
+    }
     val measuredHeadlineDp = with(density) { headlineHeightPx.toDp() }
     val hasMoreChip = !isBlankHome && seaHeadline.moreCount > 0
     val largeFont = density.fontScale > 1.25f
@@ -796,6 +821,11 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                 onConfirmProposed = ::confirmProposedFromRow,
                 onReschedule = { rec -> rescheduleTarget = rec },
                 geometry = seaGeometry,
+                onMore = { id, anchor ->
+                    app.data.records.firstOrNull { it.str("id") == id }?.let { record ->
+                        app.rowMenu = RowMenuTarget(id, anchor) { completeTodoFromHeadline(record) }
+                    }
+                },
                 onUndoJustDone = {
                     val done = justDone ?: return@HomeSeaHeadline
                     val token = justDoneUndo ?: return@HomeSeaHeadline
@@ -852,6 +882,8 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                     HomeEmptyWelcome(
                         paired = data.paired,
                         onPickKind = { kind -> openWritingFor(kind = kind) },
+                        onEmailLogin = { app.go("login") },
+                        onConnectServer = { app.go("scan") },
                     )
                 }
             } else {
@@ -1033,6 +1065,10 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                                                 onComplete = { completeTodoFromCircle(record, entry.section) },
                                                 onReopen = { reopenTodoFromCircle(record) },
                                                 onConfirmTime = { confirmProposedFromRow(record, row.proposedAt, row.proposedZone) },
+                                                onMore = { anchor ->
+                                                    if (writingOpen) closeWritingPanel()
+                                                    else app.rowMenu = RowMenuTarget(id, anchor) { completeTodoFromCircle(record, entry.section) }
+                                                },
                                             )
                                             if (showRelationBelow && homeRelation != null) {
                                                 HomeRelationInlineCard(
@@ -1149,11 +1185,8 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
 
         // Layer 6：半屏录音面板（海面上的时间仍看得见）
         val draft = app.quick.draft
-        val voiceKind = writeKind(draft)
-        val voiceThink = !draft.thinkOff && app.data.everPaired
         val voiceBanner = voiceCaptureBannerText(
-            kind = voiceKind,
-            thinkActive = voiceThink,
+            kind = writeKind(draft),
             cancelling = app.recorder.cancelling,
             tapped = sun.toggled,
         )
@@ -1162,6 +1195,9 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
             banner = voiceBanner,
             modifier = Modifier.zIndex(6f),
             tapped = sun.toggled,
+            choice = app.data.everPaired,
+            kindNote = voiceKindNote(draft),
+            launchFrom = { releaseSpot[0] = it },
             onFinish = { cancel ->
                 app.recorder.finishOrCancel(cancel)
                 sun.toggled = false
@@ -1177,6 +1213,7 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
             val landingKeyEnd = ":$landedId"
             val radiusPx = with(density) { 22.dp.toPx() }
             val barStrokePx = with(density) { 1.8.dp.toPx() }
+            val starPainter = painterResource(R.drawable.fubiao_star)
             Canvas(Modifier.fillMaxSize().zIndex(7f)) {
                 // 新行露面后改追它自己的底板。
                 val own = app.libraryLists.getValue(flyTab).layoutInfo.visibleItemsInfo.firstOrNull {
@@ -1192,6 +1229,12 @@ internal fun HomePage(app: AppState, sun: VoiceKeyState) {
                 if (frame.alpha > 0.001f) {
                     val r = radiusPx * frame.scale
                     drawCircle(color = fillColor, radius = r, center = frame.center, alpha = frame.alpha)
+                    if (flyThink) {
+                        translate(frame.center.x - r / 2, frame.center.y - r / 2) {
+                            with(starPainter) { draw(Size(r, r), alpha = frame.alpha, colorFilter = ColorFilter.tint(onFillColor)) }
+                        }
+                        return@Canvas
+                    }
                     val span = r * 1.05f
                     val step = span / 4f
                     val heights = floatArrayOf(0.18f, 0.34f, 0.46f, 0.34f, 0.18f)
@@ -1483,6 +1526,7 @@ private fun HomeCollapsedInputBar(
                             enabled = true,
                             controller = app.recorder,
                             holdDelayMs = INPUT_HOLD_DELAY_MS,
+                            choice = app.data.everPaired,
                             onShortTap = { onOpenWriting(false) },
                             onBeforeStart = {},
                             onRecorded = { audioId, duration ->
@@ -1548,6 +1592,7 @@ private fun HomeCollapsedInputBar(
                                 height = 46.dp,
                                 onTyping = { onOpenWriting(false) },
                                 onCancelled = onVoiceCancelled,
+                                choice = app.data.everPaired,
                             )
                             if (!app.recorder.recording) {
                                 Row(
@@ -1581,6 +1626,7 @@ private fun HomeCollapsedInputBar(
                             height = 46.dp,
                             onTyping = { onOpenWriting(false) },
                             onCancelled = onVoiceCancelled,
+                            choice = app.data.everPaired,
                         )
                     }
                 }
@@ -1957,7 +2003,7 @@ internal fun syncLine(app: AppState): String? {
     val data = app.data
     val waiting = data.queue.map { it.target }.distinct().size
     return when {
-        data.conflicts.isNotEmpty() -> "有 ${data.conflicts.size} 页两边改得不一样"
+        data.conflicts.isNotEmpty() -> conflictLine(data.conflicts.size, data.gone.size)
         data.queue.any { it.error.isNotBlank() } -> "有内容没传上去"
         !data.everPaired -> null
         !data.paired -> "要重新连接服务器"

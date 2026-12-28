@@ -107,14 +107,85 @@ proxy_set_header Host $http_host;
 
 能在你电脑上执行命令的 Agent 与你同权，这套授权防的是误操作和经由 MCP 的越权。
 
-## 备份与恢复
+## 多用户模式
+
+设置 `SHIYE_MULTI_USER=true` 后，每个用户在同一个 PostgreSQL 里有自己的 schema，附件和缩略图放在 `data_dir/users/<用户编号>/`。账号、邀请、等级和费用账目放在 `control` schema，不存收录内容。向量模型缓存和 `cache.key` 全站共用（验证码的服务端密钥也由它派生）。默认不设置，单人模式的行为、数据和已配对设备都不变。隐私政策公开页面见 `GET /privacy`（正文位于 `docs/privacy-policy.md` 并随镜像内置）。
+
+两种模式不能共用数据库：请用空数据库开启。数据库里已有单人数据时多用户模式拒绝启动和迁移，反过来也一样。
+
+### 启动要求
+
+- 每个启用的付费服务都要配单价（美元），缺一项 `api` 和 `worker` 就拒绝启动：
+
+  | 启用的服务 | 需要的配置 |
+  |---|---|
+  | `SHIYE_AI_PROVIDER=openai_compatible` | `SHIYE_AI_PRICE_INPUT`、`SHIYE_AI_PRICE_OUTPUT`（每百万 token） |
+  | 识图用另一个模型或地址 | `SHIYE_VISION_PRICE_INPUT`、`SHIYE_VISION_PRICE_OUTPUT` |
+  | `SHIYE_STT_PROVIDER=openai_compatible` | `SHIYE_STT_PRICE_PER_MINUTE` |
+  | `SHIYE_SOCIAL_PROVIDER=tikhub` | `SHIYE_SOCIAL_PRICE_PER_CALL`（按你实际调用的最贵接口填） |
+  | `SHIYE_EMBED_PROVIDER=openai_compatible` | `SHIYE_EMBED_PRICE_INPUT`（每百万 token） |
+
+- 不能设置 `SHIYE_FETCH_ALLOW_PRIVATE_HOSTS`。
+- `SHIYE_FETCH_PROXY_HOSTS` 里**不要加内网主机**：这些主机经代理访问，不做公网地址校验，任何用户都能借它访问。
+
+### 邮箱登录
+
+配置 `SHIYE_SMTP_HOST`、`SHIYE_SMTP_PORT`（默认 465）、`SHIYE_SMTP_SECURITY`（`tls` 默认，或 `starttls`）、`SHIYE_SMTP_USERNAME`、`SHIYE_SMTP_PASSWORD`、`SHIYE_SMTP_FROM`。一定走 TLS，`starttls` 升级失败就不发。没配 SMTP 时登录接口返回不可用。
+
+登录验证码默认用纯文本发出。发件链路通过真实邮箱投递验收后，可设 `SHIYE_LOGIN_EMAIL_FORMAT=html` 启用海景品牌模板。
+
+放在反向代理后面时，用 `SHIYE_TRUSTED_PROXIES`（代理直连过来的 IP 或网段，逗号分隔）让限流看到真实来源。默认不信任任何 `X-Forwarded-For`，此时所有请求在限流上算同一个来源。频率可调：`SHIYE_LOGIN_EMAIL_INTERVAL_SECONDS`（60）、`SHIYE_LOGIN_EMAIL_HOURLY`（5）、`SHIYE_LOGIN_EMAIL_DAILY`（10，自然日）、`SHIYE_LOGIN_IP_HOURLY`（20）、`SHIYE_LOGIN_DAILY`（200，全站发信数）。
+
+### 运营命令
 
 ```sh
-scripts/backup.sh /path/to/backups              # 可在运行时执行，输出备份目录
-scripts/restore.sh /path/to/backups/<备份> --yes  # 覆盖现有数据
+shiye migrate                       # 先迁移公共部分，再逐个迁移用户；失败会指出用户编号，修好后重跑
+shiye invite-add --plan trial --days 14 [--email 邮箱] [--count 3]   # 邀请码只显示这一次
+shiye invite-list                   # 状态，不含邀请码
+shiye invite-revoke <邀请编号>
+shiye user-add [--email 邮箱] [--plan standard]   # 输出用户编号
+shiye user-list                     # 编号、状态、创建时间、等级、邮箱、本月用量
+shiye user-set <用户编号> [--plan …] [--email …] [--disable | --enable]
+shiye user-export <用户编号> <out.zip>   # 导出完整便携 ZIP（0600 权限，不打印正文）
+shiye user-delete <用户编号> --yes  # 彻底注销并清空该用户数据库与附件目录
+shiye plan-list
+shiye plan-set <trial|standard|premium> [--daily-model-calls N] [--monthly-cost-usd X] [--daily-social-calls N] [--monthly-transcribe-minutes N] [--storage-gb X] [--label 名称]
+shiye site-usage [--days 14]        # 本月（或近 N 天）全站费用、各用户费用及活跃用户人均日成本
+shiye preflight [--smtp-to 邮箱] [--strict]  # 上线前配置、迁移、隐私占位与可选 SMTP 自检
+shiye pair-code --user <用户编号>    # 给这个用户的设备配对
+shiye import <export.zip> [--user <用户编号>]  # 无损导入到空自托管库（单人）或空账号（多用户）
 ```
 
-备份含全部收录内容，未加密，请放在受保护的位置。恢复会先校验备份，损坏时不做改动。恢复前的数据保留在数据库 `shiye_before_restore` 和 `/data/attachments.old`，确认无误后再删除。
+`pair-code`、`devices`、`revoke`、`agent-add`、`new-epoch`、`reindex`、`purge-originals`、`usage`、`eval-search`、`import` 在多用户模式下都要带 `--user <用户编号>`。`check-ai` 不属于任何用户，只记全站费用。停用后该用户的请求、任务和提醒推进立即停止（正在跑的任务退回队列），启用后恢复。改等级立即生效，不用重启。
+
+### 额度和费用
+
+- 等级上限见[方案第 3 节](../docs/multi-user-plan.md)。全站每月费用上限 `SHIYE_SITE_MONTHLY_BUDGET_USD`（默认 20），到顶后所有人花钱的处理暂停，下月恢复；收录、全文搜索和提醒照常。天和月按 Asia/Shanghai。
+- 调用前按估价占用额度，返回后换成接口给的费用；接口没给就按单价和用量算；超时、中途断开、5xx、返回无法解析、进程被杀时保留估价。明确没有计费的失败记 0（次数和转写分钟仍计）：连接没建立，或被 408、499 以外的 4xx 拒绝；TikHub 只对返回 200 的请求计费，规则相同。模型请求带 `max_tokens`（`SHIYE_AI_MAX_OUTPUT_TOKENS`，默认 16000），估价按这个输出上限和「一个字算一个输入 token」计算。
+- 超出上限的部分只可能来自单次实际费用高于估价（例如单价填低了），最多是同时进行中的调用数乘以单次超出额。
+
+### 与单人模式的区别
+
+- Obsidian、Basic Memory、`grok_cli`、`pi_cli` 不可用，配置了任何一项会拒绝启动。
+- `SHIYE_GITHUB_TOKEN` 全站共用，建议使用没有私有权限的令牌。即使有权限，也只读取公开仓库。
+- `SHIYE_ADMIN_TOKEN` 无效，配对码只能由命令行、邮箱登录或该用户已配对的设备生成。
+- `SHIYE_AI_MAX_CALLS_PER_DAY` 和 `SHIYE_SOCIAL_MAX_CALLS_PER_DAY` 不起作用，由等级决定。
+- 配对时客户端必须声明支持账号隔离，现有版本的 macOS 和安卓客户端会被拒绝。
+- 密钥无效、余额不足等运营者的问题，用户只看到「暂时不可用」，具体原因在日志里。多用户模式下，提炼没有成功时（包括超额、服务暂时不可用、输出超过上限，以及超时、模型报错、限流、返回无法识别等重试耗尽）会保留原文正文，供之后手动重试，直到提炼成功丢弃或记录被彻底删除。
+- `scripts/backup.sh` 和 `scripts/restore.sh` 自动识别单人与多用户模式；多用户单人恢复用 `scripts/restore-user.sh`，到期备份清理用 `scripts/prune-backups.sh`。
+- `scripts/category_check.py` 只用于单人模式。
+
+## 备份、恢复与迁移
+
+```sh
+scripts/backup.sh /path/to/backups                                # 单人/多用户自动适配，可在运行时执行
+scripts/restore.sh /path/to/backups/<备份> --yes                  # 单人或整站多用户恢复（支持中断续跑）
+scripts/restore-user.sh /path/to/backups/<备份> <user_id> --yes   # 仅恢复单个用户，不触碰其他用户；默认拒绝复活已注销账号（加 --recreate 强制重建并撤销旧设备）
+scripts/prune-backups.sh /path/to/backups --days 30 [--dry-run]   # 清理超过保留天数的 shiye-* 备份目录
+shiye import /path/to/shiye-export.zip                            # 将托管导出的 ZIP 无损导入到全新自托管单人库
+```
+
+备份含全部收录内容，未加密，请放在受保护的位置。恢复会先校验备份，损坏或单/多用户模式不匹配时不做改动。整站恢复前的数据保留在数据库 `shiye_before_restore` 和 `/data/attachments.old`（多用户为 `/data/users.old`），单用户恢复前该用户附件保留在 `/data/users/<hex>.old`，确认无误后再删除。建议通过定时任务每日运行 `scripts/prune-backups.sh <备份根目录> --days 30`，确保注销账号数据在灾备到期后彻底清除。
 
 恢复后：
 
@@ -152,7 +223,10 @@ docker compose up -d --build --wait
 ```sh
 uv run pytest                 # 自带临时 PostgreSQL，不访问外网，不调用真实模型
 uv run ruff check .
-.venv/bin/python scripts/drill.py   # 在独立 compose 项目中演练备份恢复与升级回退
+.venv/bin/python scripts/drill.py   # 在独立 compose 项目中演练单人备份恢复与升级回退
+.venv/bin/python scripts/drill_multi_user.py  # 在独立 compose 项目中演练多用户只读容器、单用户恢复与整站恢复
 ```
+
+`SHIYE_TEST_MULTI=1 uv run pytest` 让整套测试以多用户模式再跑一遍。
 
 本机装有 `basic-memory` 时，测试会对临时目录运行真实命令。`scripts/real_check.py` 用真实模型检查完整流程，会产生模型调用。

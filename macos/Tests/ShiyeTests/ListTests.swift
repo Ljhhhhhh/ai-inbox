@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Shiye
 
@@ -43,7 +44,8 @@ final class ListTests: XCTestCase {
         XCTAssertEqual(title(at(2025, 12, 19)), "2025 年 12 月 19 日")
     }
 
-    func testAllTabPutsWaitingTodosOnTopWithoutRepeating() {
+    /// 原来「需要处理」里的每一条都还找得到：海面、待办页分组、最近收下的行。
+    func testNothingFromTheOldAttentionSectionBecomesUnreachable() {
         let proposed = todo("待确认", .proposed, at(2026, 12, 24, 15))
         let late = todo("晚到期", .scheduled, at(2026, 12, 22, 9))
         let early = todo("早到期", .scheduled, at(2026, 12, 20, 10))
@@ -51,21 +53,22 @@ final class ListTests: XCTestCase {
         let future = todo("今晚", .scheduled, at(2026, 12, 22, 23))
         var old = Entry(kind: .note, title: "旧笔记", originalText: "旧")
         old.createdAt = at(2026, 12, 19)
-        let sections = ListSection.make([proposed, late, early, fourth, future, old], inbox: true, filter: nil,
-                                        expanded: [], now: now, calendar: calendar)
-        XCTAssertEqual(sections.map(\.title), ["需要处理", "今天", "12 月 19 日"])
-        XCTAssertEqual(sections[0].entries.map(\.title), ["早到期", "晚到期", "待确认"])
-        XCTAssertEqual(sections[0].total, 4)
-        XCTAssertEqual(sections[1].entries.map(\.title), ["今晚"])
-        let shown = sections.flatMap(\.entries).map(\.id)
-        XCTAssertEqual(Set(shown).count, shown.count)
-        XCTAssertFalse(shown.contains(fourth.id))
+        let all = [proposed, late, early, fourth, future, old]
+        let sections = ListSection.make(all, inbox: true, filter: nil, expanded: [], now: now, calendar: calendar)
+        XCTAssertEqual(sections.map(\.title), ["今天", "12 月 19 日"])
+        let recent = sections.flatMap(\.entries).map(\.id)
+        XCTAssertEqual(Set(recent).count, recent.count)
+        // 只有海面上写着的那条不重复出现
+        let onSea = SeaPlan.due(all, now: now).first
+        XCTAssertEqual(onSea?.id, early.id)
+        XCTAssertEqual(Set(recent), Set(all.map(\.id)).subtracting([early.id]))
+        // 待办页里到期和待确认各成一组，数目不少
+        let todos = ListSection.make(all, inbox: true, filter: .task, expanded: [], now: now, calendar: calendar)
+        XCTAssertEqual(todos.first { $0.style == .todo(.overdue) }?.entries.map(\.title), ["早到期", "晚到期"])
+        XCTAssertEqual(todos.first { $0.style == .todo(.proposed) }?.total, 2)
+        XCTAssertEqual(Set(todos.flatMap(\.entries).map(\.id)), Set(all.filter { $0.kind == .task }.map(\.id)))
         let rows = ListRow.make(sections)
         XCTAssertEqual(Set(rows.map(\.id)).count, rows.count)
-        XCTAssertTrue(rows.contains(.more(1)))
-        for case .entry(let entry, let showsTime) in rows {
-            XCTAssertEqual(showsTime, !sections[0].entries.contains { $0.id == entry.id })
-        }
         // 归档页只按日期分
         XCTAssertEqual(ListSection.make([early], inbox: false, filter: nil, expanded: [], now: now, calendar: calendar)
             .map(\.style), [.day])
@@ -95,10 +98,11 @@ final class ListTests: XCTestCase {
         func text(_ entry: Entry, failed: Bool = false) -> String {
             RowMeta.make(entry, connected: true, syncFailed: failed, now: now).parts.map(\.text).joined(separator: " · ")
         }
-        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 20, 10))), "已过 2 天 · 20 日 10:00")
-        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 15))), "已过 1 天 · 昨天 15:00")
-        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 23))), "已过 1 天 · 昨天 23:00")
+        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 20, 10))), "20 日 10:00，已过 2 天")
+        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 15))), "昨天 15:00，已过 1 天")
+        XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 21, 23))), "昨天 23:00，已过 1 天")
         XCTAssertEqual(text(todo("", .proposed, at(2026, 12, 24, 15))), "按 24 日 15:00 提醒？")
+        XCTAssertEqual(text(todo("", .proposed, at(2026, 12, 23, 15))), "按明天 15:00 提醒？")
         XCTAssertEqual(text(todo("", .scheduled, at(2026, 12, 22, 23))), "今天 23:00 提醒")
         XCTAssertEqual(text(todo("", .scheduled, at(2027, 1, 3, 9))), "2027 年 1 月 3 日 09:00 提醒")
         XCTAssertEqual(text(todo("", .undated)), "无日期")
@@ -278,23 +282,36 @@ final class ListTests: XCTestCase {
         var note = Entry(kind: .note, title: "新笔记", originalText: "n")
         note.createdAt = Date()
         let due = todo("到期", .scheduled, Date().addingTimeInterval(-3600), created: Date().addingTimeInterval(-86400 * 3))
-        let store = try store([note, due])
+        // 最早到期的那条写在海面上，不在「最近收下」里
+        let onSea = todo("更早到期", .scheduled, Date().addingTimeInterval(-7200), created: Date().addingTimeInterval(-86400 * 4))
+        let store = try store([note, due, onSea])
         store.selection = nil
-        XCTAssertEqual(store.current?.id, due.id)
+        XCTAssertEqual(store.current?.id, note.id)
         XCTAssertTrue(store.moveSelection(1))
+        XCTAssertEqual(store.selection, due.id)
+        store.moveSelection(1)
+        XCTAssertEqual(store.selection, due.id)
+        store.moveSelection(-1)
         XCTAssertEqual(store.selection, note.id)
         store.moveSelection(1)
-        XCTAssertEqual(store.selection, note.id)
-        store.moveSelection(-1)
-        XCTAssertEqual(store.selection, due.id)
-        XCTAssertEqual(store.dueTaskCount(), 1)
+        XCTAssertEqual(store.dueTaskCount(), 2)
 
         store.archive(due)
         XCTAssertEqual(store.archivedUndo, due.id)
-        XCTAssertEqual(store.dueTaskCount(), 0)
+        XCTAssertEqual(store.dueTaskCount(), 1)
         store.undoArchive()
         XCTAssertNil(store.archivedUndo)
         XCTAssertEqual(store.selection, due.id)
+    }
+
+    @MainActor
+    func testTileCompletesOnlyOpenTodos() {
+        XCTAssertEqual(TileAction.of(todo("", .scheduled, now)), .complete)
+        XCTAssertEqual(TileAction.of(todo("", .proposed, now)), .complete)
+        XCTAssertEqual(TileAction.of(todo("", .completed)), .reopen)
+        XCTAssertEqual(TileAction.of(article(read: false)), .open)
+        XCTAssertEqual(TileAction.of(Entry(kind: .idea, title: "", originalText: "")), .open)
+        XCTAssertEqual(TileAction.of(Entry(kind: .note, title: "", originalText: "")), .open)
     }
 
     @MainActor
@@ -330,6 +347,96 @@ final class ListTests: XCTestCase {
         XCTAssertNil(ListArrowKeys.step(keyCode: 125, modifiers: [], editingText: true))
         XCTAssertNil(ListArrowKeys.step(keyCode: 125, modifiers: .command, editingText: false))
         XCTAssertNil(ListArrowKeys.step(keyCode: 36, modifiers: [], editingText: false))
+    }
+
+    @MainActor
+    func testNativeLongListRevealsKeyboardSelectionAfterResizing() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("shiye-list-\(UUID().wire)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let session = AccountSession(rootDirectory: directory)
+        let store = session.store
+        let controller = NSHostingController(rootView: MainView(session: session, store: store, draft: session.captureDraft,
+            voice: session.voice, capture: {}, tryPanel: {}, saveShortcut: { _, _, _ in }))
+        controller.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 780),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 1280, height: 780))
+        defer { window.contentViewController = nil }
+        let host = controller.view
+        XCTAssertTrue(store.transaction { $0.entries = Fixtures.board("many") })
+        XCTAssertGreaterThanOrEqual(store.shownEntries.count, 2000)
+
+        func firstSubview<T: NSView>(_ view: NSView, _ type: T.Type) -> T? {
+            if let match = view as? T { return match }
+            return view.subviews.lazy.compactMap { firstSubview($0, type) }.first
+        }
+        func layout() {
+            host.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+        }
+        func key(_ code: UInt16, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code))
+        }
+        layout()
+        let outline = try XCTUnwrap(firstSubview(host, NSOutlineView.self))
+        let scroll = try XCTUnwrap(outline.enclosingScrollView)
+        XCTAssertGreaterThan(outline.numberOfRows, 2000)
+        let installDeadline = Date().addingTimeInterval(2)
+        while !(scroll.verticalScroller is PaperScroller) && Date() < installDeadline {
+            layout()
+        }
+        XCTAssertEqual(scroll.scrollerStyle, .overlay)
+        XCTAssertTrue(scroll.verticalScroller is PaperScroller)
+        let keys = try XCTUnwrap(firstSubview(host, ListArrowKeys.KeyView.self))
+        let last = Array(store.shownEntries.suffix(2))
+
+        func assertVisible(rowsFromEnd: Int, line: UInt = #line) {
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                layout()
+                // 最后一行是输入条留白，倒数第二行才是最后一条记录。
+                let frame = outline.rect(ofRow: outline.numberOfRows - rowsFromEnd)
+                var unobscured = outline.visibleRect
+                unobscured.origin.y += Fold.tabsHeight
+                unobscured.size.height -= Fold.tabsHeight + 72
+                if unobscured.contains(frame) { return }
+            } while Date() < deadline
+            let frame = outline.rect(ofRow: outline.numberOfRows - rowsFromEnd)
+            XCTFail("Selected row \(frame) is outside the unobscured viewport \(outline.visibleRect); clip \(scroll.contentView.bounds)", line: line)
+        }
+
+        store.select(last[0].id)
+        assertVisible(rowsFromEnd: 3)
+        XCTAssertNil(keys.handle(try key(125)))
+        XCTAssertEqual(store.selection, last[1].id)
+        assertVisible(rowsFromEnd: 2)
+        XCTAssertNil(keys.handle(try key(125)))
+        XCTAssertEqual(store.selection, last[1].id)
+        XCTAssertNotNil(keys.handle(try key(126, flags: .command)))
+        XCTAssertEqual(store.selection, last[1].id)
+
+        // 模拟窗口过渡时 AppKit 换回系统滚动条，首行已回收也要复原纸面样式。
+        scroll.verticalScroller = NSScroller()
+        scroll.scrollerStyle = .legacy
+        window.setContentSize(NSSize(width: 960, height: 560))
+        layout()
+        XCTAssertEqual(window.contentRect(forFrameRect: window.frame).size, NSSize(width: 960, height: 560))
+        XCTAssertNil(keys.handle(try key(126)))
+        XCTAssertEqual(store.selection, last[0].id)
+        assertVisible(rowsFromEnd: 3)
+        XCTAssertEqual(scroll.scrollerStyle, .overlay)
+        XCTAssertTrue(scroll.verticalScroller is PaperScroller)
+
+        let tabsY = Fold.barHeight + Fold.tabsHeight / 2
+        let tabPoint = NSPoint(x: 70, y: host.isFlipped ? tabsY : host.bounds.maxY - tabsY)
+        let hit = try XCTUnwrap(host.hitTest(host.convert(tabPoint, to: host.superview)))
+        XCTAssertFalse(hit.isDescendant(of: scroll), "The native rows must not receive clicks through the pinned tabs")
+        XCTAssertFalse(window.isVisible)
     }
 
     func testExtractionInfoMessagesAreNotErrorsAndPartialUsesActualReason() throws {
@@ -403,5 +510,12 @@ final class ListTests: XCTestCase {
         let failedMeta = RowMeta.make(failedEntry, connected: true, syncFailed: false, now: now)
         XCTAssertTrue(failedMeta.failed)
         XCTAssertEqual(failedMeta.parts.last, RowMeta.Part(text: "提取失败", tone: .rust))
+    }
+
+    @MainActor
+    func testToastDropsOnlyASingleTrailingFullStop() {
+        XCTAssertEqual(MainView.toastText("已存本机。"), "已存本机")
+        XCTAssertEqual(MainView.toastText("没有保存。请再试一次。"), "没有保存。请再试一次。")
+        XCTAssertEqual(MainView.toastText("归档了"), "归档了")
     }
 }

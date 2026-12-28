@@ -2,7 +2,7 @@ import hashlib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from conftest import Api, pair
+from conftest import MULTI, Api, pair
 
 U = lambda: str(uuid.uuid4())  # noqa: E731
 
@@ -21,7 +21,7 @@ def sync(api, cursor="", **kw):
 def test_pairing_lifecycle(http, phone, mac):
     code = phone("POST", "/v1/pairing/codes", expect=201)["code"]
     did = U()
-    body = {"code": code.lower().replace("-", " "), "device_id": did, "device_name": "x", "platform": "other", "timezone": "UTC"}
+    body = {"code": code.lower().replace("-", " "), "device_id": did, "device_name": "x", "platform": "other", "timezone": "UTC", "account_isolation": True}
     first = http.post("/v1/pairing/claim", json=body).json()["token"]
     again = http.post("/v1/pairing/claim", json=body).json()["token"]
     Api(http, first)("GET", "/v1/devices", expect=401)
@@ -39,7 +39,7 @@ def test_expired_code_and_rate_limit(http):
     with db.write() as c:
         code = auth.new_code(c)["code"]
         c.execute("UPDATE pairing_codes SET expires_at = now() - interval '1 second'")
-    b = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC"}
+    b = {"code": code, "device_id": U(), "device_name": "x", "platform": "other", "timezone": "UTC", "account_isolation": True}
     assert http.post("/v1/pairing/claim", json=b).status_code == 403
     codes = [http.post("/v1/pairing/claim", json=b).status_code for _ in range(10)]
     assert codes[-1] == 429
@@ -47,7 +47,8 @@ def test_expired_code_and_rate_limit(http):
 
 def test_auth_required_everywhere(http):
     from shiye.main import app
-    open_ = {"/v1/health", "/v1/ready", "/v1/pairing/claim", "/v1/openapi.json", "/v1/docs"}
+    open_ = {"/v1/health", "/v1/ready", "/v1/pairing/claim", "/v1/auth/email/code", "/v1/auth/email/verify",
+             "/v1/openapi.json", "/v1/docs"}
     for path, ops in app.openapi()["paths"].items():
         if path in open_:
             continue
@@ -58,7 +59,7 @@ def test_auth_required_everywhere(http):
             r = http.request(method, url, headers={"Idempotency-Key": U(), "Upload-Offset": "0"}, json={})
             assert r.status_code == 401, (method, path, r.status_code, r.text)
     admin = http.post("/v1/pairing/codes", headers={"Authorization": "Bearer test-admin-token"})
-    assert admin.status_code == 201
+    assert admin.status_code == (401 if MULTI else 201)  # 多用户模式不接受管理令牌
     assert http.get("/v1/items", headers={"Authorization": "Bearer test-admin-token"}).status_code == 401
 
 
@@ -353,7 +354,7 @@ def test_delete_restore_purge(phone, mac, capture):
     phone("POST", f"/v1/items/{i}/restore", expect=410)
     phone("POST", "/v1/items", b, op=op, expect=410)  # 旧操作重发也不能复活
     with db.tx() as c:
-        for t in [x["tablename"] for x in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]:
+        for t in [x["tablename"] for x in c.execute("SELECT tablename FROM pg_tables WHERE schemaname = current_schema()")]:
             assert not c.execute(f"SELECT 1 FROM {t} t WHERE t::text LIKE '%%绝密%%'").fetchone(), t
 
 

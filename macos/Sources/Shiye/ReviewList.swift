@@ -36,7 +36,7 @@ struct ReviewSection: Identifiable {
             case .proposed: "时间待确认"
             case .undated: "还没有日期"
             case .reread: "值得重读"
-            case .relation: "关联发现"
+            case .relation: "可能有关联"
             }
         }
     }

@@ -23,16 +23,24 @@ internal fun syncedAgo(at: Instant, now: Instant, zone: ZoneId): String {
 
 internal data class SyncStatus(val title: String, val detail: String, val warn: Boolean = false)
 
+/** 有几页等用户选。[gone] 是其中别处删掉的。 */
+internal fun conflictLine(conflicts: Int, gone: Int): String = when (gone) {
+    0 -> "有 $conflicts 页两边改得不一样"
+    conflicts -> "有 $conflicts 页在别处删掉了"
+    else -> "有 $conflicts 页要你选一下"
+}
+
 /** 设置页顶上那两行。[waiting] 是还有改动没传上去的记录数，[synced] 是上次同步离现在多久，没同步过为空。 */
 internal fun syncStatus(paired: Boolean, everPaired: Boolean, recovery: Boolean, online: Boolean, error: String,
-                        conflicts: Int, waiting: Int, synced: String): SyncStatus {
+                        conflicts: Int, waiting: Int, synced: String, gone: Int = 0): SyncStatus {
     val before = if (synced.isBlank()) "" else then(synced, "同步过")
     return when {
         !paired && everPaired -> SyncStatus("需要重新连接", error.ifBlank { "登录已失效，记录都在这台手机里。" }, true)
         !paired -> SyncStatus("只在这台手机上", "还没连服务器，别的设备看不到这些记录。")
         recovery -> SyncStatus("服务器地址没恢复", "记录都在。填回原来的服务器地址，就能接着同步。", true)
         !online -> SyncStatus("手机没有网络", (if (before.isBlank()) "" else "$before，") + "新记的先存在手机里")
-        conflicts > 0 -> SyncStatus("有 $conflicts 页两边改得不一样", "选好之前，两版都留着。", true)
+        conflicts > 0 && gone > 0 -> SyncStatus(conflictLine(conflicts, gone), "选好之前，手机上的内容都留着。", true)
+        conflicts > 0 -> SyncStatus(conflictLine(conflicts, gone), "选好之前，两版都留着。", true)
         // 「部分操作未同步」只是说队列里有东西没过去，按条数说就行。
         error.isNotBlank() && "部分操作未同步" !in error -> SyncStatus("同步遇到问题", error, true)
         waiting > 0 -> SyncStatus("还有 $waiting 条没传完", before.ifBlank { "还没同步成功过" })
@@ -43,7 +51,7 @@ internal fun syncStatus(paired: Boolean, everPaired: Boolean, recovery: Boolean,
 
 /** 待传页标题下的一句：为什么还在手机里。 */
 internal fun pendingWhy(paired: Boolean, everPaired: Boolean, recovery: Boolean, online: Boolean, error: String,
-                        conflicts: Int, rejected: Boolean): String {
+                        conflicts: Int, rejected: Boolean, gone: Int = 0): String {
     val kept = "都存在这台手机里。"
     return when {
         !paired && everPaired -> "要重新连接服务器。$kept"
@@ -52,6 +60,8 @@ internal fun pendingWhy(paired: Boolean, everPaired: Boolean, recovery: Boolean,
         !online -> "手机没有网络。$kept"
         "连接中断" in error -> "连不上服务器。$kept"
         rejected -> "有些改动还没传上去，原因写在下面。$kept"
+        conflicts > 0 && gone == conflicts -> "有别处删掉的，选好之前不会传。$kept"
+        conflicts > 0 && gone > 0 -> "有要你选的，选好才能传。$kept"
         conflicts > 0 -> "有两边改得不一样的，选好才能传。$kept"
         // 「部分操作未同步」只是在说下面这张表，不用重复。
         error.isNotBlank() && "部分操作未同步" !in error -> {
@@ -220,7 +230,7 @@ internal val RepairableInputErrors = setOf("validation_error", "unsupported_null
 internal val PermanentPendingErrors = RepairableInputErrors + "idempotency_key_reused"
 
 internal fun pendingRecovery(op: Pending, reason: String, record: JSONObject?): String? {
-    if (reason !in PermanentPendingErrors && reason != "needs_action") return null
+    if (reason !in PermanentPendingErrors && reason != "needs_action" && reason != "storage_full") return null
     val alive = record != null && record.str("deleted_at").isBlank()
     return when (op.kind) {
         "create", "duplicate" -> if (alive && reason in RepairableInputErrors) "edit:${op.target}/repair" else null
@@ -322,8 +332,13 @@ internal fun inviteLifetime(expires: Instant?, now: Instant): Long =
 
 // 连接
 
-internal fun connectFailure(error: Throwable): String = when {
+internal fun connectFailure(error: Throwable): String = Protocol.redactSensitive(when {
     error is ApiError && error.code == "pairing_code_invalid" -> "配对码不对，或者过期、用过了。到 Mac 或服务器上重新生成一个。"
+    error is ApiError && error.code == "login_failed" -> "验证码不对或已过期，请重新获取。"
+    error is ApiError && error.code == "client_upgrade_required" -> "请先更新应用再登录。"
+    error is ApiError && error.code == "storage_full" -> Protocol.describeError(error.code, error.message.orEmpty())
+    error is ApiError && Protocol.isQuotaError(error.code) -> Protocol.describeError(error.code, error.message.orEmpty())
+    error is ApiError && error.code == "output_truncated" -> Protocol.describeError(error.code, error.message.orEmpty())
     error is ApiError && error.status == 404 -> "这个地址上没有浮标服务，检查一下地址。"
     // 没带错误码的回应不是浮标服务端给的。
     error is ApiError && error.code.isBlank() -> "这个地址没有按浮标的方式回应（HTTP ${error.status}）。检查地址和服务器。"
@@ -332,7 +347,7 @@ internal fun connectFailure(error: Throwable): String = when {
     // 自己写的校验都是中文；地址解析库抛的是英文。
     error.message.orEmpty().any { it in '一'..'鿿' } -> error.message.orEmpty()
     else -> "地址的写法不对，应该像 https://example.com。"
-}
+})
 
 /** 确认时给人看的地址。https 是默认的，省掉；http 要让人看见。 */
 internal fun shownAddress(base: String): String = base.trim().trimEnd('/').removePrefix("https://")

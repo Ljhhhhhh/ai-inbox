@@ -6,22 +6,25 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import llm, proc, usage
+from . import llm, proc, quota, usage
 from .config import get_settings
-from .jobs import JobError, Superseded
+from .db import multi
+from .jobs import JobError, Superseded, operator_only, unbilled_status
+
+_DOWN = "语音转写暂时不可用，录音已保存，可以稍后重试或手动输入。"
 
 
 def status() -> tuple[bool, str | None]:
     s = get_settings()
     if s.stt_provider == "none":
-        return False, "服务器未配置语音转写。"
+        return False, operator_only("服务器未配置语音转写。", _DOWN)
     if s.stt_provider == "whisper_cpp":
         if not s.stt_whisper_model or not s.stt_whisper_model.is_file():
-            return False, "没有找到语音模型文件。"
+            return False, operator_only("没有找到语音模型文件。", _DOWN)
         return True, None
     if s.stt_provider == "openai_compatible":
-        return (True, None) if s.stt_base_url and s.stt_model else (False, "语音转写缺少地址或模型名称。")
-    return False, "语音转写配置无效。"
+        return (True, None) if s.stt_base_url and s.stt_model else (False, operator_only("语音转写缺少地址或模型名称。", _DOWN))
+    return False, operator_only("语音转写配置无效。", _DOWN)
 
 
 def probe_duration(path: Path, cancelled=None) -> float | None:
@@ -97,6 +100,9 @@ def transcribe(path: Path, cancelled=None, *, max_seconds: int | None = None, jo
             if code != 0 or not wav.is_file() or wav.stat().st_size < 2000:
                 raise JobError("audio_invalid", "录音无法解码或时长过短。可以回听或手动输入。")
             if s.stt_provider == "whisper_cpp":
+                if multi():  # 本地转写不花钱，但同样计入每月时长
+                    quota.charge("transcribe", s.stt_whisper_model.stem, 0,
+                                 seconds=max(0.0, (wav.stat().st_size - 44) / 32000))
                 # 简体提示词可稳定输出字形和标点
                 code, _, _ = proc.run(
                     [s.stt_whisper_bin, "-m", str(s.stt_whisper_model), "-l", s.stt_language, "-t",
@@ -136,7 +142,7 @@ def transcribe(path: Path, cancelled=None, *, max_seconds: int | None = None, jo
                     text = "\n".join(p for p in parts if p)
                 model = s.stt_model
     except proc.ProcMissing:
-        raise JobError("transcription_unavailable", "服务器缺少音频处理程序。") from None
+        raise JobError("transcription_unavailable", operator_only("服务器缺少音频处理程序。", _DOWN)) from None
     except proc.ProcTimeout:
         raise JobError("transcription_timeout", "语音转写超时。", retryable=True) from None
     except proc.ProcCancelled:
@@ -151,8 +157,9 @@ def transcribe(path: Path, cancelled=None, *, max_seconds: int | None = None, jo
 def _cloud(upload: Path, name: str, mime: str, seconds: float, cancelled, job_id) -> str:
     """云端转写计入 ai_usage 与每日上限，成功、失败、取消都留记录。"""
     s = get_settings()
-    rid = usage.reserve(job_id, "transcribe", s.stt_provider, s.stt_model, "stt-1")
-    t, code, cost = time.monotonic(), "transcription_failed", None
+    estimate = seconds / 60 * quota.price("stt_price_per_minute") if multi() else 0.0
+    ticket = usage.reserve(job_id, "transcribe", s.stt_provider, s.stt_model, "stt-1", estimate=estimate, seconds=seconds)
+    t, code, cost, computed = time.monotonic(), "transcription_failed", None, None
     try:
         h = {"Authorization": f"Bearer {s.stt_api_key.get_secret_value()}"} if s.stt_api_key else {}
         r = llm.post(s.stt_base_url.rstrip("/") + "/audio/transcriptions", cancelled, headers=h,
@@ -165,6 +172,8 @@ def _cloud(upload: Path, name: str, mime: str, seconds: float, cancelled, job_id
         except ValueError:
             body = None
         cost = usage.cost_of(body)
+        if unbilled_status(r.status_code):
+            computed = 0.0
         if r.status_code >= 400:
             raise JobError("transcription_failed", "语音转写服务返回错误。", retryable=r.status_code >= 500 or
                            r.status_code == 429)
@@ -177,10 +186,12 @@ def _cloud(upload: Path, name: str, mime: str, seconds: float, cancelled, job_id
         return body["text"]
     except JobError as e:
         code = e.code
+        if e.unbilled:
+            computed = 0.0
         raise
     except proc.ProcCancelled:
         code = "cancelled"
         raise
     finally:
-        usage.record(rid, error_code=code, latency_ms=int((time.monotonic() - t) * 1000), model=s.stt_model,
-                     audio_seconds=seconds, cost=cost)
+        usage.record(ticket, error_code=code, latency_ms=int((time.monotonic() - t) * 1000), model=s.stt_model,
+                     audio_seconds=seconds, cost=cost, computed=computed)

@@ -2,7 +2,12 @@ import AppKit
 import UniformTypeIdentifiers
 
 extension Entry {
-    /// 「复制内容」写进剪贴板的文字。阅读是标题、正文和原文链接，其余是原话和语音补充。
+    /// 现在这条记录的内容：改过或转写整理过的正文，没有时是原话。
+    var content: String {
+        bodyText.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } ?? originalText
+    }
+
+    /// 「复制内容」写进剪贴板的文字。阅读是标题、正文和原文链接，其余是现在的内容和语音补充。
     /// 提炼与要点走「复制为 Markdown」。
     var copyText: String {
         func clean(_ text: String?) -> String { (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -18,7 +23,7 @@ extension Entry {
             blocks.append(body)
             if let url = sourceUrl?.absoluteString, !body.contains(url) { blocks.append(url) }
         } else {
-            blocks.append(first([originalText, bodyText, serverTranscription?.text, displayTitle]))
+            blocks.append(first([content, serverTranscription?.text, displayTitle]))
             blocks += (supplements ?? []).map { clean($0.text) }
         }
         return blocks.filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -26,12 +31,15 @@ extension Entry {
 }
 
 enum Clipboard {
+    static func openCopiesDirectory(isolatedUnder directory: URL? = nil) -> URL {
+        (directory ?? FileManager.default.temporaryDirectory).appendingPathComponent("shiye-open", isDirectory: true)
+    }
+
     /// 本机附件以编号命名，打开或复制出去前换回原文件名。按编号分目录，同名附件互不覆盖。
-    static func namedCopy(of source: URL, for attachment: Attachment) throws -> URL {
+    static func namedCopy(of source: URL, for attachment: Attachment, isolatedUnder directory: URL? = nil) throws -> URL {
         var name = attachment.filename.replacingOccurrences(of: "/", with: "_")
         if ["", ".", ".."].contains(name) { name = "附件" }
-        let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("shiye-open", isDirectory: true)
+        let folder = openCopiesDirectory(isolatedUnder: directory)
             .appendingPathComponent(attachment.id.uuidString.lowercased(), isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent(name)
@@ -46,8 +54,9 @@ enum Clipboard {
     }
 
     /// 文件地址供访达和聊天软件粘贴成文件；图片另带图像数据，供文稿和修图软件直接贴图。
-    static func write(_ attachment: Attachment, from source: URL, to board: NSPasteboard = .general) throws {
-        let file = try namedCopy(of: source, for: attachment)
+    static func write(_ attachment: Attachment, from source: URL, to board: NSPasteboard = .general,
+                      isolatedUnder directory: URL? = nil) throws {
+        let file = try namedCopy(of: source, for: attachment, isolatedUnder: directory)
         let item = NSPasteboardItem()
         item.setString(file.absoluteString, forType: .fileURL)
         if attachment.kind == "image" {
@@ -107,7 +116,7 @@ extension Store {
                 notice = "剪贴板已有新内容，没有覆盖。需要这个\(noun)请再复制一次。"
                 return false
             }
-            try Clipboard.write(attachment, from: source, to: board)
+            try Clipboard.write(attachment, from: source, to: board, isolatedUnder: isolated ? directory : nil)
             notice = "已复制\(noun)"
             return true
         } catch {

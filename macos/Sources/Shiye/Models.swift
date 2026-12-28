@@ -124,6 +124,7 @@ struct Message: Codable, Identifiable, Equatable {
     var seq: Int?
     var status: String?
     var error: String?
+    var errorCode: String?
     var citations: [Citation]?
     var attachments: [Attachment]?
 }
@@ -195,6 +196,15 @@ struct ServerTranscription: Codable, Equatable {
     let text: String?
     let provider: String?
     let error: String?
+    let errorCode: String?
+
+    init(state: String, text: String?, provider: String?, error: String?, errorCode: String? = nil) {
+        self.state = state
+        self.text = text
+        self.provider = provider
+        self.error = error
+        self.errorCode = errorCode
+    }
 }
 
 struct Entry: Codable, Identifiable, Equatable {
@@ -212,11 +222,13 @@ struct Entry: Codable, Identifiable, Equatable {
     var paragraphs: [Paragraph] = []
     var reading: Reading?
     var processingError: String?
+    var processingErrorCode: String?
     var processingPending = false
     var snapshotId: String?
     var coverage: String?
     var extractionState: String?
     var extractionMessage: String?
+    var extractionErrorCode: String?
     var bodyText: String?
     var originalBeforeCorrection: String?
     var author: String?
@@ -253,18 +265,6 @@ struct Entry: Codable, Identifiable, Equatable {
     var agentLabel: String? {
         guard let name = agentName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return "\(name.count > 20 ? name.prefix(19) + "…" : name[...]) 整理"
-    }
-
-    var subtitle: String {
-        if kind == .article {
-            if let reading { return reading.summary }
-            if let firstBody = paragraphs.first(where: { $0.kind != "heading" && $0.text != "帖文正文" }) {
-                return firstBody.text
-            }
-            if !paragraphs.isEmpty { return paragraphs[0].text }
-            if sourceUrl != nil { return "已保留来源链接。" }
-        }
-        return originalText.isEmpty ? "已保留录音。" : originalText
     }
 
     var displayTitle: String {
@@ -337,18 +337,20 @@ struct Entry: Codable, Identifiable, Equatable {
                 .first { !$0.isEmpty }
             if let s = distinct(firstLine) { return s }
         }
-        let lines = originalText
+        // 改过内容的想法和笔记，列表跟着现在的内容走。
+        let own = kind == .article ? originalText : content
+        let lines = own
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         if lines.count > 1, let s = distinct(lines.dropFirst().joined(separator: " ")) {
             return s
         }
-        if let s = distinct(originalText) { return s }
+        if let s = distinct(own) { return s }
         if let atts = attachments, !atts.isEmpty {
             let imgs = atts.filter { $0.kind == "image" }.count
             let files = atts.filter { $0.kind == "file" }.count
-            if imgs > 0 && files > 0 { return "图片 ×\(imgs) · 文件 ×\(files)" }
+            if imgs > 0 && files > 0 { return "图片 ×\(imgs)，文件 ×\(files)" }
             if imgs > 0 { return imgs == 1 ? "图片附件" : "图片 ×\(imgs)" }
             if files > 0 { return files == 1 ? atts.first(where: { $0.kind == "file" })?.filename : "文件 ×\(files)" }
         }
@@ -538,6 +540,8 @@ struct Citation: Identifiable, Codable, Equatable {
     var title: String
     var source: String
     var quote: String
+    /// 回答正文里用的编号。
+    var n: Int?
 }
 
 struct StandingAnswer: Codable, Equatable {
@@ -547,6 +551,9 @@ struct StandingAnswer: Codable, Equatable {
     var questionId: UUID?
     var points: [String]?
     var knowledge: [KnowledgeCitation]?
+    /// 服务端没有答成（失败或引用被删）；`text` 是原因。
+    var failed: Bool?
+    var errorCode: String?
 }
 
 struct KnowledgeCitation: Identifiable, Codable, Equatable {
@@ -620,6 +627,7 @@ struct Intent: Codable, Identifiable, Equatable {
     var selectedSnapshot: String?
     var reviewAction: String?
     var error: String?
+    var errorCode: String?
 }
 
 enum ThemeMode: String, Codable, CaseIterable {
@@ -639,6 +647,10 @@ struct Settings: Codable, Equatable {
     var deviceId: UUID?
     var cursor: String?
     var serverId: String?
+    /// 多用户账号空间绑定的账号编号；单人/默认空间为空。
+    var accountId: String?
+    /// 最近一次从 `/v1/account` 读取的账号与额度缓存。
+    var accountInfo: AccountInfo?
     var isPrimary: Bool?
     var lastReportedPermission: String?
     var lastSync: Date?

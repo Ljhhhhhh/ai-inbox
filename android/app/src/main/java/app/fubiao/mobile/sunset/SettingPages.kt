@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
@@ -36,6 +37,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,6 +47,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.fubiao.mobile.*
 import app.fubiao.mobile.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +76,7 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
     val zone = ZoneId.systemDefault()
     val paired = app.data.paired
     val everPaired = app.data.everPaired
+    val isMultiUser = isMultiUserAccountSpace(store.space, paired)
     val recovery = remember(revision, paired) { paired && app.network.needsServerRecovery }
     val host = remember(revision) { runCatching { URI(app.network.configuredBase()).host }.getOrNull().orEmpty() }
     val error = remember(revision) { store.get("sync_error") }
@@ -82,8 +88,68 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
     val elsewhere = remember(revision, paired) {
         paired && !runCatching { JSONObject(store.get("device")) }.getOrDefault(JSONObject()).optBoolean("is_primary_reminder", true)
     }
+    val configuredBase = remember(revision) { app.network.configuredBase() }
     var busy by remember { mutableStateOf(false) }
+    var exporting by remember { mutableStateOf(false) }
+    var exportNotice by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var licences by rememberSaveable { mutableStateOf(false) }
+    var showPrivacy by rememberSaveable { mutableStateOf(false) }
+    var showDeleteAccount by rememberSaveable { mutableStateOf(false) }
+    var accountInfo by remember(store.space, isMultiUser) {
+        mutableStateOf(if (isMultiUser) app.network.cachedAccount() else null)
+    }
+    var checkingSignOut by remember { mutableStateOf(false) }
+    var signOutUnsent by remember { mutableStateOf<UnsentSummary?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri == null || exporting) return@rememberLauncherForActivityResult
+        exporting = true
+        exportNotice = null
+        app.scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(uri)
+                        ?: error("无法写入所选文件。")
+                    output.use { app.network.exportArchive(it) }
+                }
+            }.onSuccess {
+                val msg = "资料已导出，可随时导入自托管版"
+                exportNotice = true to msg
+                app.say(msg, act = null)
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                val msg = Protocol.redactSensitive(failure.message.orEmpty())
+                    .ifBlank { "导出没成功，请稍后再试。" }
+                exportNotice = false to msg
+                app.warn(msg)
+            }
+            exporting = false
+        }
+    }
+
+    fun startExport() {
+        if (exporting) return
+        if (!paired || recovery) {
+            val msg = if (!paired) "先连接服务器后才能导出完整资料包。" else "请先恢复服务器连接后再导出。"
+            exportNotice = false to msg
+            app.warn(msg)
+            return
+        }
+        val filename = exportArchiveFilename(java.time.Instant.now(), zone)
+        runCatching { exportLauncher.launch(filename) }
+            .onFailure {
+                val msg = "打不开系统文件保存器，请稍后再试。"
+                exportNotice = false to msg
+                app.warn(msg)
+            }
+    }
+
+    LaunchedEffect(store.space, isMultiUser) {
+        if (!isMultiUser) return@LaunchedEffect
+        runCatching { app.network.fetchAccount() }.onSuccess { accountInfo = it }
+    }
 
     var canNotify by remember { mutableStateOf(Reminders.canNotify(context)) }
     var canExact by remember { mutableStateOf(Reminders.canExact(context)) }
@@ -112,32 +178,113 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = PageSide).padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val status = syncStatus(paired, everPaired, recovery, app.online, error, app.data.conflicts.size, waiting, synced)
-        Section("同步")
-        TideGroup {
-            Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                Say(status.title, 16f, color = if (status.warn) c.rust else c.ink, strong = true, line = 23f / 16f)
-                Say(status.detail, 13.5f, color = c.sub, line = 20f / 13.5f)
+        val status = syncStatus(paired, everPaired, recovery, app.online, error, app.data.conflicts.size, waiting, synced,
+            app.data.gone.size)
+        fun syncNow() {
+            busy = true
+            app.scope.launch {
+                val done = runCatching { app.network.sync(manual = true) }.getOrDefault(false)
+                if (isMultiUser && app.network.paired) {
+                    runCatching { app.network.fetchAccount() }.onSuccess { accountInfo = it }
+                }
+                if (done && app.network.paired && store.get("sync_error").isBlank()) app.say("同步过了", act = null)
+                else app.warn("这次没同步成。内容都还在手机里。")
+                busy = false
             }
-            TideRow(when {
-                busy -> "正在同步…"
-                recovery -> "恢复服务器连接"
-                paired -> "现在同步一次"
-                everPaired -> "重新连接服务器"
-                else -> "连接服务器"
-            }, icon = if (paired && !recovery) R.drawable.sunset_retry else R.drawable.fubiao_scan, divider = true, enabled = !busy) {
-                if (!paired || recovery) app.go("scan") else {
-                    busy = true
-                    app.scope.launch {
-                        val done = runCatching { app.network.sync(manual = true) }.getOrDefault(false)
-                        if (done && app.network.paired && store.get("sync_error").isBlank()) app.say("同步过了", act = null)
-                        else app.warn("这次没同步成。内容都还在手机里。")
-                        busy = false
+        }
+        Section(if (isMultiUser) "账号与同步" else "同步")
+        TideGroup {
+            if (isMultiUser) {
+                val info = accountInfo
+                val displayEmail = info?.email?.ifBlank { null } ?: "已登录账号"
+                val planWarn = info != null && (info.servicePaused || info.monthlyAllowanceUsedUp)
+                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        androidx.compose.material3.Text(
+                            text = displayEmail,
+                            modifier = Modifier.weight(1f, fill = false),
+                            style = sayStyle(16f, c.ink, line = 23f / 16f).copy(fontWeight = FontWeight.SemiBold),
+                        )
+                        if (info != null) {
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(if (planWarn) c.warn else c.mint)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Say(
+                                    formatPlanLabel(info.plan),
+                                    12f,
+                                    color = if (planWarn) c.rust else c.teal,
+                                    strong = true,
+                                    line = 16f / 12f,
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Say(status.title, 13.5f, color = if (status.warn) c.rust else c.sub, line = 20f / 13.5f)
+                        if (synced.isNotBlank()) Say(synced, 12.5f, color = c.sub, line = 18f / 12.5f)
                     }
                 }
+            } else {
+                Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Say(status.title, 16f, color = if (status.warn) c.rust else c.ink, strong = true, line = 23f / 16f)
+                    Say(status.detail, 13.5f, color = c.sub, line = 20f / 13.5f)
+                }
             }
-            if (waiting > 0) TideRow("还没传完的", value = "$waiting 条", icon = R.drawable.fubiao_cloud_upload, divider = true) { app.go("pending") }
-            if (paired && !recovery) TideRow("连另一台设备", value = "出示二维码", icon = R.drawable.fubiao_device, divider = true) { app.go("invite") }
+            if (!paired) {
+                TideRow("邮箱登录", icon = R.drawable.fubiao_mail, divider = true) { app.go("login") }
+                TideRow("连接自己的服务器", icon = R.drawable.fubiao_scan, divider = true) { app.go("scan") }
+            } else {
+                TideRow(when {
+                    busy -> "正在同步…"
+                    recovery -> "恢复服务器连接"
+                    else -> "现在同步一次"
+                }, icon = if (!recovery) R.drawable.sunset_retry else R.drawable.fubiao_scan, divider = true, enabled = !busy) {
+                    if (recovery) app.go("scan") else syncNow()
+                }
+                if (waiting > 0) TideRow("还没传完的", value = "$waiting 条", icon = R.drawable.fubiao_cloud_upload, divider = true) { app.go("pending") }
+                if (!recovery) TideRow("连另一台设备", value = "出示二维码", icon = R.drawable.fubiao_device, divider = true) { app.go("invite") }
+                if (!recovery) TideRow(
+                    label = if (exporting) "正在导出…" else "导出资料",
+                    value = "ZIP 压缩包",
+                    icon = R.drawable.fubiao_archive,
+                    divider = true,
+                    enabled = !exporting,
+                ) { startExport() }
+            }
+        }
+
+        if (isMultiUser) {
+            val info = accountInfo
+            if (info != null) {
+                Section("当前额度")
+                TideGroup {
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for (item in buildQuotaItems(info)) {
+                            QuotaMeterRow(item)
+                        }
+                        Say("每日额度次日 00:00 重置，每月额度下月 1 日重置。", 12.5f, color = c.sub, line = 18f / 12.5f)
+                    }
+                }
+                val alert = remember(info, zone) { buildQuotaAlert(info, zone) }
+                if (alert != null) {
+                    TideNotice(Tint.Warn, R.drawable.fubiao_history, alert.title, alert.detail)
+                }
+            }
         }
 
         Section("提醒")
@@ -160,8 +307,9 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
         }
 
         Section("外观")
-        val theme = remember(revision) { ThemeMode.from(store.get("theme_mode")) }
-        TideChips(ThemeMode.entries, theme, { it.label }) { store.set("theme_mode", it.key) }
+        val themeFlow by DevicePrefs.themeMode.collectAsState()
+        val theme = themeFlow ?: remember { DevicePrefs.readThemeMode(context) }
+        TideChips(ThemeMode.entries, theme, { it.label }) { DevicePrefs.writeThemeMode(context, it) }
 
         Section("哪些内容会离开手机")
         TideGroup {
@@ -171,7 +319,10 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
                 when {
                     !paired -> Note(if (everPaired) "现在没连着服务器，新记的只存在这台手机上。" else "还没连服务器，记录只存在这台手机上。")
                     else -> {
-                        Note("记录同步到你自己的服务器${if (host.isBlank()) "" else "（$host）"}。")
+                        Note(
+                            if (isMultiUser) "记录同步到浮标服务器${if (host.isBlank()) "" else "（$host）"}。"
+                            else "记录同步到你自己的服务器${if (host.isBlank()) "" else "（$host）"}。"
+                        )
                         if (ai != null && !ai.optBoolean("available"))
                             Note("智能分析现在用不了：${ai.str("reason").ifBlank { "服务器没配置" }}")
                         else {
@@ -192,10 +343,303 @@ internal fun SettingsPage(app: AppState) = TidePage(app, "设置", app::back) {
         Section("关于")
         TideGroup {
             TideRow("版本", value = BuildConfig.VERSION_NAME)
+            TideRow("隐私政策", value = "查看", divider = true) { showPrivacy = true }
             TideRow("开源许可", value = "查看", divider = true) { licences = true }
         }
+
+        if (isMultiUser) {
+            Spacer(Modifier.height(4.dp))
+            TideGroup {
+                TideRow(
+                    label = if (checkingSignOut) "正在检查未传内容…" else "退出登录…",
+                    danger = true,
+                    enabled = !checkingSignOut && !showDeleteAccount,
+                ) {
+                    checkingSignOut = true
+                    app.scope.launch {
+                        val summary = withContext(Dispatchers.IO) {
+                            SpaceManager.countUnsent(context, store.space)
+                        }
+                        signOutUnsent = summary
+                        checkingSignOut = false
+                    }
+                }
+                TideRow(
+                    label = "注销账号…",
+                    value = "彻底删除",
+                    danger = true,
+                    divider = true,
+                    enabled = !checkingSignOut && !exporting,
+                ) {
+                    exportNotice = null
+                    showDeleteAccount = true
+                }
+            }
+            Say(
+                "退出登录只离开当前账号；注销账号会彻底清空服务器和本机数据，无法恢复。",
+                12.5f,
+                Modifier.padding(horizontal = 4.dp),
+                color = c.sub,
+                line = 18f / 12.5f,
+            )
+        }
+    }
+    if (showPrivacy) {
+        PrivacyPolicySheet(app, serverBaseUrl = configuredBase) { showPrivacy = false }
     }
     if (licences) LicenceSheet(app) { licences = false }
+    val pendingSignOut = signOutUnsent
+    if (pendingSignOut != null && store.space is AccountSpace.Account) {
+        SignOutConfirmSheet(
+            app = app,
+            space = store.space,
+            initialUnsent = pendingSignOut,
+            close = { signOutUnsent = null },
+        )
+    }
+    if (showDeleteAccount && isMultiUser && store.space is AccountSpace.Account) {
+        DeleteAccountSheet(
+            app = app,
+            space = store.space,
+            boundEmail = accountInfo?.email ?: app.network.cachedAccount()?.email,
+            exporting = exporting,
+            exportNotice = exportNotice,
+            onExport = ::startExport,
+            close = {
+                exportNotice = null
+                showDeleteAccount = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun QuotaMeterRow(item: QuotaItemUi) {
+    val c = tones
+    Column(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Say(item.label, 13.5f, Modifier.weight(1f), color = c.ink, line = 20f / 13.5f)
+            androidx.compose.material3.Text(
+                text = item.valueText,
+                style = sayStyle(12.5f, if (item.exhausted) c.rust else c.ink, line = 18f / 12.5f)
+                    .copy(fontWeight = FontWeight.SemiBold),
+            )
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(c.line),
+        ) {
+            val fillFraction = item.fraction.coerceIn(0f, 1f)
+            if (fillFraction > 0f) {
+                Box(
+                    Modifier
+                        .fillMaxWidth(fillFraction)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (item.exhausted) c.rust else c.teal),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignOutConfirmSheet(
+    app: AppState,
+    space: AccountSpace.Account,
+    initialUnsent: UnsentSummary,
+    close: () -> Unit,
+) {
+    val c = tones
+    val context = app.context
+    var unsent by remember(space) { mutableStateOf(initialUnsent) }
+    var busy by remember { mutableStateOf(false) }
+    var waitingUpload by remember { mutableStateOf(false) }
+    var notice by remember { mutableStateOf("") }
+    var noticeGood by remember { mutableStateOf(false) }
+    val mode = signOutMode(unsent)
+
+    fun signOutClean() {
+        if (busy || waitingUpload) return
+        busy = true
+        notice = ""
+        app.scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.IO) {
+                    SpaceManager.deleteSpace(context, space, confirmUnsent = false)
+                }
+            }
+            result.onSuccess { outcome ->
+                when (outcome) {
+                    DeleteSpaceResult.Deleted -> close()
+                    is DeleteSpaceResult.RequiresConfirmation -> {
+                        unsent = outcome.unsent
+                        noticeGood = false
+                        notice = "刚发现仍有未传内容，未删除本机数据。"
+                        busy = false
+                    }
+                }
+            }.onFailure {
+                noticeGood = false
+                notice = "退出没成功，本机数据仍保留。"
+                busy = false
+            }
+        }
+    }
+
+    fun waitForUpload() {
+        if (busy || waitingUpload) return
+        if (!app.online) {
+            noticeGood = false
+            notice = "当前未联网，连上网络后才能传完。"
+            return
+        }
+        waitingUpload = true
+        notice = ""
+        app.scope.launch {
+            runCatching { app.network.sync(manual = true) }
+            val fresh = withContext(Dispatchers.IO) { SpaceManager.countUnsent(context, space) }
+            unsent = fresh
+            if (!fresh.hasUnsent) {
+                noticeGood = true
+                notice = "都传完了，现在可以安全退出。"
+            } else {
+                val count = signOutUnsentCount(fresh)
+                noticeGood = false
+                notice = "还有 $count 条没传完，可打开查看原因。"
+            }
+            waitingUpload = false
+        }
+    }
+
+    fun signOutKeepIsolated() {
+        if (busy || waitingUpload) return
+        busy = true
+        notice = ""
+        app.scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    SpaceManager.deactivateCurrentSpace(context, clearCredentials = true)
+                }
+            }.onSuccess {
+                close()
+            }.onFailure {
+                noticeGood = false
+                notice = "退出没成功，本机数据仍保留。"
+                busy = false
+            }
+        }
+    }
+
+    TideSheet(
+        title = if (mode == SignOutMode.Clean) "退出当前账号？" else "",
+        close = { if (!busy && !waitingUpload) close() },
+        dismissible = !busy && !waitingUpload,
+    ) {
+        if (mode == SignOutMode.Clean) {
+            Say(
+                "全部内容都已同步到服务器。退出后会从这台手机清掉已同步的缓存，避免换人登录时看到；以后重新登录会再下载回来。",
+                14.5f,
+                color = c.sub,
+                line = 22f / 14.5f,
+            )
+            if (notice.isNotBlank()) {
+                Say(
+                    notice,
+                    13.5f,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (noticeGood) c.good else c.rust,
+                    line = 20f / 13.5f,
+                )
+            }
+            val dangerExitButton: @Composable (Modifier) -> Unit = { mod ->
+                Box(
+                    mod
+                        .clip(CircleShape)
+                        .tideClick(enabled = !busy, base = c.cancel, action = ::signOutClean)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Say(
+                        if (busy) "正在退出…" else "退出登录",
+                        15f,
+                        color = c.onFill,
+                        strong = true,
+                        line = 22f / 15f,
+                        align = TextAlign.Center,
+                    )
+                }
+            }
+            if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) {
+                Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    dangerExitButton(Modifier.fillMaxWidth())
+                    TideSoft("取消", Modifier.fillMaxWidth(), enabled = !busy, act = close)
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TideSoft("取消", Modifier.weight(4f), enabled = !busy, act = close)
+                    dangerExitButton(Modifier.weight(6f))
+                }
+            }
+        } else {
+            val count = signOutUnsentCount(unsent)
+            androidx.compose.material3.Text(
+                text = signOutUnsentTitle(unsent),
+                modifier = Modifier.semantics { heading() },
+                style = sayStyle(20f, c.rust, line = 28f / 20f).copy(fontWeight = FontWeight.SemiBold),
+            )
+            Say(signOutUnsentDetail(unsent), 14.5f, color = c.sub, line = 22f / 14.5f)
+            if (notice.isNotBlank()) {
+                Say(
+                    notice,
+                    13.5f,
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (noticeGood) c.good else c.rust,
+                    line = 20f / 13.5f,
+                )
+            }
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TidePrimary(
+                    label = if (waitingUpload) "正在同步…" else "等它传完",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !waitingUpload && !busy,
+                    act = ::waitForUpload,
+                )
+                TideSoft(
+                    label = "看看是哪 $count 条",
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && !waitingUpload,
+                    act = { close(); app.go("pending") },
+                )
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(CircleShape)
+                        .tideClick(enabled = !busy && !waitingUpload, base = c.field, action = ::signOutKeepIsolated)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Say(
+                        if (busy) "正在退出…" else "仍要退出（仅留给原账号）",
+                        15f,
+                        color = if (busy || waitingUpload) c.sub else c.rust,
+                        strong = true,
+                        line = 22f / 15f,
+                        align = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -215,6 +659,217 @@ private fun PermissionRow(name: String, state: String, on: Boolean, icon: Int, d
             Say(state, 13.5f, color = if (on) c.sub else c.rust, line = 20f / 13.5f)
         }
         Box(Modifier.clearAndSetSemantics {}) { TideSwitch(on, { act() }) }
+    }
+}
+
+@Composable
+internal fun PrivacyPolicySheet(
+    app: AppState,
+    serverBaseUrl: String,
+    close: () -> Unit,
+) {
+    val c = tones
+    val webUrl = remember(serverBaseUrl) { Protocol.privacyPolicyUrl(serverBaseUrl) }
+    TideSheet("隐私政策", close) {
+        Say("生效日期：$PRIVACY_POLICY_EFFECTIVE_DATE", 12.5f, color = c.sub, line = 18f / 12.5f)
+        Say(PRIVACY_POLICY_INTRO, 14.5f, color = c.sub, line = 22f / 14.5f)
+        for (section in PRIVACY_POLICY_SECTIONS) {
+            Column(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Words(section.title, 15.5f, color = c.ink, medium = true, line = 23f / 15.5f)
+                for (bullet in section.bullets) {
+                    Say(bullet, 14f, color = c.body, line = 22f / 14f)
+                }
+            }
+        }
+        if (webUrl != null) {
+            TideLink("在浏览器查看网页版", TideLinkFlush, arrow = true) {
+                if (!openLink(app.context, webUrl)) app.warn("没能打开隐私政策网页版")
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteAccountSheet(
+    app: AppState,
+    space: AccountSpace.Account,
+    boundEmail: String?,
+    exporting: Boolean,
+    exportNotice: Pair<Boolean, String>?,
+    onExport: () -> Unit,
+    close: () -> Unit,
+) {
+    val c = tones
+    var resolvedEmail by remember(space, boundEmail) { mutableStateOf(boundEmail?.trim().orEmpty()) }
+    var emailInput by rememberSaveable(space.spaceId) { mutableStateOf("") }
+    var confirmInput by rememberSaveable(space.spaceId) { mutableStateOf("") }
+    var deleting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf("") }
+
+    LaunchedEffect(space, resolvedEmail) {
+        if (resolvedEmail.isEmpty()) {
+            runCatching { app.network.fetchAccount() }.onSuccess { info ->
+                resolvedEmail = info.email?.trim().orEmpty()
+            }
+        }
+    }
+
+    val emailRequired = resolvedEmail.isNotEmpty()
+    val busy = deleting || exporting
+    val ready = isAccountDeleteReady(confirmInput, emailInput, resolvedEmail.ifEmpty { null }, busy)
+
+    fun confirmDelete() {
+        if (!ready) return
+        deleting = true
+        errorMessage = ""
+        val targetEmail = if (emailRequired) emailInput.trim() else null
+        app.scope.launch {
+            val serverResult = runCatching {
+                app.network.deleteAccount(confirm = ACCOUNT_DELETE_CONFIRM_PHRASE, email = targetEmail)
+            }
+            serverResult.onSuccess {
+                // 只有在服务端明确返回 HTTP 200 成功确认后，才清除本机空间并切回默认空间。
+                runCatching {
+                    SpaceManager.postNotice("账号已注销，服务器和本机数据已清除")
+                    withContext(Dispatchers.IO) {
+                        SpaceManager.deleteSpace(app.context, space, confirmUnsent = true)
+                    }
+                }.onSuccess {
+                    close()
+                }.onFailure {
+                    SpaceManager.consumeNotice()
+                    errorMessage = "服务器账号已注销，但清理本机空间时遇到问题，请重启应用后重试。"
+                    deleting = false
+                }
+            }.onFailure { failure ->
+                if (failure is CancellationException) throw failure
+                errorMessage = describeDeleteAccountError(failure, resolvedEmail.ifEmpty { targetEmail })
+                deleting = false
+            }
+        }
+    }
+
+    TideSheet(
+        title = "彻底注销账号？",
+        close = { if (!busy) close() },
+        dismissible = !busy,
+    ) {
+        TintCard(Tint.Error) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(painterResource(R.drawable.fubiao_alert), null, Modifier.padding(top = 2.dp).size(18.dp), tint = c.rust)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Say(
+                        "将立即清空服务器上的全部记录、附件与账号信息，同时清除这台手机上的本机资料且无法恢复。",
+                        14f,
+                        color = c.ink,
+                        strong = true,
+                        line = 21f / 14f,
+                    )
+                    Say(
+                        "灾备备份最长保留 30 天，到期自动清除。注销期间已使用的邀请码保持作废状态。",
+                        13f,
+                        color = c.sub,
+                        line = 19f / 13f,
+                    )
+                }
+            }
+        }
+
+        TideSoft(
+            label = if (exporting) "正在导出…" else "先导出资料",
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy,
+            icon = R.drawable.fubiao_archive,
+            act = onExport,
+        )
+        exportNotice?.let { (good, text) ->
+            Say(
+                text,
+                13.5f,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = if (good) c.good else c.rust,
+                line = 20f / 13.5f,
+            )
+        }
+
+        if (emailRequired) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Say("当前账号邮箱：$resolvedEmail", 13.5f, color = c.sub, line = 20f / 13.5f)
+                LabeledField(
+                    label = "输入当前账号邮箱确认",
+                    value = emailInput,
+                    change = { emailInput = it; errorMessage = "" },
+                    hint = resolvedEmail,
+                    enabled = !busy,
+                    keyboard = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next,
+                    ),
+                )
+            }
+        }
+
+        LabeledField(
+            label = "输入「$ACCOUNT_DELETE_CONFIRM_PHRASE」确认",
+            value = confirmInput,
+            change = { confirmInput = it; errorMessage = "" },
+            hint = ACCOUNT_DELETE_CONFIRM_PHRASE,
+            enabled = !busy,
+        )
+
+        if (errorMessage.isNotBlank()) {
+            Say(
+                errorMessage,
+                13.5f,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = c.rust,
+                line = 20f / 13.5f,
+            )
+        }
+
+        val confirmButton: @Composable (Modifier) -> Unit = { mod ->
+            val bg = if (ready && !busy) c.cancel else c.field
+            val fg = if (ready && !busy) c.onFill else c.sub
+            Box(
+                mod
+                    .clip(CircleShape)
+                    .tideClick(enabled = ready, base = bg, action = ::confirmDelete)
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Say(
+                    if (deleting) "正在注销…" else "确认彻底注销",
+                    15f,
+                    color = fg,
+                    strong = true,
+                    line = 22f / 15f,
+                    align = TextAlign.Center,
+                )
+            }
+        }
+        if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) {
+            Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                confirmButton(Modifier.fillMaxWidth())
+                TideSoft("取消", Modifier.fillMaxWidth(), enabled = !busy, act = close)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TideSoft("取消", Modifier.weight(4f), enabled = !busy, act = close)
+                confirmButton(Modifier.weight(6f))
+            }
+        }
     }
 }
 
@@ -308,7 +963,7 @@ internal fun PendingPage(app: AppState) {
             if (busy) Say("正在传", 15f, Modifier.fillMaxWidth().padding(vertical = 12.dp), color = c.sub, align = TextAlign.Center)
             else {
                 val (label, act) = when {
-                    choose -> "选一版" to { app.go("conflict:${ids.first()}") }
+                    choose -> (if (ids.all { it in data.gone }) "去处理" else "选一版") to { app.go("conflict:${ids.first()}") }
                     repair != null -> recoveryAction(repair) to { app.go(repair) }
                     data.paired && !recovery -> "再试一次" to {
                         busy = true
@@ -351,7 +1006,7 @@ internal fun PendingPage(app: AppState) {
                         }, 20f, Modifier.semantics { heading() }, strong = true, line = 30f / 20f)
                         val refused = data.queue.any { it.id in rejected && it.target !in data.conflicts }
                         if (ids.isNotEmpty()) Say(pendingWhy(data.paired, data.everPaired, recovery, app.online, error,
-                            data.conflicts.size, refused), 13.5f, color = c.sub, line = 20f / 13.5f)
+                            data.conflicts.size, refused, data.gone.size), 13.5f, color = c.sub, line = 20f / 13.5f)
                     }
                 }
             }
@@ -427,7 +1082,7 @@ private fun PendingRow(app: AppState, row: PendingDisplay, refusal: Map<String, 
                 Say("服务器已收到", 13.5f, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = c.good, line = 20f / 13.5f)
                 return@Column
             }
-            if (conflict) Say("两边改得不一样，点开选一版", 13.5f, color = c.rust, strong = true, line = 20f / 13.5f)
+            if (conflict) Say(if (id in app.data.gone) "这页在别处删掉了，点开选怎么办" else "两边改得不一样，点开选一版", 13.5f, color = c.rust, strong = true, line = 20f / 13.5f)
             pendingLines(ops, now, record?.let(::recordZone) ?: zone).forEach { Say(it, 13.5f, color = c.sub, line = 20f / 13.5f) }
             staleAlarm(ops, record, now, zone)?.takeIf { app.data.everPaired }?.let {
                 Say(it, 13.5f, Modifier.padding(top = 2.dp, bottom = 6.dp), color = c.rust, strong = true, line = 20f / 13.5f)

@@ -6,15 +6,15 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import Depends, Header, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from starlette.concurrency import run_in_threadpool
 
-from . import auth, items, media
+from . import account_ops, auth, items, login, media, privacy, quota
 from . import models as m
 from .auth import current_device, device_or_admin
 from .config import get_settings
-from .db import tx, write
-from .errors import ApiError, not_found
+from .db import control_tx, current_user, multi, shared_tx, tx, write
+from .errors import ApiError, not_found, unavailable
 from .store import item_json, items_json, list_page, load_entities, reminders_json, snapshot_json
 from .util import iso, now, plain
 from .web import Op, app, operation
@@ -25,19 +25,25 @@ VERSION, CONTRACT = "1.0.0", "1.0"
 # ---------- 状态 ----------
 @app.get("/v1/health", response_model=m.Health, tags=["状态"])
 def health():
-    with tx() as conn:
+    with shared_tx() as conn:
         r = conn.execute("SELECT value FROM meta WHERE key = 'server_id'").fetchone()
     return {"status": "ok", "service": "shiye", "version": VERSION, "contract_version": CONTRACT,
-            "server_id": r["value"], "time": iso(now())}
+            "server_id": r["value"], "time": iso(now()), "supported_platforms": m.DEVICE_PLATFORMS,
+            "login_method": "email" if multi() else "pairing"}
 
 
 @app.get("/v1/ready", response_model=m.Ready, tags=["状态"])
 def ready():
     from fastapi.responses import JSONResponse
-    with tx() as conn:
+    with shared_tx() as conn:
         ok = conn.execute("SELECT 1 FROM worker_heartbeat WHERE seen_at > now() - interval '60 seconds'").fetchone()
     body = {"status": "ok" if ok else "degraded", "database": "ok", "worker": "ok" if ok else "stale"}
     return JSONResponse(body, 200 if ok else 503)
+
+
+@app.get("/privacy", include_in_schema=False, response_class=HTMLResponse)
+def privacy_page():
+    return HTMLResponse(privacy.render_html())
 
 
 # ---------- 配对与设备 ----------
@@ -64,9 +70,57 @@ def pairing_code(device: dict | None = Depends(device_or_admin)):
 
 @app.post("/v1/pairing/claim", response_model=m.ClaimOut, status_code=201, tags=["设备"])
 def pairing_claim(b: m.ClaimIn, request: Request):
-    _limit(request.client.host if request.client else "-")
-    with write() as conn:
+    _limit(login.client_ip(request))
+    if multi() and not b.account_isolation:  # 旧客户端换账号会把上一个人的内容并进来；在认领配对码之前拒绝
+        raise ApiError(409, "client_upgrade_required", "请先更新应用再登录。")
+    with auth.code_user(b.code), write() as conn:
         return auth.claim(conn, b)
+
+
+# ---------- 邮箱登录与账号（多用户模式） ----------
+@app.post("/v1/auth/email/code", response_model=m.EmailCodeOut, status_code=202, tags=["账号"])
+def email_code(b: m.EmailCodeIn, request: Request):
+    login.request_code(b.email, b.invite_code, login.client_ip(request))
+    return {"status": "accepted", "expires_in": int(login.CODE_TTL.total_seconds())}
+
+
+@app.post("/v1/auth/email/verify", response_model=m.EmailVerifyOut, status_code=201, tags=["账号"])
+def email_verify(b: m.EmailVerifyIn, request: Request):
+    return login.verify(b.email, b.code, b.invite_code)
+
+
+@app.get("/v1/account", response_model=m.Account, tags=["账号"])
+def account(_: dict = Depends(current_device)):
+    if not multi():
+        raise unavailable("account", "这个服务器没有账号和额度。")
+    return quota.account(current_user())
+
+
+@app.post("/v1/account/delete", response_model=m.AccountDeleteOut, tags=["账号"])
+def account_delete(b: m.AccountDeleteIn, _: dict = Depends(current_device)):
+    if not multi():
+        raise unavailable("account", "这个服务器没有账号可注销。")
+    if b.confirm.strip() != "注销账号":
+        raise ApiError(400, "validation_error", "请输入“注销账号”以确认注销。",
+                       {"fields": [{"field": "confirm", "message": "请输入“注销账号”以确认注销。"}]})
+    uid = current_user()
+    with control_tx() as conn:
+        u = conn.execute("SELECT email FROM users WHERE id = %s AND status = 'active'", (uid,)).fetchone()
+    if not u:
+        raise ApiError(401, "unauthorized", "设备令牌无效，请重新配对。")
+    if u["email"] is not None:
+        if not b.email or not b.email.strip():
+            raise ApiError(400, "validation_error", "请输入当前账号绑定的邮箱以确认注销。",
+                           {"fields": [{"field": "email", "message": "请输入当前账号绑定的邮箱以确认注销。"}]})
+        try:
+            normalized = login.normalize_email(b.email)
+        except ApiError:
+            normalized = None
+        if normalized != u["email"]:
+            raise ApiError(400, "validation_error", "输入的邮箱与当前账号不一致。",
+                           {"fields": [{"field": "email", "message": "输入的邮箱与当前账号不一致。"}]})
+    account_ops.delete_user(uid)
+    return {"status": "deleted", "account_id": str(uid)}
 
 
 @app.get("/v1/devices", response_model=m.DeviceList, tags=["设备"])
@@ -90,7 +144,7 @@ def device_revoke(device_id: UUID, op: Op = Depends(operation)):
 @app.post("/v1/items", response_model=m.CaptureOut, status_code=201, tags=["条目"],
           responses={200: {"model": m.CaptureOut, "description": "重复链接或已存在"}})
 def item_create(b: m.ItemIn, op: Op = Depends(operation)):
-    return op.run(lambda c: items.capture(c, b, op.device_id), item_id=b.id)
+    return op.run(lambda c: items.capture(c, b, op.device_id, require_protection=op.storage_only), item_id=b.id)
 
 
 @app.get("/v1/items", response_model=m.ItemList, tags=["条目"])
@@ -120,7 +174,8 @@ def item_get(item_id: UUID, _: dict = Depends(current_device)):
 
 @app.patch("/v1/items/{item_id}", response_model=m.Item, tags=["条目"])
 def item_patch(item_id: UUID, b: m.ItemPatch, op: Op = Depends(operation)):
-    return op.run(lambda c: items.patch(c, item_id, b, op.device_id, op.key), item_id=item_id)
+    return op.run(lambda c: items.patch(c, item_id, b, op.device_id, op.key,
+                                        require_protection=op.storage_only, agreed_scope=op.agreed_scope), item_id=item_id)
 
 
 @app.delete("/v1/items/{item_id}", response_model=m.DeleteOut, tags=["条目"])
@@ -140,7 +195,8 @@ def item_manual(item_id: UUID, b: m.ManualContentIn, op: Op = Depends(operation)
 
 @app.post("/v1/items/{item_id}/reprocess", response_model=m.Item, status_code=202, tags=["条目"])
 def item_reprocess(item_id: UUID, b: m.ReprocessIn, op: Op = Depends(operation)):
-    return op.run(lambda c: items.reprocess(c, item_id, b.stage), status=202, item_id=item_id)
+    return op.run(lambda c: items.reprocess(c, item_id, b.stage, require_protection=op.storage_only,
+                                             agreed_scope=op.agreed_scope), status=202, item_id=item_id)
 
 
 @app.post("/v1/items/{item_id}/processing/cancel", response_model=m.Item, tags=["条目"])
@@ -150,7 +206,13 @@ def item_cancel(item_id: UUID, op: Op = Depends(operation)):
 
 @app.post("/v1/items/{item_id}/conflicts/{conflict_id}/resolve", response_model=m.Item, tags=["条目"])
 def item_resolve(item_id: UUID, conflict_id: UUID, b: m.ResolveIn, op: Op = Depends(operation)):
-    return op.run(lambda c: items.resolve(c, item_id, conflict_id, b), item_id=item_id)
+    return op.run(lambda c: items.resolve(c, item_id, conflict_id, b,
+                                           require_protection=op.storage_only, agreed_scope=op.agreed_scope), item_id=item_id)
+
+
+@app.post("/v1/items/{item_id}/processing-consent", response_model=m.Item, tags=["条目"])
+def item_processing_consent(item_id: UUID, b: m.ProcessingConsentIn, op: Op = Depends(operation)):
+    return op.run(lambda c: items.consent_processing(c, item_id, b.processing_scope), item_id=item_id)
 
 
 @app.get("/v1/items/{item_id}/snapshot", response_model=m.Snapshot, tags=["条目"])
@@ -288,8 +350,10 @@ def reminder_delivery(reminder_id: UUID, b: m.DeliveryIn, op: Op = Depends(opera
 
 # ---------- 同步 ----------
 def _pull(cursor: str, limit: int, device_id) -> dict:
-    with tx() as conn:
-        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    with tx(repeatable=True) as conn:
+        if multi() and not conn.execute("SELECT 1 FROM control.users WHERE id = %s AND status = 'active'",
+                                        (current_user(),)).fetchone():
+            raise ApiError(401, "unauthorized", "设备令牌无效，请重新配对。")  # 长轮询期间用户被停用
         if not conn.execute("SELECT 1 FROM devices WHERE id = %s AND revoked_at IS NULL", (device_id,)).fetchone():
             raise ApiError(401, "device_revoked", "这台设备已被撤销，请重新配对。")  # 长轮询期间被撤销
         epoch = conn.execute("SELECT value FROM meta WHERE key = 'epoch'").fetchone()["value"]

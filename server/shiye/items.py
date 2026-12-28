@@ -5,9 +5,10 @@ from datetime import timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from . import consent, quota
 from . import models as m
 from .config import get_settings
-from .db import J
+from .db import J, data_root, multi
 from .errors import ApiError, invalid_state, not_found, validation
 from .jobs import cancel, enqueue
 from .store import item_json, reindex, reminder_json, touch, touch_item
@@ -38,11 +39,17 @@ def set_processing(conn, item_id, stage: str | None, state: str, attempts: int =
         {"stage": stage, "state": state, "attempts": attempts, "next_retry_at": next_retry_at, "error": error}), item_id))
 
 
+def require_processing(item: dict) -> None:
+    if item["storage_only"]:
+        raise ApiError(403, "processing_blocked", "这条记录只存储，未授权后台处理。")
+
+
 def start_stage(conn, item_id, stage: str) -> None:
+    require_processing(get_item(conn, item_id))
     for k in ("transcribe", "extract", "analyze"):
         cancel(conn, kind=k, entity_id=item_id)
-    enqueue(conn, stage, item_id=item_id, entity_id=item_id)
-    set_processing(conn, item_id, stage, "queued")
+    if enqueue(conn, stage, item_id=item_id, entity_id=item_id):
+        set_processing(conn, item_id, stage, "queued")
 
 
 def candidate_key(text: str, remind_at: str | None) -> str:
@@ -98,15 +105,24 @@ def classify_voice(text: str, at, tz: str, *, dismissed_key: str | None = None) 
 
 
 # ---------- 收录 ----------
-def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False) -> tuple[int, dict]:
+def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False, require_protection: bool = False) -> tuple[int, dict]:
     """from_agent：Agent 存入的内容常带链接，原样保存，不识别网址，因此也不抓取、不提炼、不并入已有文章。"""
-    exists = conn.execute("SELECT deleted_at FROM items WHERE id = %s", (body.id,)).fetchone()
+    storage_only = body.processing_policy == "storage_only_v1"
+    if storage_only and body.processing_scope:
+        raise validation("processing_scope", "仅存储的记录不能同时授权处理。")
+    if (require_protection and not storage_only and not body.processing_scope) or (storage_only and body.capture_mode != "save_only"):
+        raise ApiError(403, "processing_blocked", "此收录仅支持按仅存储策略保存。")
+    exists = conn.execute("SELECT deleted_at, storage_only FROM items WHERE id = %s", (body.id,)).fetchone()
+    if storage_only and exists and not exists["storage_only"]:
+        raise ApiError(409, "processing_blocked", "该标识已属于未受仅存储保护的记录。")
     if exists and exists["deleted_at"] is None:
         return 200, {"result": "exists", "item": item_json(conn, body.id), "merged_from": None}
     tomb = conn.execute("SELECT op, merged_into FROM changes WHERE entity_type = 'item' AND entity_id = %s",
                         (body.id,)).fetchone()
     if tomb and tomb["merged_into"]:
         target = get_item(conn, tomb["merged_into"])
+        if storage_only and not target["storage_only"]:
+            raise ApiError(409, "processing_blocked", "已有记录不具备仅存储保护。")
         return 200, {"result": "duplicate", "item": item_json(conn, target["id"]), "merged_from": str(body.id)}
     if exists or (tomb and tomb["op"] == "delete"):
         raise ApiError(410, "item_deleted", GONE)
@@ -134,14 +150,18 @@ def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False) -> tup
         # 只有纯链接收录才并入已有条目，带附件或明确选择其他类型时单独保存
         if not body.allow_duplicate and not body.attachments and body.type in (None, "article"):
             dup = conn.execute("SELECT id FROM items WHERE canonical_url = %s AND deleted_at IS NULL "
-                               "AND type = 'article' ORDER BY created_at LIMIT 1", (canonical,)).fetchone()
+                               "AND type = 'article' AND storage_only = %s AND processing_scope IS NOT DISTINCT FROM %s ORDER BY created_at LIMIT 1",
+                               (canonical, storage_only, body.processing_scope)).fetchone()
             if dup:
                 return 200, _merge_duplicate(conn, dup["id"], body, text, url, device_id)
 
     audio = any(a.kind == "audio" for a in body.attachments)
     images_only = bool(body.attachments) and all(a.kind == "image" for a in body.attachments)
     kind = source_kind(url) if url else "voice" if audio else "image" if images_only else "file" if body.attachments else "text"
-    auto_type, auto_title, task = classify(text, body.captured_at, body.timezone)
+    if audio:  # Mac 在本机转写后带着文字提交，同样按口语规则认
+        auto_type, auto_title, task, _ = classify_voice(text, body.captured_at, body.timezone)
+    else:
+        auto_type, auto_title, task = classify(text, body.captured_at, body.timezone)
     if url:
         auto_type, task = "article", None
         auto_title = clip(text.replace(url, "").strip(), 80) or clip(canonical.split("//", 1)[1], 80)
@@ -153,9 +173,12 @@ def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False) -> tup
         task = new_task(text, body.captured_at, body.timezone)
     elif typ != "task":
         task = None
-    extraction = {**NO_EXTRACT, "state": "pending"} if url else NO_EXTRACT
+    extraction = {**NO_EXTRACT, "state": "pending"} if url and not storage_only else NO_EXTRACT
     transcription = None
-    if audio:
+    if audio and storage_only:
+        transcription = {"state": "unavailable", "text": None, "language": None, "provider": None,
+                         "error": {"code": "processing_blocked", "message": "这条记录只存储，录音未转写。", "retryable": False}}
+    elif audio:
         ok = get_settings().stt_provider != "none"
         transcription = {"state": "pending" if ok else "unavailable", "text": None, "language": None, "provider": None,
                          "error": None if ok else {"code": "capability_unavailable",
@@ -163,22 +186,22 @@ def capture(conn, body: m.ItemIn, device_id, *, from_agent: bool = False) -> tup
     conn.execute(
         """INSERT INTO items (id, type, type_source, title, title_source, raw_text, body_text, note, capture_mode,
              source_kind, url, canonical_url, extraction, transcription, task, captured_at, timezone,
-             created_by_device_id, capture_context_item_id)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+             created_by_device_id, capture_context_item_id, storage_only, processing_scope)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (body.id, typ, "user" if body.type else "auto", clean(body.title or "") or auto_title,
          "user" if body.title else "auto", text, text, clean(body.note), body.capture_mode, kind, url, canonical,
          J(extraction), J(transcription) if transcription else None, J(task) if task else None, body.captured_at,
-         body.timezone, device_id, body.capture_context_item_id))
+         body.timezone, device_id, body.capture_context_item_id, storage_only, body.processing_scope))
     for a in body.attachments:
-        ext_state = "pending" if a.kind in ("image", "file") else "not_applicable"
+        ext_state = "pending" if a.kind in ("image", "file") and not storage_only else "not_applicable"
         conn.execute("INSERT INTO attachments (id, item_id, kind, filename, mime_type, byte_size, sha256, duration_ms, extract_state) "
                      "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                      (a.id, body.id, a.kind, clean(a.filename), a.mime_type, a.byte_size, a.sha256.lower(),
                       a.duration_ms, ext_state))
     has_rich = any(a.kind in ("image", "file") for a in body.attachments)
-    if url:
+    if url and not storage_only:
         start_stage(conn, body.id, "extract")
-    elif body.capture_mode == "think" and text.strip() and not has_rich:
+    elif body.capture_mode == "think" and text.strip() and not has_rich and not consent.held(conn, "reply", body.id):
         from .conversation import start_think
         start_think(conn, body.id)
     reindex(conn, body.id)
@@ -214,8 +237,20 @@ def check_version(item: dict, base: int) -> None:
         raise validation("base_version", "base_version 高于服务端版本。")
 
 
-def patch(conn, item_id: UUID, body: m.ItemPatch, device_id, op_id) -> dict:
+def require_agreed(item: dict, agreed_scope: str | None, what: str) -> None:
+    """ios 写内容到会被处理的记录：须带与当前一致的授权范围。"""
+    if item["storage_only"] or item["processing_scope"]:
+        return
+    if not agreed_scope:
+        raise ApiError(403, "processing_blocked", f"该记录未受仅存储保护，{what}保留在本机。")
+    consent.require_current(agreed_scope, True)
+
+
+def patch(conn, item_id: UUID, body: m.ItemPatch, device_id, op_id, *, require_protection=False,
+          agreed_scope: str | None = None) -> dict:
     item = get_item(conn, item_id)
+    if require_protection and body.model_fields_set & {"body_text", "note", "title"}:
+        require_agreed(item, agreed_scope, "新的正文")
     check_version(item, body.base_version)
     changes = {}
     for f in body.model_fields_set - {"base_version"}:
@@ -318,8 +353,11 @@ def drop_transcript_derivations(conn, item_id) -> None:
     touch_item(conn, item_id)
 
 
-def resolve(conn, item_id, conflict_id, body: m.ResolveIn) -> dict:
+def resolve(conn, item_id, conflict_id, body: m.ResolveIn, *, require_protection=False,
+            agreed_scope: str | None = None) -> dict:
     item = get_item(conn, item_id)
+    if require_protection and body.choice == "merged":
+        require_agreed(item, agreed_scope, "合并文字")
     c = conn.execute("SELECT * FROM item_conflicts WHERE id = %s AND item_id = %s", (conflict_id, item_id)).fetchone()
     if not c:
         raise not_found("冲突副本")
@@ -384,8 +422,23 @@ def manual_content(conn, item_id, body: m.ManualContentIn) -> dict:
     return item_json(conn, item_id)
 
 
-def reprocess(conn, item_id, stage: str) -> dict:
+def reprocess(conn, item_id, stage: str, *, require_protection=False, agreed_scope: str | None = None) -> dict:
     item = get_item(conn, item_id)
+    if require_protection:
+        require_agreed(item, agreed_scope, "重新处理请求")
+    if stage == "analyze" and multi():
+        require_processing(item)
+        # 条目附件没有单独的重试入口：超额或服务暂时不可用的在这里一起重跑
+        again = conn.execute(
+            "UPDATE attachments SET extract_state = 'pending', extract_error = NULL WHERE item_id = %s AND message_id IS NULL "
+            "AND extract_state IN ('failed', 'unavailable') AND extract_error->>'code' = ANY(%s) RETURNING id",
+            (item_id, list(quota.RETRY_ATTACHMENT))).fetchall()
+        for a in again:
+            enqueue(conn, "extract_attachment", item_id=item_id, entity_id=a["id"])
+        if again:
+            touch_item(conn, item_id)
+            if not has_original(conn, item):  # 没有正文要提炼，只重跑附件
+                return item_json(conn, item_id)
     if stage == "extract":
         if not item["url"]:
             raise invalid_state("这条记录没有链接。")
@@ -430,15 +483,47 @@ def cancel_processing(conn, item_id) -> dict:
     return item_json(conn, item_id)
 
 
+def consent_processing(conn, item_id, value: str) -> dict:
+    """用户对单条记录主动要求处理：解除仅存储保护或更新同意范围，并补排尚未完成的处理。"""
+    consent.require_current(value, True)
+    item = get_item(conn, item_id)
+    if not item["storage_only"] and item["processing_scope"] == value:
+        return item_json(conn, item_id)
+    conn.execute("UPDATE items SET storage_only = false, processing_scope = %s WHERE id = %s", (value, item_id))
+    stt = get_settings().stt_provider != "none"
+    files = conn.execute("SELECT * FROM attachments WHERE item_id = %s AND message_id IS NULL", (item_id,)).fetchall()
+    for a in files:
+        if a["kind"] in ("image", "file") and a["extract_state"] != "succeeded":
+            conn.execute("UPDATE attachments SET extract_state = 'pending', extract_error = NULL WHERE id = %s", (a["id"],))
+            if a["state"] == "ready":
+                enqueue(conn, "extract_attachment", item_id=item_id, entity_id=a["id"])
+    audio = [a for a in files if a["kind"] == "audio"]
+    untranscribed = audio and (item["transcription"] or {}).get("state") != "succeeded"
+    if untranscribed:
+        conn.execute("UPDATE items SET transcription = %s WHERE id = %s", (J(
+            {"state": "pending" if stt else "unavailable", "text": None, "language": None, "provider": None,
+             "error": None}), item_id))
+    if item["url"] and item["extraction"]["state"] not in ("succeeded", "partial"):
+        conn.execute("UPDATE items SET extraction = %s WHERE id = %s", (J({**NO_EXTRACT, "state": "pending"}), item_id))
+        start_stage(conn, item_id, "extract")
+    elif untranscribed and stt and any(a["state"] == "ready" for a in audio):
+        start_stage(conn, item_id, "transcribe")
+    elif item["extraction"]["snapshot_id"] and not item["analysis"] and has_original(conn, item):
+        start_stage(conn, item_id, "analyze")
+    reindex(conn, item_id)
+    touch_item(conn, item_id)
+    return item_json(conn, item_id)
+
+
 # ---------- 附件 ----------
 def blob_path(attachment_id) -> Path:
     s = str(UUID(str(attachment_id)))
-    return get_settings().data_dir / "attachments" / s[:2] / s
+    return data_root() / "attachments" / s[:2] / s
 
 
 def thumb_path(attachment_id, max_px: int = 480) -> Path:
     s = str(UUID(str(attachment_id)))
-    return get_settings().data_dir / "thumbnails" / s[:2] / f"{s}_{max_px}.jpg"
+    return data_root() / "thumbnails" / s[:2] / f"{s}_{max_px}.jpg"
 
 
 def get_attachment(conn, attachment_id) -> dict:
@@ -451,12 +536,15 @@ def get_attachment(conn, attachment_id) -> dict:
 
 def append_chunk(conn, attachment_id, offset: int, data: bytes) -> dict:
     a = get_attachment(conn, attachment_id)
+    protected = get_item(conn, a["item_id"])["storage_only"]
     if a["state"] == "ready" and offset + len(data) <= a["byte_size"]:
         return a  # 最后一块的响应丢失后重发
     if offset != a["uploaded_bytes"]:
         raise ApiError(409, "offset_mismatch", "续传位置不一致。", {"uploaded_bytes": a["uploaded_bytes"]})
     if not data or offset + len(data) > a["byte_size"]:
         raise ApiError(413, "payload_too_large", "数据长度与登记的附件大小不符。", {"byte_size": a["byte_size"]})
+    if multi() and offset == 0:
+        quota.check_storage(conn, a)
     path = blob_path(attachment_id)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(path, "r+b" if path.exists() else "w+b") as f:
@@ -479,7 +567,9 @@ def append_chunk(conn, attachment_id, offset: int, data: bytes) -> dict:
     state = "ready" if size == a["byte_size"] else "pending"
     a = conn.execute("UPDATE attachments SET uploaded_bytes = %s, state = %s WHERE id = %s RETURNING *",
                      (size, state, attachment_id)).fetchone()
-    if state == "ready":
+    if state == "ready" and protected:  # 仅存储：原件存下即完成，不排任何处理任务
+        touch_item(conn, a["item_id"])
+    elif state == "ready":
         if a["kind"] == "audio" and a["message_id"] is None and get_settings().stt_provider != "none":
             start_stage(conn, a["item_id"], "transcribe")
         if a["kind"] in ("image", "file") or (a["kind"] == "audio" and a["message_id"] is not None):
@@ -719,7 +809,7 @@ def purge(conn, item_id) -> None:
     from .util import digest, plain
     for a in conn.execute("SELECT id FROM attachments WHERE item_id = %s", (item_id,)).fetchall():
         blob_path(a["id"]).unlink(missing_ok=True)
-        tdir = get_settings().data_dir / "thumbnails" / str(a["id"])[:2]
+        tdir = thumb_path(a["id"]).parent
         if tdir.is_dir():
             for tf in tdir.glob(f"{a['id']}_*.jpg"):
                 tf.unlink(missing_ok=True)

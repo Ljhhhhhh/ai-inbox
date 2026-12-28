@@ -43,7 +43,7 @@ uv run ruff check .
 
 ```sh
 swift test --package-path macos          # 需要服务端的联调用例会跳过
-macos/scripts/build.sh release           # 生成 macos/dist/拾页.app
+macos/scripts/build.sh release           # 生成 macos/dist/浮标.app
 ```
 
 `build.sh` 默认使用本机第一个开发证书签名。没有证书，或不希望签名里带个人身份时，用 `SHIYE_SIGN_IDENTITY=-` 做临时签名。
@@ -51,8 +51,10 @@ macos/scripts/build.sh release           # 生成 macos/dist/拾页.app
 用示例数据启动，不影响正式资料库：
 
 ```sh
-SHIYE_DATA_DIR="$(mktemp -d)" SHIYE_FIXTURES=1 SHIYE_TEST_HOTKEY=1 macos/dist/拾页.app/Contents/MacOS/Shiye
+SHIYE_DATA_DIR="$(mktemp -d)" SHIYE_FIXTURES=1 SHIYE_TEST_HOTKEY=1 macos/dist/浮标.app/Contents/MacOS/Shiye
 ```
+
+装到「应用程序」后，执行 `xattr -dr com.apple.quarantine /Applications/浮标.app`。从旧版换过来时删掉 `/Applications/拾页.app`，资料还在。
 
 完整的隔离联调见 [macos/README.md](../macos/README.md)。
 

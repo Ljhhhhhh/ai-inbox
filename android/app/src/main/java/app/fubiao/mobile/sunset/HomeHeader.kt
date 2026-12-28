@@ -40,6 +40,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +77,20 @@ internal val SeaPaperTopTallDp = 291.dp
 internal val SeaPaperTopQuietDp = 206.dp
 internal val SeaTopBarHeightDp = 52.dp
 internal val SeaPaperRadiusDp = 26.dp
+
+private val SeaQuietBaselineWidthDp = 347.dp
+private const val SeaTowerSpireDesignY = 144.5f
+
+/**
+ * 矮海面（今天无提醒）纸面上沿基准高度：
+ * - 在 347 dp 基准屏宽下严格等于 206 dp（状态栏高于 36 dp 时顺移）；
+ * - 在更宽屏幕上按灯塔高度增幅同步补偿，避免灯塔塔顶上移压到顶栏右上角搜索图标。
+ */
+internal fun quietPaperTopDp(screenWidth: Dp, statusTop: Dp): Dp {
+    val widthRise = (screenWidth - SeaQuietBaselineWidthDp).coerceAtLeast(0.dp) *
+        ((SeaPaperTopDesignY - SeaTowerSpireDesignY) / SeaPaths.Width)
+    return SeaPaperTopQuietDp + widthRise + (statusTop - 36.dp).coerceAtLeast(0.dp)
+}
 
 /** 固定顶栏：左「浮标」记号与标题，右搜索、设置；收起后底色渐变回 paper（仅内部订阅过线状态，不连累首页重组）。 */
 @Composable
@@ -186,6 +203,7 @@ internal fun HomeSeaHeadline(
     onUndoJustDone: () -> Unit,
     geometry: SeaAnchors,
     modifier: Modifier = Modifier,
+    onMore: (String, Rect?) -> Unit = { _, _ -> },
 ) {
     val c = tones
     val density = LocalDensity.current
@@ -365,12 +383,17 @@ internal fun HomeSeaHeadline(
                             }
                         }
 
-                        // 整块时间 + 标题可点，进待办详情
+                        // 整块时间 + 标题可点，进待办详情；按住就地浮起长按菜单
+                        val heroAnchorRef = remember { arrayOfNulls<Rect>(1) }
                         Column(
                             Modifier
                                 .fillMaxWidth()
+                                .onGloballyPositioned { heroAnchorRef[0] = it.boundsInRoot() }
                                 .clip(RoundedCornerShape(4.dp)) // 再大会裁到标题首字的左下角
-                                .tideClick(enabled = interactive && shown.recordId.isNotBlank()) {
+                                .tideClick(
+                                    enabled = interactive && shown.recordId.isNotBlank(),
+                                    onLong = { onMore(shown.recordId, heroAnchorRef[0]) },
+                                ) {
                                     onOpenDetail(shown.recordId)
                                 },
                         ) {

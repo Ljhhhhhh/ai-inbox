@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 import stubs
 import test_social_multimodal as multimodal
+from conftest import in_context
 from test_social_multimodal import _json_route, _make_png, article_input
 
 from shiye import config, db, fetch, frames, llm, proc, social, worker
@@ -244,7 +245,7 @@ def test_cancel_during_frame_recognition_cleans_up(phone, capture, media_stub, v
     stubs.Llm.gate = threading.Event()
     with db.tx() as conn:
         job = worker.claim(conn, "test-worker")
-    t = threading.Thread(target=worker.execute, args=(job, threading.Event()))
+    t = threading.Thread(target=in_context(worker.execute), args=(job, threading.Event()))
     t.start()
     try:
         for _ in range(200):

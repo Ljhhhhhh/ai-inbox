@@ -25,7 +25,7 @@ class _Rollback(Exception):
 def _load(conn, records: list[dict]) -> dict[str, str]:
     """临时表同名遮住正式表，词频统计也只算评测记录。"""
     for t in ("items", "chunks"):
-        conn.execute(f"CREATE TEMP TABLE {t} (LIKE public.{t} INCLUDING ALL) ON COMMIT DROP")
+        conn.execute(f"CREATE TEMP TABLE {t} (LIKE {t} INCLUDING ALL) ON COMMIT DROP")
     ids = {}
     for r in records:
         ids[r["key"]] = i = str(uuid.uuid4())

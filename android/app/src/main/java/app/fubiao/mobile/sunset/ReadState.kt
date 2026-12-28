@@ -63,6 +63,11 @@ internal class ReadVisitGate(val recordId: String) {
 
 private val visits = mutableMapOf<String, ReadVisitGate>()
 
+/** 切换账号空间时清空内存中的阅读访问门禁，避免跨账号残留。 */
+internal fun clearReadVisits() {
+    visits.clear()
+}
+
 /**
  * 一次访问从进入详情页算到它离开返回路径：中途去看原文、判断或聊天再回来还是同一次。
  */

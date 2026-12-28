@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -86,10 +88,11 @@ private fun Tint.background() = when (this) {
     Tint.Error -> tones.err
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun Modifier.tideClick(
     enabled: Boolean = true, base: Color = Color.Transparent, pressed: Color? = null,
-    role: Role? = Role.Button, action: () -> Unit,
+    role: Role? = Role.Button, onLong: (() -> Unit)? = null, action: () -> Unit,
 ): Modifier {
     val source = remember { MutableInteractionSource() }
     val down by source.collectIsPressedAsState()
@@ -98,8 +101,9 @@ internal fun Modifier.tideClick(
         if (down) pressed ?: ink.compositeOver(base) else base,
         tween(120, easing = LinearEasing), label = "tide-press",
     )
-    return clickable(source, indication = null, enabled = enabled, role = role, onClick = action)
-        .drawBehind { drawRect(color.value) }
+    val press = if (onLong == null) clickable(source, indication = null, enabled = enabled, role = role, onClick = action)
+        else combinedClickable(source, indication = null, enabled = enabled, role = role, onLongClick = onLong, onClick = action)
+    return press.drawBehind { drawRect(color.value) }
 }
 
 @Composable
