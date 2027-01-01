@@ -82,23 +82,35 @@ internal object Edition {
     }
 
     /** 从小组件记下并且存好以后：纸条落进海里、浮标沉一下，约 4 秒后换回平常版。 */
-    fun celebrateWidget(context: Context) {
+    fun celebrateWidget(context: Context, widgetId: Int) {
         val app = context.applicationContext
         val manager = AppWidgetManager.getInstance(app) ?: return
-        val ids = manager.getAppWidgetIds(ComponentName(app, CaptureWidget::class.java))
-        if (ids.isEmpty()) return
-        ids.forEach { id ->
-            val options = manager.getAppWidgetOptions(id)
-            val layout = widgetLayout(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
-                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+        val provider: ComponentName
+        val layouts: List<Pair<Int, Int>>
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            provider = ComponentName(app, CaptureWidget::class.java)
+            layouts = manager.getAppWidgetIds(provider).map { id ->
+                val options = manager.getAppWidgetOptions(id)
+                id to widgetLayout(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH),
+                    options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+            }
+        } else {
+            val info = manager.getAppWidgetInfo(widgetId) ?: return
+            val layout = info.initialLayout
+            if (info.provider.packageName != app.packageName ||
+                (layout != R.layout.capture_widget_text && layout != R.layout.capture_widget_voice)) return
+            provider = info.provider
+            layouts = listOf(widgetId to layout)
+        }
+        if (layouts.isEmpty()) return
+        layouts.forEach { (id, layout) ->
             manager.partiallyUpdateAppWidget(id, RemoteViews(app.packageName, layout).apply {
                 setViewVisibility(R.id.widget_back, View.GONE)
                 setViewVisibility(R.id.widget_saved, View.VISIBLE)
             })
         }
         Handler(Looper.getMainLooper()).postDelayed({
-            app.sendBroadcast(Intent(app, CaptureWidget::class.java).setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids))
+            refreshWidgets(app, provider, layouts.map { it.first }.toIntArray())
         }, 4000)
     }
 
@@ -106,10 +118,17 @@ internal object Edition {
     fun resetWidget(context: Context) {
         val app = context.applicationContext ?: context
         val manager = AppWidgetManager.getInstance(app) ?: return
-        val ids = manager.getAppWidgetIds(ComponentName(app, CaptureWidget::class.java))
+        listOf(CaptureWidget::class.java, TextCaptureWidget::class.java, VoiceCaptureWidget::class.java).forEach { type ->
+            val provider = ComponentName(app, type)
+            refreshWidgets(app, provider, manager.getAppWidgetIds(provider))
+        }
+    }
+
+    private fun refreshWidgets(context: Context, provider: ComponentName, ids: IntArray) {
         if (ids.isEmpty()) return
-        app.sendBroadcast(
-            Intent(app, CaptureWidget::class.java)
+        context.sendBroadcast(
+            Intent()
+                .setComponent(provider)
                 .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
         )

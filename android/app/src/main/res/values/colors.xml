@@ -17,6 +17,11 @@
     <color name="widget_sea_low">#168291</color>
     <color name="widget_tern">#D9305C63</color>
     <color name="widget_star">#00000000</color>
+    <color name="widget_single_sky_top">#D9F1F5</color>
+    <color name="widget_single_sky_bottom">#FFEBC8</color>
+    <color name="widget_single_sun">#FFAD77</color>
+    <color name="widget_single_sea_top">#A3D4C9</color>
+    <color name="widget_single_sea_bottom">#369CA3</color>
     <color name="widget_lamp">#00000000</color>
     <color name="widget_beam">#00FFE7A4</color>
     <color name="widget_beam_end">#00FFE7A4</color>

@@ -69,6 +69,28 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/capture_widget_info"/>
         </receiver>
+        <receiver
+            android:name=".TextCaptureWidget"
+            android:label="@string/capture_widget_text_label"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/capture_widget_text_info"/>
+        </receiver>
+        <receiver
+            android:name=".VoiceCaptureWidget"
+            android:label="@string/capture_widget_voice_label"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/capture_widget_voice_info"/>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

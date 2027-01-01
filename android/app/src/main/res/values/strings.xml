@@ -2,4 +2,8 @@
 <resources>
     <string name="capture_widget_description">在桌面记一条文字或语音</string>
     <string name="capture_widget_label">浮标快速记录</string>
+    <string name="capture_widget_text_label">文字记录</string>
+    <string name="capture_widget_text_description">点一下开始写字</string>
+    <string name="capture_widget_voice_label">语音记录</string>
+    <string name="capture_widget_voice_description">点一下开始录音</string>
 </resources>

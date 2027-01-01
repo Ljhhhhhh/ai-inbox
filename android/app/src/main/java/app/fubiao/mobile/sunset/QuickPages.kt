@@ -1,5 +1,6 @@
 package app.fubiao.mobile.sunset
 
+import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.graphics.Color.TRANSPARENT
 import android.os.Bundle
@@ -284,7 +285,10 @@ class QuickCaptureActivity : OverlayActivity() {
         super.onStop()
         if (stored && isFinishing && intent.getBooleanExtra(EXTRA_FROM_WIDGET, false)) {
             stored = false
-            Edition.celebrateWidget(this)
+            Edition.celebrateWidget(
+                this,
+                intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID),
+            )
         }
     }
 

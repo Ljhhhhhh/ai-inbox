@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@drawable/widget_single_paper_bg"
+    android:clipToOutline="true"
+    android:contentDescription="@string/capture_widget_text_label">
+    <include layout="@layout/capture_widget_single_sea"/>
+    <ImageView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="49"
+        android:importantForAccessibility="no" android:src="@drawable/widget_text_key"
+        android:paddingBottom="6dp" android:scaleType="centerInside"/>
+</LinearLayout>

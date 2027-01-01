@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="53"
+    android:importantForAccessibility="noHideDescendants">
+    <ImageView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/widget_single_sea" android:scaleType="fitXY"/>
+    <ProgressBar android:id="@id/widget_back" style="@style/WidgetMotion"
+        android:layout_width="60dp" android:layout_height="46dp"
+        android:layout_gravity="bottom|start" android:layout_marginStart="-11dp" android:layout_marginBottom="2dp"
+        android:indeterminateDrawable="@drawable/widget_buoy_back"/>
+    <ProgressBar android:id="@id/widget_saved" style="@style/WidgetMotion"
+        android:layout_width="60dp" android:layout_height="46dp"
+        android:layout_gravity="bottom|start" android:layout_marginStart="-11dp" android:layout_marginBottom="2dp"
+        android:visibility="gone" android:indeterminateDrawable="@drawable/widget_buoy_saved"/>
+</FrameLayout>

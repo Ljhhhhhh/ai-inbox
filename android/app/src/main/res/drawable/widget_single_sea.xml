@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="57dp" android:height="53dp"
+    android:viewportWidth="57" android:viewportHeight="53">
+    <path android:pathData="M0 0H57V31H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="0" android:endX="0" android:endY="30"
+                android:startColor="@color/widget_single_sky_top" android:endColor="@color/widget_single_sky_bottom"/>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="@color/widget_single_sun" android:pathData="M35 22a7 7 0 1 0 14 0a7 7 0 1 0 -14 0Z"/>
+    <path android:strokeColor="@color/widget_star" android:strokeAlpha="0.65" android:strokeWidth="1.3"
+        android:strokeLineCap="round" android:pathData="M9 9h1M23 13h1M33 7h1"/>
+    <path android:pathData="M0 30H57V53H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="0" android:startY="30" android:endX="0" android:endY="53"
+                android:startColor="@color/widget_single_sea_top" android:endColor="@color/widget_single_sea_bottom"/>
+        </aapt:attr>
+    </path>
+    <path android:strokeColor="@color/widget_foam" android:strokeAlpha="0.54" android:strokeWidth="1"
+        android:strokeLineCap="round" android:pathData="M37 34h11M39 39h15"/>
+    <path android:fillColor="@color/widget_paper" android:pathData="M0 50Q14 46 29 50T57 50V53H0Z"/>
+</vector>
